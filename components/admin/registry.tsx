@@ -23,6 +23,8 @@ import { ADMIN_SECTIONS, type AdminSectionId } from './sections';
  */
 
 export interface AdminPanelProps {
+  /** Retained panels must not consume a pending action that opens a portal while hidden. */
+  active: boolean;
   token: string;
   /** The viewer's role — what a panel offers depends on it (only 创始人 edits wealth, …). */
   role: Role;
@@ -140,35 +142,49 @@ const entry = <const Id extends AdminSectionId>(
   };
 };
 
-/** In rail order. The first entry is where bare `/admin` lands, and every staff role can open it. */
+/** A group is only a visual boundary. Access, keyboard order and pane order still follow the same flat list. */
+function group<const T extends AdminTabEntry>(label: string, items: T[]) {
+  return items.map((item) => ({ ...item, group: label }));
+}
+
 export const ADMIN_TABS = [
-  entry('welcome', 'staff', () => import('./WelcomeTab')),
-  entry('glossary', 'staff', () => import('./glossary/GlossaryTab')),
-  entry('users', 'admin', () => import('./UsersTab')),
-  entry('notifications', 'admin', () => import('./NotificationsTab')),
-  entry('announcement', 'admin', () => import('./siteTools/AnnouncementsTab')),
-  entry('messages', 'admin', () => import('./MessagesAuditTab')),
-  entry('badges', 'admin', () => import('./BadgesTab')),
-  entry('blocktags', 'admin', () => import('./BlockTagsTab')),
-  entry('developer', 'admin', () => import('./DeveloperTab')),
-  entry('team', 'admin', () => import('./TeamTab')),
-  entry('shop', 'admin', () => import('./ShopTab')),
-  entry('mascots', 'admin', () => import('./catalogTools/MascotsTab')),
-  entry('ponies', 'admin', () => import('./catalogTools/PoniesTab')),
-  entry('seasonal-themes', 'admin', () => import('./siteTools/SeasonalThemesTab')),
-  entry('data-import', 'admin', () => import('./catalogTools/ImportToolsTab')),
-  entry('reports', 'admin', () => import('./ReportsTab')),
-  entry('blacklist', 'admin', () => import('./BlacklistTab')),
-  entry('wealth', 'super_admin', () => import('./WealthTab')),
-  entry('other', 'admin', () => import('./OtherTab')),
-  entry('routes', 'admin', () => import('./siteTools/RoutesTab')),
-  entry('statistics', 'admin', () => import('./siteTools/StatisticsTab')),
-  entry('semantic', 'admin', () => import('./siteTools/SemanticTab')),
-  entry('text-translation', 'admin', () => import('./siteTools/TextTranslationTab')),
-  entry('relay', 'admin', () => import('./siteTools/RelayTab')),
-  entry('rate-management', 'admin', () => import('./siteTools/RateLimitsTab')),
-  entry('ai-assistant', 'admin', () => import('./siteTools/AssistantTab')),
-] as const satisfies readonly AdminTabEntry[];
+  ...group('工作台', [entry('welcome', 'staff', () => import('./WelcomeTab'))]),
+  ...group('内容与审核', [
+    entry('glossary', 'staff', () => import('./glossary/GlossaryTab')),
+    entry('reports', 'admin', () => import('./ReportsTab')),
+    entry('blocktags', 'admin', () => import('./BlockTagsTab')),
+    entry('blacklist', 'admin', () => import('./BlacklistTab')),
+    entry('messages', 'admin', () => import('./MessagesAuditTab')),
+  ]),
+  ...group('用户与社区', [
+    entry('users', 'admin', () => import('./UsersTab')),
+    entry('team', 'admin', () => import('./TeamTab')),
+    entry('badges', 'admin', () => import('./BadgesTab')),
+    entry('wealth', 'super_admin', () => import('./WealthTab')),
+    entry('developer', 'admin', () => import('./DeveloperTab')),
+  ]),
+  ...group('站点运营', [
+    entry('notifications', 'admin', () => import('./NotificationsTab')),
+    entry('announcement', 'admin', () => import('./siteTools/AnnouncementsTab')),
+    entry('shop', 'admin', () => import('./ShopTab')),
+    entry('statistics', 'admin', () => import('./siteTools/StatisticsTab')),
+  ]),
+  ...group('外观与互动', [
+    entry('seasonal-themes', 'admin', () => import('./siteTools/SeasonalThemesTab')),
+    entry('mascots', 'admin', () => import('./catalogTools/MascotsTab')),
+    entry('ponies', 'admin', () => import('./catalogTools/PoniesTab')),
+  ]),
+  ...group('服务与维护', [
+    entry('routes', 'admin', () => import('./siteTools/RoutesTab')),
+    entry('relay', 'admin', () => import('./siteTools/RelayTab')),
+    entry('rate-management', 'admin', () => import('./siteTools/RateLimitsTab')),
+    entry('semantic', 'admin', () => import('./siteTools/SemanticTab')),
+    entry('text-translation', 'admin', () => import('./siteTools/TextTranslationTab')),
+    entry('ai-assistant', 'admin', () => import('./siteTools/AssistantTab')),
+    entry('data-import', 'admin', () => import('./catalogTools/ImportToolsTab')),
+    entry('other', 'admin', () => import('./OtherTab')),
+  ]),
+] as const;
 
 export type AdminTabId = (typeof ADMIN_TABS)[number]['id'];
 export type AdminTab = (typeof ADMIN_TABS)[number];

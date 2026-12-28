@@ -17,7 +17,6 @@ import {
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 import { useOffline } from 'next/offline';
-import type { PicLightboxSlide } from '@/components/PicLightbox';
 import Button from '@/components/Button';
 import DetailBack from '@/components/DetailBack';
 import DetailHeader from '@/components/DetailHeader';
@@ -30,8 +29,9 @@ import { CHEVRON_LEFT, CHEVRON_RIGHT } from '@/components/icons/common';
 import { StepGlyph, type StepGlyphHandle } from '@/components/icons/StepGlyph';
 import PageBack from '@/components/PageBack';
 import ScrollArea from '@/components/ScrollArea';
+import SignInRequired from '@/components/SignInRequired';
 import Skeleton from '@/components/Skeleton';
-import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
+import { MediaLoadingPlaceholder, PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { showToast } from '@/components/Toast';
 import DetailActions from '@/components/detail/DetailActions';
 import DetailActionsBar from '@/components/detail/DetailActionsBar';
@@ -54,10 +54,12 @@ import {
   seedImageDetail,
   subscribeImageDetail,
 } from '@/lib/detail';
-import { downloadOriginal } from '@/lib/download';
+import { historyPreviewUrl, useDetailViewer } from '@/lib/detailAccess';
+import { downloadOriginal, startParallelOriginal, type ParallelOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
-import { microImageSource } from '@/lib/mediaSize';
+import { isAnimatedImage } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
 import { HERO_DURATIONS, HERO_RETURN_FADE, HIDE_CONTENT_DURATION_MS } from '@/lib/hero/constants';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep, type StepDirection } from '@/lib/hero/useDetailStep';
@@ -88,16 +90,16 @@ import { isImeEvent } from '@/lib/ime';
 import { useMounted, useOverlayLayer } from '@/lib/overlay';
 import { translateSwitch } from '@/lib/resources';
 import { useSyncedSetting } from '@/lib/settingsSync';
-import { rememberTagTranslations } from '@/lib/tagTranslations';
+import { rememberTagGlossary } from '@/lib/tagTranslations';
 import { useImageTranslation } from '@/lib/translation';
-import type { DetailSeed } from '@/lib/types/image';
+import type { DetailSeed, RestrictedDetail } from '@/lib/types/image';
 import { cn, runWhenIdle } from '@/lib/utils';
-import { buildVideoSources, supportsWebmVideo } from '@/lib/videoFormat';
+import { supportsWebmVideo } from '@/lib/videoFormat';
 
 /* The whole lightbox — core, plugins and stylesheet — behind one boundary (see `PicLightbox`).
    `loading` keeps the first open from suspending to the route's boundary, which would replace
    the whole detail with the route skeleton while the chunk arrives. */
-const PicLightbox = dynamic(() => import('@/components/PicLightbox'), {
+const DetailLightbox = dynamic(() => import('@/components/detail/DetailLightbox'), {
   ssr: false,
   loading: () => null,
 });
@@ -117,7 +119,7 @@ let lightboxWarmed = false;
 function warmLightbox() {
   if (lightboxWarmed) return;
   lightboxWarmed = true;
-  void import('@/components/PicLightbox');
+  void import('@/components/detail/DetailLightbox');
 }
 
 const LIGHTBOX_HOVER_MOVE_PX = 4;
@@ -131,7 +133,7 @@ type PicDetailProps = {
    * A direct load's record, read on the server (`lib/detail.server.ts`) — `null` when that read
    * did not land in time. Page presentation only.
    */
-  seed?: DetailSeed | null;
+  seed?: DetailSeed | RestrictedDetail | null;
 };
 
 function getServerDetail() {
@@ -164,11 +166,7 @@ function serverTranslateSwitch() {
   return undefined;
 }
 
-/**
- * The picture's box, which the media fills. The box — not the media element — takes the hero's
- * geometry, so the step arrows can sit over the picture as its siblings; the media element is
- * still the landing target and measures exactly the box.
- */
+/** The media fills the sized box so the Hero landing target measures exactly that box. */
 const MEDIA_FILL: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
 
 // ---------------------------------------------------------------------------
@@ -186,7 +184,7 @@ function DetailSkeleton({ gutter = '', page = false }: { gutter?: string; page?:
       data-page-loading={page ? '' : undefined}
       className={cn('image-detail-page mx-auto max-w-5xl', page && 'page-back-room-5xl', gutter)}
     >
-      <div className="image-detail-shell flex flex-col rounded-md bg-transparent">
+      <div className="image-detail-shell image-detail-shell-loading flex flex-col rounded-md bg-transparent">
         {/* `DetailHeader`'s real shape: a `label-l` byline (20px line box) and a `body-s` caption
             (18px line box) — stacked and centred on a narrow frame, one row edge to edge from 48rem. */}
         <div className="image-detail-header image-detail-header-route px-4 py-3 sm:px-6">
@@ -253,6 +251,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const [closingPruned, setClosingPruned] = useState(false);
   const router = useRouter();
   const session = useSession();
+  const viewer = useDetailViewer(session.token);
   const overlayRef = useRef<HTMLElement>(null);
   const overlayScrollerRef = useRef<HTMLDivElement>(null);
   /** What the step's shared axis moves: the overlay's cross-fade block, or the page's column. */
@@ -276,6 +275,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     scrollerRef: presentation === 'overlay' ? overlayScrollerRef : null,
     isBlocked: () => stepBlockedRef.current(),
     onError: (error) => showToast(apiErrorMessage(error), 'error'),
+    onStepAnimatingChange: (active) => overlayRef.current?.toggleAttribute('data-image-detail-stepping', active),
     onPrepareSwap: () => {
       const leavingId = stepImageIdRef.current;
       startTransition(() => setStepPrunedId(leavingId));
@@ -353,7 +353,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
      resource layer's own `initial` precedent: idempotent (an entry already there is left alone),
      browser-only, and an effect would be a frame late for the hydrating pass that must not
      disagree with the server's HTML. */
-  const pageSeed = presentation === 'page' && seed?.id === imageId ? seed : null;
+  const initial = presentation === 'page' && seed?.id === imageId ? seed : null;
+  const pageSeed = initial && 'image' in initial ? initial : null;
+  const restricted = initial && 'requiredFilter' in initial ? initial : null;
+  const gate = restricted ? (session.ready ? viewer.check(restricted) : 'checking') : 'allowed';
   const seedImage = pageSeed?.image ?? null;
   const seedNotFound = pageSeed !== null && pageSeed.image === null;
   if (seedImage && pageSeed) seedImageDetail(seedImage, pageSeed.generatedAt);
@@ -366,9 +369,15 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const readDetailError = useCallback(() => peekImageDetailError(imageId), [imageId]);
   const prefetchedDetail = useSyncExternalStore(subscribeDetail, readDetail, getServerDetail);
   const recordError = useSyncExternalStore(subscribeDetail, readDetailError, getServerDetail);
-  /** The picture's full record — the list's row is not one (a profile's row has no uploader). */
-  const record = prefetchedDetail?.image ?? seedImage;
-  const image = record ?? heroSeed?.image ?? null;
+  // Only the server-approved seed can paint before hydration. Recheck every cache/preview handoff
+  // before exposing a record to history, translation, actions, the lightbox or the media elements.
+  const rawRecord = session.ready ? (prefetchedDetail?.image ?? seedImage) : seedImage;
+  const candidate = rawRecord ?? (session.ready ? (heroSeed?.image ?? null) : null);
+  const access = gate === 'allowed' && candidate && session.ready ? viewer.check(candidate) : gate;
+  const record = access === 'allowed' ? rawRecord : null;
+  const image = access === 'allowed' ? candidate : null;
+  const unrated = access === 'unrated' && Boolean(rawRecord || restricted);
+  const denied = access === 'filtered' || access === 'login' || access === 'error' || unrated;
   /**
    * The media box is latched per route id, seeded once per image, so the width source
    * (hero seed record vs detail record) never switches under it and the box cannot
@@ -419,10 +428,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const [mediaUnavailableId, setMediaUnavailableId] = useState<number | null>(null);
   const previewFailed = previewFailedId === imageId;
   const mediaUnavailable = mediaUnavailableId === imageId;
-  /* `!previewFailed` is what turns a dead preview into a visible final rather than a
-     stalled handoff: the preview layer is `z-10` and opaque while `heroActive`, so
-     dropping the flag is the CSS swap — the same one `revealedHeroSeedAt` performs on a
-     normal open. A seeded image with dead media is not a page that failed. */
+  /* A failed preview must not mask a paintable final during the opening handoff. */
   const isHeroPreview = Boolean(
     heroSeed?.image.id === imageId && heroSeed.createdAt !== revealedHeroSeedAt && !previewFailed,
   );
@@ -447,8 +453,13 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
-  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [downloads, setDownloads] = useState<{ id: number; transfer: ParallelOriginal | null }[]>([]);
+  const downloading = downloads.find((item) => item.id === imageId);
+  const [lightbox, setLightbox] = useState<'single' | 'slideshow' | ParallelOriginal | null>(null);
+  if (!image && lightbox !== null) setLightbox(null);
+  const transfer = typeof lightbox === 'object' ? lightbox : null;
+  useEffect(() => () => transfer?.release(), [transfer]);
+  const isLightboxOpen = lightbox !== null;
   const [actionsLayered, setActionsLayered] = useState(false);
   const [tailLayered, setTailLayered] = useState(false);
   const [replyActive, setReplyActive] = useState(false);
@@ -544,11 +555,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   /**
    * Tell the controller there will never be anything to hand off to, so the container
    * transform can finish and the failure surface in its place — otherwise a failed load
-   * leaves the flight waiting out a 30s timeout with this page sealed behind it. Two terms
-   * for two failures: no picture at all (the record failed and no row stands in for it), and
-   * both media layers reporting they will never paint.
+   * leaves the flight waiting out a 30s timeout with this page sealed behind it. A withheld
+   * picture has no media target either.
    */
-  const resolvedWithoutMedia = presentation === 'overlay' && (notFound || loadFailed || mediaUnavailable);
+  const resolvedWithoutMedia = presentation === 'overlay' && (denied || notFound || loadFailed || mediaUnavailable);
   useEffect(() => {
     if (!resolvedWithoutMedia) return;
     markImageHeroRouteResolvedWithoutMedia(surfaceId);
@@ -574,33 +584,32 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     recordedVisitRef.current = record.id;
     void addBrowsingHistory(token, {
       image_id: record.id,
-      preview_url: microImageSource(record),
+      preview_url: historyPreviewUrl(record),
       uploader: record.uploader || '匿名用户',
     }).catch(() => {});
   }, [record, session.token]);
 
-  /* The server's glossary names go into the browser's cache, so the next picture that shares
-     tags with this one starts with them. */
-  const seedTranslations = pageSeed?.translations ?? null;
+  /* Reuse the direct page's glossary names and categories on the next picture. */
+  const seedGlossary = pageSeed?.glossary ?? null;
   useEffect(() => {
-    if (seedTranslations) rememberTagTranslations(seedTranslations);
-  }, [seedTranslations]);
+    if (seedGlossary) rememberTagGlossary(seedGlossary);
+  }, [seedGlossary]);
 
   // ---- The record, and the body under the picture ----
   /* The read starts (or joins the one a hover started) on the first render; a failure lands in
      the record cache's error slot, which the screen reads. Not re-run on the answer: after a
      failure, re-running would retry in a loop. A server that answered 404 is taken at its word. */
   useEffect(() => {
-    if (seedNotFound) return;
+    if (seedNotFound || gate !== 'allowed') return;
     void prefetchImageDetail(imageId).catch(() => {});
-  }, [imageId, seedNotFound]);
+  }, [imageId, seedNotFound, gate]);
 
   const retryRecord = useCallback(() => {
     void prefetchImageDetail(imageId).catch(() => {});
   }, [imageId]);
 
   /* Back online: a read that failed for want of a network tries again by itself. */
-  const recordFailedRetryably = recordError !== null && isRetryable(recordError);
+  const recordFailedRetryably = gate === 'allowed' && recordError !== null && isRetryable(recordError);
   useEffect(() => {
     if (!recordFailedRetryably) return;
     window.addEventListener('online', retryRecord);
@@ -860,13 +869,13 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     warmLightbox();
   }, [canWarmLightbox]);
 
-  const handleOpenLightbox = useCallback(() => {
-    if (!isImageHeroPublicationQuiet()) return;
+  const handleOpenSlideshow = useCallback(() => {
+    if (isStepping() || !isImageHeroPublicationQuiet()) return;
     warmLightbox();
-    setIsLightboxOpen(true);
-  }, []);
+    setLightbox('slideshow');
+  }, [isStepping]);
 
-  const handleCloseLightbox = useCallback(() => setIsLightboxOpen(false), []);
+  const handleCloseLightbox = useCallback(() => setLightbox(null), []);
 
   const handleFinalReady = useCallback(
     (ownerSurfaceId?: string) => {
@@ -953,7 +962,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   // Stable dismiss bind: rebinding on isLoading/modal state disposed the gesture
   // mid-pull and made pull-to-dismiss feel random.
   const dismissCanStartRef = useRef<() => boolean>(() => true);
-  const layered = isLightboxOpen || actionsLayered || tailLayered;
+  const layered = Boolean(image) && (isLightboxOpen || actionsLayered || tailLayered);
 
   useLayoutEffect(() => {
     stepBlockedRef.current = () => layered;
@@ -983,6 +992,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   // ---- The one-click image translation (decision 15) ----
   const mounted = useMounted();
+  const mediaUrl = useMediaUrl();
   const detailSize = useDetailImageSize();
   const detailVideoSize = useDetailVideoSize();
   const preferWebm = !mounted || supportsWebmVideo();
@@ -1029,56 +1039,45 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   };
 
   // ---- Download (shared by DetailActionsBar and PicLightbox) ----
-  const handleDownload = () => {
-    if (!image || downloadingId === image.id) return;
-    const source = { id: image.id, url: facts?.fullSrc ?? '', format: image.format };
+  const handleDownload = (onSaved?: () => void) => {
+    if (!image || downloading) return;
+    const source = {
+      id: image.id,
+      url: facts?.fullSrc ?? '',
+      format: image.format,
+      size: image.size,
+      sha512_hash: image.sha512_hash,
+    };
     if (!source.url) {
       showToast('原图地址缺失，无法下载', 'error');
       return;
     }
-    const targetId = image.id;
-    const done = () => setDownloadingId((current) => (current === targetId ? null : current));
-    setDownloadingId(targetId);
-    void downloadOriginal(source).then(done, () => {
-      done();
-      showToast('原图下载失败', 'error', {
-        action: {
-          label: '在新标签页打开',
-          /* Open the canonical original URL directly in a new tab on a fresh gesture. */
-          onClick: () => window.open(source.url, '_blank', 'noopener,noreferrer'),
-        },
-      });
-    });
-  };
-
-  // ---- Lightbox slides ----
-  const lightboxSlides: PicLightboxSlide[] = [];
-  if (image && facts?.fullSrc) {
-    if (facts.isVideo) {
-      const sources = buildVideoSources(facts.fullSrc, facts.format, { preferWebm });
-      if (sources.length > 0) {
-        lightboxSlides.push({
-          type: 'video' as const,
-          sources,
-          poster: facts.videoPosterSrc ?? undefined,
-          autoPlay: true,
-          muted: true,
-          playsInline: true,
-          controls: true,
-          loop: true,
+    // Save can precede zoom, or vice versa. Keep only the in-flight jobs for this detail.
+    const job = {
+      id: image.id,
+      transfer: transfer?.raw === source.url ? transfer : startParallelOriginal(source.url, source),
+    };
+    const done = () => setDownloads((current) => current.filter((item) => item !== job));
+    setDownloads((current) => [...current, job]);
+    void downloadOriginal(source, undefined, job.transfer).then(
+      () => {
+        done();
+        // The browser has received the save request, not a file-system completion signal.
+        onSaved?.();
+      },
+      () => {
+        done();
+        showToast('原图下载失败', 'error', {
+          action: {
+            label: '在新标签页打开',
+            viewerSafe: true,
+            /* Open the canonical original URL directly in a new tab on a fresh gesture. */
+            onClick: () => window.open(source.url, '_blank', 'noopener,noreferrer'),
+          },
         });
-      }
-    } else {
-      /* What is on screen: the translation while it is shown. */
-      const translated = imageTranslation.shown ? imageTranslation.url : null;
-      lightboxSlides.push({
-        src: translated ?? facts.fullSrc,
-        alt: translated ? `${describeImage(image)}（译图）` : describeImage(image),
-        width: image.width || undefined,
-        height: image.height || undefined,
-      });
-    }
-  }
+      },
+    );
+  };
 
   /* The overlay's own horizontal inset, and only where there is not one already: in the
      `page` presentation `[data-page-content]` already insets. Horizontal only — a geometry
@@ -1133,23 +1132,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           onClick={handleBackToGallery}
           className="image-detail-back"
         />
-        {/* 上一张 / 下一张 in the list the picture was opened from (decision 19): the
-            dialog's trailing actions, pinned opposite the back affordance and wearing what it
-            wears — `quiet`, so a disc at rest and the tonal 12dp square only under the pointer.
-            In split mode (`data-image-detail-split-layout`, omitted on full-width empty/error
-            views), they move to the top-right corner of the stationary left media pane so they
-            never float over the scrolling right info feed. Hidden outright when the picture
-            belongs to no list; at a true end an arrow is unavailable, and it shows the wait
-            while the next page loads. Absent from the hero Stage, so they stand down during a
-            flight (globals.css); the pull fades them with the back affordance
-            (`data-image-detail-chrome`). */}
+        {/* Keep the pair outside the sliding content. The split info header reserves its
+            trailing edge for them so neither scrolling nor changing aspect ratio moves a
+            button under the pointer. */}
         {stepNeighbours.inSequence && !closingPruned && (
-          <div
-            data-image-detail-step
-            data-image-detail-chrome
-            data-image-detail-split-layout={!centred ? '' : undefined}
-            className="image-detail-step"
-          >
+          <div data-image-detail-step data-image-detail-chrome className="image-detail-step">
             <IconButton
               variant="quiet"
               size="md"
@@ -1228,6 +1215,26 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   };
 
   // --- Loading ---
+  if (access === 'checking') {
+    return renderDetailShell(<PageLoadingIndicator delay={100} holdFooter label="正在确认查看权限…" />);
+  }
+  if (access === 'error') {
+    return renderDetailShell(<ErrorRetry fill title="查看权限确认失败" onRetry={viewer.refresh} />, true);
+  }
+  if (access === 'login') {
+    return renderDetailShell(<SignInRequired fill description="登录并满足内容分级要求后，即可查看此图片" />, true);
+  }
+  if (access === 'filtered' || unrated) {
+    return renderDetailShell(
+      <EmptyState
+        fill
+        title="图片受限"
+        description={unrated ? '无法确认此图片的内容分级' : '当前的内容筛选设置不允许查看此图片'}
+      />,
+      true,
+    );
+  }
+
   if (isLoading) {
     /* Never a landing target — the flight is over before this can mount — so it is free to
        carry the vertical padding the real render must not. */
@@ -1286,6 +1293,24 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const heroVideoPreviewSrc = heroSeed?.previewSrc || undefined;
   const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
   const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
+  const routeFinal = (src: string) => (facts.smallSource ? src : mediaUrl(src));
+  // Small files may alias medium, large and full. Compare canonical URLs before routing.
+  const sameFile = facts.fullSrc === facts.imageSrc;
+  const original =
+    !facts.isVideo && !imageTranslation.shown && facts.fullSrc
+      ? sameFile
+        ? routeFinal(facts.imageSrc)
+        : mediaUrl(facts.fullSrc)
+      : '';
+  const handleOpenLightbox = () => {
+    if (!isImageHeroPublicationQuiet()) return;
+    warmLightbox();
+    const parallel =
+      original && !sameFile && !isAnimatedImage(image)
+        ? (downloading?.transfer ?? startParallelOriginal(facts.fullSrc, image))
+        : null;
+    setLightbox(parallel ?? 'single');
+  };
   const canTranslate = Boolean(translationSource) && !translateOff;
   const activeTargetCommentId = imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null;
 
@@ -1338,8 +1363,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                 previewSrc={videoPreviewSrc}
                 previewKind={videoPreviewKind}
                 posterSrc={facts.videoPosterSrc ?? undefined}
-                finalSrc={facts.videoSrc}
-                fallbackSrc={facts.videoFallbackSrc ?? undefined}
+                finalSrc={routeFinal(facts.videoSrc)}
+                fallbackSrc={facts.videoFallbackSrc ? routeFinal(facts.videoFallbackSrc) : undefined}
                 alt={describeImage(image)}
                 style={MEDIA_FILL}
                 heroActive={isHeroPreview}
@@ -1355,12 +1380,12 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                 key={`${image.id}:${heroSeed?.createdAt ?? 0}`}
                 imageId={image.id}
                 previewSrc={previewSrc}
-                finalSrc={facts.imageSrc}
+                finalSrc={routeFinal(facts.imageSrc)}
                 alt={describeImage(image)}
                 width={image.width}
                 height={image.height}
                 style={MEDIA_FILL}
-                heroActive={isHeroPreview}
+                heroActive={isHeroPreview && !deferredBodyReady}
                 surfaceId={presentation === 'overlay' ? surfaceId : undefined}
                 onTargetChange={handleDetailTargetChange}
                 onPreviewReady={handlePreviewPaintable}
@@ -1398,11 +1423,16 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                         record={record}
                         recordPending={recordPending}
                         deferredBodyReady={actionsBodyReady}
-                        downloading={downloadingId === image.id}
+                        downloading={Boolean(downloading)}
                         canTranslate={canTranslate}
                         translationShown={imageTranslation.shown}
                         translationBusy={translationBusy}
                         onDownload={handleDownload}
+                        onSlideshow={
+                          facts.fullSrc && stepNeighbours.inSequence && !(prevStepDisabled && nextStepDisabled)
+                            ? handleOpenSlideshow
+                            : undefined
+                        }
                         onTranslate={handleTranslate}
                         onLayeredChange={setActionsLayered}
                       />
@@ -1435,7 +1465,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                     offline={offline}
                     deferredBodyReady={deferredBodyReady}
                     presentation={presentation}
-                    seedTranslations={seedTranslations}
+                    seedGlossary={seedGlossary}
                     scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
                     targetCommentId={activeTargetCommentId}
                     isStepping={isStepping}
@@ -1452,11 +1482,17 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           </div>
         </div>
       </div>
+      {/* Start the exact <img> request in parallel with the lazy viewer, only after a confirmed open. */}
+      {lightbox === 'single' && original && <link rel="preload" as="image" href={original} fetchPriority="high" />}
       {isLightboxOpen && (
-        <PicLightbox
-          open={isLightboxOpen}
+        <DetailLightbox
+          image={image}
+          checkAccess={viewer.check}
+          originalSrc={original || undefined}
+          transfer={transfer?.raw === facts.fullSrc ? transfer : null}
+          translated={imageTranslation.shown ? imageTranslation.url : null}
+          slideshow={lightbox === 'slideshow'}
           close={handleCloseLightbox}
-          slides={lightboxSlides}
           onDownload={handleDownload}
         />
       )}

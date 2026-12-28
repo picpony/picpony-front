@@ -15,7 +15,6 @@ import {
   getAssistantRuntime,
   getAssistantTurn,
   saveAssistantReceipt,
-  streamAssistantTask,
 } from '@/lib/api/assistant';
 import { ApiError, apiErrorMessage, isAborted } from '@/lib/api/errors';
 import { tasks as taskResource, coinTransactions, sessionUser } from '@/lib/resources';
@@ -44,12 +43,12 @@ import {
   pendingAction,
   str,
   uuid,
+  type AssistantStreamEvent,
   type AssistantAction,
   type AssistantCompactingState,
   type AssistantLiveTool,
   type AssistantMessage,
   type AssistantMessageImage,
-  type AssistantPending,
   type AssistantReceipt,
   type AssistantTask,
   type AssistantTaskPoll,
@@ -57,6 +56,7 @@ import {
 } from './protocol';
 import { validateChatImages, type CompressedAssistantImage } from './imageCompress';
 import { createStreamPacer, type StreamChunkKind } from './streamPacer';
+import { createTurnMonitor } from './turnMonitor';
 
 /** One piece of the live reply, in the order the turn produced it. */
 export type AssistantLiveBlock =
@@ -96,34 +96,33 @@ export interface AssistantSnapshot {
    */
   live: AssistantLiveBlock[];
 }
+const IDLE_TURN = {
+  cancelling: false,
+  streamingActive: false,
+  task: null,
+  receipts: [],
+  compacting: null,
+  streaming: '',
+  tools: [],
+  live: [],
+  status: '',
+};
 const INITIAL: AssistantSnapshot = {
   ready: false,
   available: false,
   loading: false,
   busy: false,
-  cancelling: false,
-  streamingActive: false,
+  ...IDLE_TURN,
   messages: [],
   draft: '',
   attachments: [],
   pending: null,
   pendingImages: [],
-  task: null,
-  receipts: [],
   error: '',
-  status: '',
-  compacting: null,
-  streaming: '',
-  tools: [],
-  live: [],
 };
 
-/** One status request at a time, no faster than the backend asks (≥ 500ms). */
-const POLL_MS = 900;
 /** Past the backend's own budget (up to 180s per model call / 360s turn) the panel stops waiting and offers 核对任务. */
 const POLL_LIMIT_MS = 360_000;
-/** Maximum automatic SSE reconnect attempts per model round after unexpected mid-turn drops. */
-const MAX_STREAM_RECONNECTS = 5;
 const ENDED: Record<string, string> = {
   failed: '彩彩 AI 未能完成此次请求，请稍后再试',
   cancelled: '已取消此操作',
@@ -194,11 +193,7 @@ export function createAssistantSession(
   let approvals: TaskApproval[] = [];
   /** Issued client calls this document has already taken up (the runner dedupes in-flight ones too). */
   const handled = new Set<string>();
-  /** Task ids the visitor explicitly stopped via `cancel()` so settlement shows a calm notice instead of an error. */
-  const cancelledTasks = new Set<string>();
-  let cancelInFlight = false;
-  let followAbort: AbortController | null = null;
-  let activeRunTaskId = '';
+  let currentMonitor: ReturnType<typeof createTurnMonitor> | null = null;
   /** In-memory compressed images held for an in-flight / unconfirmed `pending` send (never written to localStorage). */
   let pendingAttachmentItems: CompressedAssistantImage[] = [];
   /** Object URLs created for this session's attachments/messages, revoked cleanly on removal/clear/dispose. */
@@ -222,37 +217,7 @@ export function createAssistantSession(
       previewUrl: item.previewUrl,
       bytes: item.bytes,
     }));
-  /** The live reply stream for the turn being followed; the poll below remains authoritative. */
-  let live: AbortController | null = null;
-  let liveTaskId = '';
   let nextThinkingId = 1;
-  let pollWake: (() => void) | null = null;
-  const wakePoll = () => {
-    const wake = pollWake;
-    pollWake = null;
-    wake?.();
-  };
-  const sleepPoll = (ms: number, signal: AbortSignal) =>
-    new Promise<void>((resolve, reject) => {
-      if (signal.aborted) {
-        reject(new DOMException('Session closed', 'AbortError'));
-        return;
-      }
-      let settled = false;
-      const finish = (cb: () => void) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        signal.removeEventListener('abort', onAbort);
-        if (pollWake === onWake) pollWake = null;
-        cb();
-      };
-      const onWake = () => finish(resolve);
-      const onAbort = () => finish(() => reject(new DOMException('Session closed', 'AbortError')));
-      const timer = setTimeout(() => finish(resolve), ms);
-      pollWake = onWake;
-      signal.addEventListener('abort', onAbort, { once: true });
-    });
   const emitPacedChunk = (kind: StreamChunkKind, chunk: string) => {
     if (!chunk || disposed) return;
     let nextLive = snapshot.live;
@@ -316,6 +281,10 @@ export function createAssistantSession(
   };
   const runner = createActionRunner({
     assertCurrent,
+    assertDispatchable(taskId) {
+      if (snapshot.task?.id !== taskId || snapshot.cancelling) throw new DOMException('Turn stopped', 'AbortError');
+      if (!isActive()) throw new Error('会话已暂停，请返回彩彩 AI 核对任务');
+    },
     permission: async () => {
       const mode = await getAssistantPermission(token);
       assertCurrent();
@@ -324,11 +293,7 @@ export function createAssistantSession(
     },
     claim: (task, call) => claimAssistantAction(token, task, call),
     save: (receipt) => saveAssistantReceipt(token, receipt),
-    dispatch: async (action, claim) => {
-      assertCurrent();
-      if (!isActive()) throw new Error('会话已暂停，请返回彩彩 AI 核对任务');
-      return dispatchAssistantAction(token, pageInstance, action, claim);
-    },
+    dispatch: (action, claim) => dispatchAssistantAction(token, pageInstance, action, claim),
     failure: apiErrorMessage,
     definitive: (error) =>
       error instanceof ActionRejected ||
@@ -342,16 +307,6 @@ export function createAssistantSession(
     actions: [],
     confirmed: false,
   });
-
-  /**
-   * One live tool event folded into the list the panel shows, keyed by the server's call id so
-   * the first fragment (name only) and the completed call are one row.
-   */
-  function mergeTool(tools: AssistantLiveTool[], event: AssistantLiveTool): AssistantLiveTool[] {
-    const index = tools.findIndex((tool) => tool.id === event.id);
-    if (index < 0) return [...tools, event].slice(-8);
-    return tools.map((tool, at) => (at === index ? { ...tool, ...event, ok: event.ok ?? tool.ok } : tool));
-  }
 
   /** Append a thinking delta to the trailing thinking block, starting a new block after text or tools. */
   function appendThinking(blocks: AssistantLiveBlock[], text: string): AssistantLiveBlock[] {
@@ -391,67 +346,47 @@ export function createAssistantSession(
   }
 
   /** Filter persisted assistant messages from a turn projection to readable entries with their UUIDs. */
-  function usableTurnMessages(turn: AssistantTaskPoll) {
-    return turn.messages
+  function usableTurnMessages(messages: AssistantTaskPoll['messages']) {
+    return messages
       .map((message) => ({
         id: message.id,
         content: usableReply(message.content),
         thinking: message.thinking.trim(),
       }))
       .filter((message) => message.content.length > 0);
-  }
-
-  /**
-   * Append persisted assistant messages from a terminal turn (deduplicating by UUID inside `add`).
-   * Returns `true` when at least one readable persisted message was present.
-   */
-  function appendPersistedTurnMessages(turn: AssistantTaskPoll): boolean {
-    const usableMessages = usableTurnMessages(turn);
-    if (usableMessages.length > 0) {
-      for (const message of usableMessages) {
-        add('assistant', message.content, message.id, undefined, message.thinking || undefined);
-      }
-      return true;
-    }
-    const fallbackText = usableReply(turn.reply);
-    if (fallbackText) {
-      add('assistant', fallbackText, turn.message_id, undefined, turn.thinking.trim() || undefined);
-      return true;
-    }
-    return false;
   }
 
   /** Extract persisted assistant messages carried directly on a confirmation decision payload, if any. */
   function parseDecisionMessages(result: JsonObject) {
-    const fromArray = parseTurnMessages(result.messages)
-      .map((message) => ({
-        id: message.id,
-        content: usableReply(message.content),
-        thinking: message.thinking.trim(),
-      }))
-      .filter((message) => message.content.length > 0);
+    const fromArray = usableTurnMessages(parseTurnMessages(result.messages));
     if (fromArray.length > 0) return fromArray;
     const messageId = uuid(result.message_id);
     const reply = usableReply(str(result.reply) || str(result.message));
     return messageId && reply ? [{ id: messageId, content: reply, thinking: '' }] : [];
   }
 
+  function finishTurn(patch: Partial<AssistantSnapshot> = {}) {
+    currentMonitor?.stop();
+    streamPacer.clear();
+    handled.clear();
+    publish({ ...IDLE_TURN, ...patch });
+  }
+
   function settleTurn(turn: AssistantTaskPoll) {
     streamPacer.flush();
     syncConversationRevision(turn.conversation_revision);
-    const userStopped = turn.status === 'cancelled' && cancelledTasks.has(turn.id);
-    cancelledTasks.delete(turn.id);
     const finished = turn.status === 'done';
     const cancelled = turn.status === 'cancelled';
+    const userStopped = cancelled && snapshot.cancelling;
     const liveThinking = snapshot.live
       .flatMap((block) => (block.type === 'thinking' ? [block.text] : []))
       .join('\n\n')
       .trim();
     const liveTools = snapshot.live.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
     const tools = finished ? liveTools : cancelled ? [] : liveTools.filter((tool) => tool.ok !== undefined);
-    const turnReceipts = snapshot.receipts.filter((r) => r.task_id === turn.id);
-    const completedReceipt = [...turnReceipts].reverse().find((r) => r.ok);
-    const usableMessages = usableTurnMessages(turn);
+    const turnReceipts = userStopped ? [] : snapshot.receipts.filter((r) => r.task_id === turn.id);
+    const completedReceipt = turnReceipts.some((r) => r.ok);
+    const usableMessages = usableTurnMessages(turn.messages);
     const fallbackText = !usableMessages.length ? usableReply(turn.reply) : '';
     const hasUsableText = usableMessages.length > 0 || fallbackText.length > 0;
     if (usableMessages.length > 0) {
@@ -483,16 +418,7 @@ export function createAssistantSession(
       );
     }
     const failureNotice = turn.notice.trim() || ENDED[turn.status] || '彩彩 AI 未能完成此次请求，请稍后再试';
-    abortStream();
-    publish({
-      task: null,
-      cancelling: false,
-      compacting: null,
-      streaming: '',
-      streamingActive: false,
-      tools: [],
-      live: [],
-      receipts: [],
+    finishTurn({
       status: userStopped && !hasUsableText ? '已停止生成' : '',
       /* A turn that ends without readable words is a failure, not an empty bubble. When a failed,
          interrupted, or cancelled turn persisted its own assistant message, that message is the
@@ -510,310 +436,162 @@ export function createAssistantSession(
     });
   }
 
-  /** Settle a turn that finished while tailed passively after `restore()` (outside `follow()`). */
-  async function settleRestoredTurn(taskId: string) {
-    if (disposed || snapshot.busy || snapshot.task?.id !== taskId || !conversationId) return;
-    try {
-      assertCurrent();
-      const turn = await getAssistantTurn(token, conversationId, taskId, controller.signal);
-      assertCurrent();
-      if (disposed || snapshot.busy || snapshot.task?.id !== taskId) return;
-      syncConversationRevision(turn.conversation_revision);
-      if (!ACTIVE_STATES.includes(turn.status)) {
-        settleTurn(turn);
-        assistantQuota.expire({ token });
-      }
-    } catch {
-      /* User can still click 核对任务 if the settle poll fails transiently. */
-    }
+  function streamStatus(live = snapshot.live) {
+    return hasVisibleText(live) ? REPLYING_STATUS : THINKING_STATUS;
   }
 
-  /** Tail the turn's events. A stream failure costs the live view only; `follow` keeps polling and reconnecting. */
-  function startStream(taskId: string, options: { preserveIfOpen?: boolean } = {}) {
-    if (options.preserveIfOpen && live && liveTaskId === taskId && !live.signal.aborted) {
+  /** The ordered live blocks own the tools; keep only the latest eight for the status line. */
+  function updateTools(live: AssistantLiveBlock[], patch: Partial<AssistantSnapshot> = {}) {
+    const tools = live.flatMap((block) => (block.type === 'tool' ? [block.tool] : [])).slice(-8);
+    publish({ live, tools, ...patch });
+  }
+
+  function handleStreamEvent(event: AssistantStreamEvent) {
+    if (event.type === 'thinking' || event.type === 'delta') {
+      if (snapshot.compacting) {
+        publish({
+          compacting: null,
+          status: event.type === 'delta' && event.text.trim() ? REPLYING_STATUS : THINKING_STATUS,
+        });
+      }
+      streamPacer.push(event.type, event.text);
       return;
     }
-    abortStream();
-    const stream = new AbortController();
-    live = stream;
-    liveTaskId = taskId;
-    publish({ streamingActive: true });
-    void streamAssistantTask(
-      token,
-      taskId,
-      (event) => {
-        if (stream.signal.aborted || disposed) return;
-        if (event.type === 'thinking') {
-          if (snapshot.compacting) publish({ compacting: null, status: THINKING_STATUS });
-          streamPacer.push('thinking', event.text);
-          return;
-        }
-        if (event.type === 'delta') {
-          if (snapshot.compacting) {
-            publish({ compacting: null, status: event.text.trim() ? REPLYING_STATUS : THINKING_STATUS });
-          }
-          streamPacer.push('delta', event.text);
-          return;
-        }
-        if (event.type === 'sync') {
-          /* Authoritative replay from server history (on reconnect or lag recovery): drop any
-             stale queued characters and replace local live state cleanly so replayed thinking/text/
-             tools never duplicate, and hydrate active compaction progress when refreshing mid-compaction. */
-          streamPacer.clear();
-          const nextCompacting = event.compacting ?? null;
-          publish({
-            streaming: '',
-            tools: [],
-            live: [],
-            compacting: nextCompacting,
-            ...(nextCompacting
-              ? { status: compactingStatusText(nextCompacting) }
-              : snapshot.compacting
-                ? { status: THINKING_STATUS }
-                : {}),
-          });
-          return;
-        }
-        if (event.type === 'reset') {
-          /* A fallback attempt starts after a failed provider call: drop queued partial characters
-             and trim trailing partial thinking, text, and uncompleted tool calls (`ok === undefined`)
-             emitted by that attempt while keeping earlier completed tool rounds intact. */
-          streamPacer.clear();
-          let end = snapshot.live.length;
-          while (end > 0) {
-            const tail = snapshot.live[end - 1];
-            if (tail.type === 'tool' && tail.tool.ok !== undefined) break;
-            end -= 1;
-          }
-          const nextLive = end === snapshot.live.length ? snapshot.live : snapshot.live.slice(0, end);
-          const keptTools = nextLive.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
-          publish({
-            compacting: null,
-            streaming: '',
-            tools: keptTools,
-            live: nextLive,
-            ...(snapshot.compacting || (!hasVisibleText(nextLive) && snapshot.status === REPLYING_STATUS)
-              ? { status: THINKING_STATUS }
-              : {}),
-          });
-          return;
-        }
-        /* Flush queued thinking/text tokens immediately before any structural or terminal event
-           so final text and tool transitions never lag behind paced characters. */
-        streamPacer.flush();
-        if (event.type === 'compacting') {
-          if (event.active) {
-            const nextCompacting: AssistantCompactingState = {
-              attempt: event.attempt,
-              maxAttempts: event.max_attempts,
-            };
-            publish({
-              compacting: nextCompacting,
-              status: compactingStatusText(nextCompacting),
-            });
-          } else {
-            publish({
-              compacting: null,
-              ...(snapshot.compacting
-                ? { status: hasVisibleText(snapshot.live) ? REPLYING_STATUS : THINKING_STATUS }
-                : {}),
-            });
-          }
-        } else if (event.type === 'tool') {
-          const tool = { id: event.id, name: event.name, arguments: event.arguments };
-          publish({
-            compacting: null,
-            tools: mergeTool(snapshot.tools, tool),
-            live: mergeLiveTool(snapshot.live, tool),
-            ...(snapshot.compacting
-              ? { status: hasVisibleText(snapshot.live) ? REPLYING_STATUS : THINKING_STATUS }
-              : {}),
-          });
-        } else if (event.type === 'tool_result') {
-          publish({
-            tools: snapshot.tools.map((tool) => (tool.id === event.id ? { ...tool, ok: event.ok } : tool)),
-            live: snapshot.live.map((block) =>
-              block.type === 'tool' && block.tool.id === event.id
-                ? { type: 'tool', tool: { ...block.tool, ok: event.ok } }
-                : block,
-            ),
-          });
-        } else if (event.type === 'done') {
-          /* Surface non-streamed fallback reply/thinking immediately before `follow` settles. */
-          let nextLive = snapshot.live;
-          if (event.thinking?.trim() && !nextLive.some((block) => block.type === 'thinking')) {
-            nextLive = appendThinking(nextLive, event.thinking);
-          }
-          if (event.reply?.trim() && !nextLive.some((block) => block.type === 'text')) {
-            nextLive = appendText(nextLive, event.reply);
-          }
-          if (nextLive !== snapshot.live || snapshot.compacting) {
-            publish({ live: nextLive, streaming: event.reply, compacting: null });
-          }
-          stream.abort();
-          wakePoll();
-          if (!snapshot.busy) void settleRestoredTurn(taskId);
-        } else if (event.type === 'paused') {
-          /* Parked for client tool or confirmation: stop the stream, keep prior blocks visible. */
-          publish({
-            compacting: null,
-            streaming: '',
-            streamingActive: false,
-            ...(snapshot.compacting ? { status: '' } : {}),
-          });
-          stream.abort();
-          wakePoll();
-        } else if (event.type === 'failed') {
-          publish({
-            compacting: null,
-            streaming: '',
-            streamingActive: false,
-            ...(snapshot.compacting ? { status: '' } : {}),
-          });
-          stream.abort();
-          wakePoll();
-          if (!snapshot.busy) void settleRestoredTurn(taskId);
-        }
-      },
-      stream.signal,
-    )
-      .catch(() => {
-        /* polling is the source of truth; `follow` reconnects while the turn remains active */
-      })
-      .finally(() => {
-        if (live === stream) {
-          streamPacer.flush();
-          live = null;
-          liveTaskId = '';
-          if (!disposed) publish({ streamingActive: false });
-        }
+    if (event.type === 'sync') {
+      // Replay replaces the whole in-memory view, including characters still queued by the pacer.
+      streamPacer.clear();
+      const compacting = event.compacting ?? null;
+      publish({
+        streaming: '',
+        tools: [],
+        live: [],
+        compacting,
+        status: compacting ? compactingStatusText(compacting) : THINKING_STATUS,
       });
-  }
-  function abortStream() {
-    streamPacer.clear();
-    const prev = live;
-    live = null;
-    liveTaskId = '';
-    prev?.abort();
-  }
-  function stopStream() {
-    abortStream();
-    publish({
-      compacting: null,
-      streaming: '',
-      streamingActive: false,
-      ...(snapshot.compacting ? { status: '' } : {}),
-    });
+      return;
+    }
+    if (event.type === 'reset') {
+      // Roll back the failed provider attempt, retaining earlier completed tool rounds.
+      streamPacer.clear();
+      let end = snapshot.live.length;
+      while (end > 0) {
+        const tail = snapshot.live[end - 1];
+        if (tail.type === 'tool' && tail.tool.ok !== undefined) break;
+        end -= 1;
+      }
+      const nextLive = end === snapshot.live.length ? snapshot.live : snapshot.live.slice(0, end);
+      updateTools(nextLive, {
+        compacting: null,
+        streaming: nextLive.map((block) => (block.type === 'text' ? block.text : '')).join(''),
+        status: streamStatus(nextLive),
+      });
+      return;
+    }
+    streamPacer.flush();
+    switch (event.type) {
+      case 'compacting': {
+        const compacting = event.active ? { attempt: event.attempt, maxAttempts: event.max_attempts } : null;
+        publish({ compacting, status: compacting ? compactingStatusText(compacting) : streamStatus() });
+        break;
+      }
+      case 'tool': {
+        const tool = { id: event.id, name: event.name, arguments: event.arguments };
+        updateTools(mergeLiveTool(snapshot.live, tool), { compacting: null, status: streamStatus() });
+        break;
+      }
+      case 'tool_result':
+        updateTools(
+          snapshot.live.map((block) =>
+            block.type === 'tool' && block.tool.id === event.id
+              ? { type: 'tool', tool: { ...block.tool, ok: event.ok } }
+              : block,
+          ),
+        );
+        break;
+      case 'done': {
+        /* Surface non-streamed fallback reply/thinking immediately before `follow` settles. */
+        let nextLive = snapshot.live;
+        if (event.thinking?.trim() && !nextLive.some((block) => block.type === 'thinking')) {
+          nextLive = appendThinking(nextLive, event.thinking);
+        }
+        if (event.reply?.trim() && !nextLive.some((block) => block.type === 'text')) {
+          nextLive = appendText(nextLive, event.reply);
+        }
+        publish({ live: nextLive, streaming: event.reply, compacting: null, status: streamStatus(nextLive) });
+        break;
+      }
+      case 'paused':
+      case 'failed':
+        publish({ compacting: null, streaming: '', status: '' });
+        break;
+    }
   }
 
-  /** Poll one turn until it ends, parks on a confirmation, or outlives the backend's budget. */
-  async function follow(taskId: string) {
-    followAbort?.abort();
-    const turnAbort = new AbortController();
-    const onSessionAbort = () => turnAbort.abort();
-    if (controller.signal.aborted) turnAbort.abort();
-    else controller.signal.addEventListener('abort', onSessionAbort, { once: true });
-    followAbort = turnAbort;
-    activeRunTaskId = taskId;
+  /** A restored turn follows the same read path, but only explicit user actions can run browser calls. */
+  async function follow(taskId: string, restored?: { ready(): void }) {
+    const monitor = createTurnMonitor(token, conversationId, taskId, handleStreamEvent, (streamingActive) => {
+      if (!streamingActive) streamPacer.flush();
+      publish({ streamingActive });
+    });
+    currentMonitor = monitor;
+    const started = Date.now();
     try {
-      const cid = await ensureConversation(turnAbort.signal);
-      startStream(taskId, { preserveIfOpen: true });
-      const started = Date.now();
-      let streamReconnects = 0;
-      let nextReconnectAt = 0;
+      if (snapshot.task?.status !== 'waiting_confirmation') {
+        monitor.connect();
+        restored?.ready();
+      }
       for (;;) {
+        const turn = await monitor.read();
         assertCurrent();
-        if (turnAbort.signal.aborted || (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId)) return;
-        const turn = await getAssistantTurn(token, cid, taskId, turnAbort.signal);
-        assertCurrent();
+        if (snapshot.task?.id !== taskId) return;
         syncConversationRevision(turn.conversation_revision);
-        if (turnAbort.signal.aborted || (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId)) return;
-        if (turn.status === 'waiting_confirmation') {
-          stopStream();
-          presentPending(taskId, turn.status, turn.pending_confirmation);
-          return;
+        if (!ACTIVE_STATES.includes(turn.status)) return settleTurn(turn);
+        if (snapshot.cancelling) {
+          await monitor.wait();
+          continue;
         }
-        /* Calls the server issued to this page while the turn runs (page observations, clicks, reads
-           and confirmed / fully granted writes). Each is executed once: the runner claims it (a call
-           already answered comes back `cached`) and its receipt resumes the model. */
+        if (turn.status === 'waiting_confirmation') {
+          monitor.closeStream();
+          return presentPending(turn);
+        }
         const calls = turn.client_calls.filter((call) => call.task_id === taskId && !handled.has(call.id));
         if (calls.length) {
+          monitor.closeStream();
+          if (restored) {
+            publish({ task: following(taskId, turn.status), status: '' });
+            return;
+          }
           publish({ task: following(taskId, turn.status), status: '彩彩 AI 正在操作页面…' });
-          calls.forEach((call) => handled.add(call.id));
-          /* A paused or failed run releases its calls for 核对任务; the runner's journal still keeps a
-             write that may have reached the backend from being sent twice. */
-          const release = () => calls.forEach((call) => handled.delete(call.id));
-          const ran = await runActions(taskId, calls.map(clientCallAction)).catch((error: unknown) => {
-            release();
-            throw error;
-          });
-          if (!ran) {
-            release();
-            return;
-          }
-          if (turnAbort.signal.aborted || cancelledTasks.has(taskId)) return;
-          /* The final receipt reopened the turn on the backend: reconnect SSE immediately so the
-             resumed model generation streams live instead of waiting for the final poll. */
-          streamReconnects = 0;
-          nextReconnectAt = 0;
-          startStream(taskId);
-          await sleepPoll(POLL_MS, turnAbort.signal);
-          continue;
-        }
-        if (ACTIVE_STATES.includes(turn.status)) {
+          if (!(await runActions(taskId, calls.map(clientCallAction)))) return;
+          monitor.restart();
+        } else {
+          restored?.ready();
           if (Date.now() - started > POLL_LIMIT_MS) {
-            stopStream();
-            publish({
-              task: following(taskId, turn.status),
-              status: '',
-            });
+            publish({ task: following(taskId, turn.status), status: '' });
             return;
           }
-          /* Reconnect SSE with bounded backoff if a proxy idle timeout or transient network drop
-             closed the stream while the turn is still running on the server. */
-          if (
-            turn.status !== 'waiting_confirmation' &&
-            !live &&
-            streamReconnects < MAX_STREAM_RECONNECTS &&
-            Date.now() >= nextReconnectAt
-          ) {
-            streamReconnects += 1;
-            nextReconnectAt = Date.now() + Math.min(4000, 500 * 2 ** (streamReconnects - 1));
-            startStream(taskId);
+          monitor.connect();
+          const status = snapshot.compacting ? compactingStatusText(snapshot.compacting) : streamStatus();
+          if (snapshot.task.status !== turn.status || snapshot.status !== status) {
+            publish({ task: following(taskId, turn.status), status });
           }
-          const nextStatus = snapshot.compacting
-            ? compactingStatusText(snapshot.compacting)
-            : hasVisibleText(snapshot.live)
-              ? REPLYING_STATUS
-              : THINKING_STATUS;
-          if (snapshot.task?.id !== taskId || snapshot.task?.status !== turn.status || snapshot.status !== nextStatus) {
-            publish({ task: following(taskId, turn.status), status: nextStatus });
-          }
-          await sleepPoll(POLL_MS, turnAbort.signal);
-          continue;
         }
-        settleTurn(turn);
-        return;
+        await monitor.wait();
       }
     } finally {
-      controller.signal.removeEventListener('abort', onSessionAbort);
-      if (followAbort === turnAbort) followAbort = null;
+      monitor.stop();
+      currentMonitor = null;
+      if (snapshot.compacting) publish({ compacting: null, status: '' });
     }
   }
   /** Present a turn's pending action as a confirmation card without an extra round-trip. */
-  function presentPending(taskId: string, status: string, pending: AssistantPending | null) {
-    if (cancelledTasks.has(taskId)) return;
+  function presentPending(turn: AssistantTaskPoll) {
+    const { id: taskId, pending_confirmation: pending } = turn;
     if (!pending) {
-      publish({
-        task: ACTIVE_STATES.includes(status) ? following(taskId, status) : null,
-        status: ACTIVE_STATES.includes(status) ? '待确认的操作已失效，可核对任务' : '',
-      });
+      publish({ task: following(taskId, turn.status), status: '待确认的操作已失效，可核对任务' });
       return;
     }
-    if (taskRejected(approvals, taskId)) {
-      publish({ task: null, status: '此操作已取消' });
-      return;
-    }
+    if (taskRejected(approvals, taskId)) return finishTurn({ status: '此操作已取消' });
     publish({
       task: {
         id: taskId,
@@ -829,14 +607,21 @@ export function createAssistantSession(
   async function runActions(taskId: string, actions: AssistantAction[]) {
     for (const action of actions) {
       assertCurrent();
-      if (cancelledTasks.has(taskId)) return false;
+      if (snapshot.task?.id !== taskId || snapshot.cancelling) return false;
+      if (handled.has(action.call_id)) continue;
       if (!isActive()) {
         publish({ status: '任务已暂停，返回后可核对结果' });
         return false;
       }
-      const result = await runner.run(action, taskId, action.approval_granted);
+      const result = await runner.run(action, taskId, action.approval_granted).catch((error: unknown) => {
+        if (snapshot.task?.id !== taskId || snapshot.cancelling) return null;
+        throw error;
+      });
+      if (!result) return false;
+      assertCurrent();
+      if (snapshot.task?.id !== taskId || snapshot.cancelling) return false;
+      handled.add(action.call_id);
       publish({ receipts: [...snapshot.receipts, result].slice(-24) });
-      if (cancelledTasks.has(taskId)) return false;
       if (result.defer_navigation) {
         // The same explicitly requested task can continue on its own destination after the
         // modal's history layer closes. A user closing chat before navigation still pauses it.
@@ -858,55 +643,39 @@ export function createAssistantSession(
         assertCurrent();
       }
     }
-    return true;
+    return snapshot.task?.id === taskId && !snapshot.cancelling;
   }
   /**
    * Settle a confirmation rejection or domain refusal into the live thread, preferring the
    * backend's persisted assistant message UUID (either inline on `result` or from the turn
    * projection) so live UI matches page reload 1:1 without duplicate bubbles.
    */
-  async function settleDecisionTermination(
-    taskId: string,
-    result: JsonObject,
-    fallbackStatus: string,
-    keepStatusWhenPersisted: boolean,
-  ) {
-    const directMessages = parseDecisionMessages(result);
-    let persisted = false;
-    if (directMessages.length > 0) {
-      for (const message of directMessages) {
-        add('assistant', message.content, message.id, undefined, message.thinking || undefined);
-      }
-      persisted = true;
-    } else {
-      try {
-        const cid = await ensureConversation(controller.signal);
-        const turn = await getAssistantTurn(token, cid, taskId, controller.signal);
-        assertCurrent();
-        syncConversationRevision(turn.conversation_revision);
-        persisted = appendPersistedTurnMessages(turn);
-      } catch (error) {
-        if (isAborted(error) || disposed) throw error;
-        try {
-          assertCurrent();
-        } catch {
-          throw error;
-        }
-      }
+  async function settleDecisionTermination(taskId: string, result: JsonObject, fallbackStatus: string) {
+    let messages = parseDecisionMessages(result);
+    if (!messages.length) {
+      const turn = await decisionProjection(taskId);
+      if (turn) messages = usableTurnMessages(turn.messages);
     }
-    abortStream();
-    publish({
-      task: null,
-      cancelling: false,
-      compacting: null,
-      streaming: '',
-      streamingActive: false,
-      tools: [],
-      live: [],
-      receipts: [],
-      status: persisted && !keepStatusWhenPersisted ? '' : fallbackStatus,
-      error: '',
-    });
+    if (snapshot.task?.id !== taskId) return;
+    for (const message of messages) {
+      add('assistant', message.content, message.id, undefined, message.thinking || undefined);
+    }
+    finishTurn({ status: messages.length ? '' : fallbackStatus, error: '' });
+  }
+
+  /** A decision can already have settled the turn even if the confirmation endpoint returned a refusal. */
+  async function decisionProjection(taskId: string) {
+    try {
+      const turn = await getAssistantTurn(token, conversationId, taskId, controller.signal);
+      assertCurrent();
+      if (snapshot.task?.id !== taskId) return null;
+      syncConversationRevision(turn.conversation_revision);
+      return turn;
+    } catch (error) {
+      if (isAborted(error)) throw error;
+      assertCurrent();
+      return null;
+    }
   }
 
   /**
@@ -916,15 +685,11 @@ export function createAssistantSession(
    * `{success:false, code, message}`; a rejection is `{status:'cancelled'}`.
    */
   async function applyDecision(taskId: string, action: AssistantAction, result: JsonObject) {
-    activeRunTaskId = taskId;
+    if (snapshot.task?.id !== taskId || snapshot.cancelling) return;
     if (typeof result.conversation_revision === 'number') syncConversationRevision(result.conversation_revision);
-    if (result.success === false) {
-      await settleDecisionTermination(taskId, result, str(result.message, 300) || '操作未执行', false);
-      return;
-    }
-    if (result.status === 'cancelled') {
-      await settleDecisionTermination(taskId, result, '已取消此操作', false);
-      return;
+    if (result.success === false || result.status === 'cancelled') {
+      const fallback = result.success === false ? str(result.message, 300) || '操作未执行' : '已取消此操作';
+      return settleDecisionTermination(taskId, result, fallback);
     }
     const first = obj(Array.isArray(result.results) ? result.results[0] : undefined);
     const dispatched = result.dispatched === true ? result : first.dispatched === true ? first : null;
@@ -932,29 +697,11 @@ export function createAssistantSession(
       const callId = uuid(dispatched.call_id);
       if (!callId) throw new Error('服务器未返回确认凭证，未执行');
       publish({ task: following(taskId, 'running'), status: '彩彩 AI 正在执行操作…' });
-      handled.add(callId);
-      const release = () => handled.delete(callId);
       const ran = await runActions(taskId, [
-        {
-          name: action.name,
-          arguments: action.arguments,
-          call_id: callId,
-          risk: 'write_confirm',
-          approval_granted: true,
-        },
-      ]).catch((error: unknown) => {
-        release();
-        throw error;
-      });
-      if (!ran) {
-        release();
-        return;
-      }
-      if (cancelledTasks.has(taskId)) return;
-      await follow(taskId);
-      return;
-    }
-    if (result.status === 'completed') {
+        { ...action, call_id: callId, risk: 'write_confirm', approval_granted: true },
+      ]);
+      if (!ran) return;
+    } else if (result.status === 'completed') {
       const ok = first.ok === true;
       const summary = ok ? `已完成 ${actionLabel(action)}` : str(first.message, 300) || `未完成 ${actionLabel(action)}`;
       const receipt: AssistantReceipt = {
@@ -968,21 +715,20 @@ export function createAssistantSession(
       };
       journal.save(receipt);
       journal.acknowledge(taskId, action.call_id);
-      publish({
-        receipts: [...snapshot.receipts, receipt].slice(-24),
-        live: snapshot.live.map((block) =>
-          block.type === 'tool' && block.tool.name === action.name
-            ? { type: 'tool' as const, tool: { ...block.tool, ok } }
+      updateTools(
+        snapshot.live.map((block) =>
+          block.type === 'tool' && block.tool.name === action.name && block.tool.ok === undefined
+            ? { type: 'tool', tool: { ...block.tool, ok } }
             : block,
         ),
-        tools: snapshot.tools.map((tool) => (tool.name === action.name ? { ...tool, ok } : tool)),
-      });
+        { receipts: [...snapshot.receipts, receipt].slice(-24) },
+      );
       taskResource.expire({ token });
       coinTransactions.expire();
       sessionUser.expire({ token });
-      await follow(taskId);
-      return;
     }
+    if (snapshot.task?.id !== taskId || snapshot.cancelling) return;
+    publish({ task: following(taskId, 'running'), status: THINKING_STATUS });
     await follow(taskId);
   }
   /** The reviewed action a stored approval was made for (its signature is `[name, arguments]`). */
@@ -1005,15 +751,13 @@ export function createAssistantSession(
     }
   }
   async function run(operation: () => Promise<void>) {
-    if (snapshot.busy || disposed) return;
-    activeRunTaskId = '';
+    if (snapshot.busy || snapshot.cancelling || disposed) return;
     try {
       assertCurrent();
       publish({ busy: true, error: '' });
       await operation();
     } catch (error) {
-      const cancelledCurrent = activeRunTaskId !== '' && cancelledTasks.has(activeRunTaskId);
-      if (!disposed && !isAborted(error) && !cancelledCurrent) {
+      if (!disposed && !isAborted(error) && !snapshot.cancelling) {
         try {
           assertCurrent();
           publish({ error: apiErrorMessage(error), status: '' });
@@ -1022,8 +766,6 @@ export function createAssistantSession(
         }
       }
     } finally {
-      if (activeRunTaskId) cancelledTasks.delete(activeRunTaskId);
-      activeRunTaskId = '';
       continuingNavigation = false;
       if (!disposed) publish({ busy: false });
       if (!disposed) {
@@ -1049,7 +791,7 @@ export function createAssistantSession(
       };
     },
     restore() {
-      if (restoring || disposed || snapshot.busy) return restoring ?? Promise.resolve();
+      if (restoring || disposed || snapshot.busy || snapshot.cancelling) return restoring ?? Promise.resolve();
       restoring = (async () => {
         publish({ loading: true, error: '' });
         try {
@@ -1094,16 +836,23 @@ export function createAssistantSession(
             }
           }
           publish({
+            ...IDLE_TURN,
             ready: true,
             available: true,
             messages: state.messages,
-            receipts: [],
             task: activeTask ? following(activeTask.id, activeTask.status) : null,
-            status: '',
           });
-          /* A turn still running here lost its page's stream on reload; tail it again. A parked
-             confirmation is not streamed — the card is the whole of that state. */
-          if (activeTask && activeTask.status !== 'waiting_confirmation') startStream(activeTask.id);
+          if (!activeTask) return;
+          if (
+            activeTask.status !== 'waiting_confirmation' &&
+            state.client_calls.some((call) => call.task_id === activeTask.id)
+          )
+            return;
+          // Resolve once the preview takes over or a card/terminal state has been rendered. Another
+          // tab can already have confirmed the action between history and the first projection.
+          await new Promise<void>((ready) => {
+            void run(() => follow(activeTask.id, { ready })).finally(ready);
+          });
         } catch (error) {
           if (!disposed && !isAborted(error)) publish({ error: apiErrorMessage(error), ready: true });
         } finally {
@@ -1155,7 +904,7 @@ export function createAssistantSession(
     },
     send() {
       return run(async () => {
-        if (!snapshot.available || !isActive()) return;
+        if (!snapshot.available || snapshot.task || !isActive()) return;
         if (snapshot.pending?.imageCount && !pendingAttachmentItems.length) {
           throw new Error('刷新页面后原图片附件已失效，请核对记录或保留草稿后重新添加图片');
         }
@@ -1238,12 +987,8 @@ export function createAssistantSession(
           pending: null,
           pendingImages: [],
           task: following(turn.id, turn.status),
-          compacting: null,
-          streaming: '',
-          tools: [],
-          live: [],
-          receipts: [],
         });
+        if (turn.status === 'waiting_confirmation' && turn.pending_confirmation) return presentPending(turn);
         if (!ACTIVE_STATES.includes(turn.status)) {
           settleTurn(turn);
           return;
@@ -1257,22 +1002,23 @@ export function createAssistantSession(
      */
     async cancel() {
       const task = snapshot.task;
-      if (disposed || cancelInFlight || !task || task.pending_id) return;
+      if (disposed || snapshot.cancelling || !task || task.pending_id) return;
       const taskId = task.id;
-      cancelInFlight = true;
-      cancelledTasks.add(taskId);
+      const ownsTurn = () => !disposed && snapshot.cancelling && snapshot.task?.id === taskId;
       publish({ cancelling: true, error: '' });
       try {
         assertCurrent();
-        const cid = await ensureConversation(controller.signal);
+        const cid = conversationId;
         let result: AssistantTaskPoll;
         try {
           result = await cancelAssistantTurn(token, cid, taskId, conversationRevision);
         } catch (error) {
           if (error instanceof AssistantRefusal && error.status === 409 && error.code === 'HISTORY_CONFLICT') {
             assertCurrent();
+            if (!ownsTurn()) return;
             const latest = await getAssistantTurn(token, cid, taskId, controller.signal);
             assertCurrent();
+            if (!ownsTurn()) return;
             syncConversationRevision(latest.conversation_revision);
             result = ACTIVE_STATES.includes(latest.status)
               ? await cancelAssistantTurn(token, cid, taskId, conversationRevision)
@@ -1282,46 +1028,26 @@ export function createAssistantSession(
           }
         }
         assertCurrent();
-        syncConversationRevision(result.conversation_revision);
-        assistantQuota.expire({ token });
-        if (result.status === 'cancelled') {
-          followAbort?.abort();
-          abortStream();
-          const persisted = appendPersistedTurnMessages(result);
-          publish({
-            task: null,
-            cancelling: false,
-            compacting: null,
-            streaming: '',
-            streamingActive: false,
-            tools: [],
-            live: [],
-            receipts: [],
-            status: persisted ? '' : '已停止生成',
-            error: '',
-          });
-          wakePoll();
-          if (!snapshot.busy) cancelledTasks.delete(taskId);
-        } else {
-          /* The turn already completed right before cancel landed; let poll/settle deliver it cleanly. */
-          cancelledTasks.delete(taskId);
+        // A concurrent poll can already have settled this turn and unlocked the next one.
+        if (!ownsTurn()) return;
+        if (ACTIVE_STATES.includes(result.status)) {
+          syncConversationRevision(result.conversation_revision);
           publish({ cancelling: false });
-          wakePoll();
-          if (!snapshot.busy && snapshot.task?.id === taskId) settleTurn(result);
+          return;
         }
+        const followingTurn = snapshot.busy;
+        settleTurn(result);
+        if (!followingTurn) assistantQuota.expire({ token });
       } catch (error) {
-        cancelledTasks.delete(taskId);
-        if (!disposed && !isAborted(error)) {
-          try {
-            assertCurrent();
-            publish({ cancelling: false, error: apiErrorMessage(error) });
-          } catch {
-            /* Another account owns the screen now. */
-          }
+        if (!ownsTurn() || isAborted(error)) return;
+        try {
+          assertCurrent();
+          publish({ error: apiErrorMessage(error) });
+        } catch {
+          // Another account owns the screen now.
         }
       } finally {
-        cancelInFlight = false;
-        if (!disposed && snapshot.cancelling) publish({ cancelling: false });
+        if (ownsTurn()) publish({ cancelling: false });
       }
     },
     decide(decision: 'confirm' | 'reject') {
@@ -1345,38 +1071,10 @@ export function createAssistantSession(
           result = await decideAssistantAction(token, pendingId, decision);
         } catch (error) {
           if (error instanceof AssistantRefusal) {
-            assertCurrent();
-            let settledTurn: AssistantTaskPoll | null = null;
-            try {
-              const cid = await ensureConversation(controller.signal);
-              const turn = await getAssistantTurn(token, cid, task.id, controller.signal);
-              assertCurrent();
-              syncConversationRevision(turn.conversation_revision);
-              if (!ACTIVE_STATES.includes(turn.status)) settledTurn = turn;
-            } catch (pollError) {
-              if (isAborted(pollError) || disposed) throw pollError;
-              try {
-                assertCurrent();
-              } catch {
-                throw pollError;
-              }
-            }
-            if (settledTurn) {
-              if (usableTurnMessages(settledTurn).length > 0 || usableReply(settledTurn.reply)) {
-                settleTurn(settledTurn);
-                return;
-              }
-              abortStream();
-              publish({
-                task: null,
-                cancelling: false,
-                compacting: null,
-                streaming: '',
-                streamingActive: false,
-                tools: [],
-                live: [],
-                receipts: [],
-              });
+            const turn = await decisionProjection(task.id);
+            if (turn && !ACTIVE_STATES.includes(turn.status)) {
+              if (usableTurnMessages(turn.messages).length || usableReply(turn.reply)) return settleTurn(turn);
+              finishTurn();
             }
           }
           throw error;
@@ -1392,22 +1090,8 @@ export function createAssistantSession(
      */
     resume() {
       const task = snapshot.task;
-      if (!task) return Promise.resolve();
+      if (!task || task.pending_id) return Promise.resolve();
       return run(async () => {
-        if (task.status === 'waiting_confirmation' && !task.pending_id) {
-          const cid = await ensureConversation(controller.signal);
-          const turn = await getAssistantTurn(token, cid, task.id, controller.signal);
-          assertCurrent();
-          syncConversationRevision(turn.conversation_revision);
-          if (turn.status === 'waiting_confirmation') {
-            presentPending(task.id, turn.status, turn.pending_confirmation);
-            return;
-          }
-          if (!ACTIVE_STATES.includes(turn.status)) {
-            settleTurn(turn);
-            return;
-          }
-        }
         const record = approvals.find((item) => item.taskId === task.id && item.decision === 'confirm');
         const action = record && approvedActionOf(record);
         if (record && action && task.status === 'running') {
@@ -1439,23 +1123,9 @@ export function createAssistantSession(
         assertCurrent();
         syncConversationRevision(saved.revision);
         writeJournalText(accountId, 'pending-chat', null);
-        abortStream();
         pendingAttachmentItems = [];
         revokeAllUrls();
-        publish({
-          messages: [],
-          attachments: [],
-          receipts: [],
-          task: null,
-          pending: null,
-          pendingImages: [],
-          compacting: null,
-          streaming: '',
-          streamingActive: false,
-          status: '',
-          tools: [],
-          live: [],
-        });
+        finishTurn({ messages: [], attachments: [], pending: null, pendingImages: [] });
       });
     },
     /* Not through `run()` (it is not a request and must not show busy), so it catches for itself:
@@ -1487,12 +1157,8 @@ export function createAssistantSession(
     },
     dispose() {
       disposed = true;
-      abortStream();
-      followAbort?.abort();
-      followAbort = null;
-      activeRunTaskId = '';
-      cancelledTasks.clear();
-      wakePoll();
+      currentMonitor?.stop();
+      streamPacer.clear();
       pendingAttachmentItems = [];
       revokeAllUrls();
       controller.abort();

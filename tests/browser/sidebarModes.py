@@ -23,6 +23,8 @@ POSE = """() => {
   const score = scoreEl?.getBoundingClientRect();
   const bannerEl = page.querySelector('[data-sidebar-banner]');
   const bannerRect = bannerEl?.getBoundingClientRect();
+  const bannerEdge = bannerRect && document.elementFromPoint(
+    Math.min(host.right, bannerRect.right) - 8, bannerRect.top + bannerRect.height / 2);
   const bannerBadge = bannerEl?.querySelector('[data-featured-badge]')?.getBoundingClientRect();
   const tabBtn = page.querySelector('[data-sidebar-clip] [role="tab"]')?.getBoundingClientRect();
   const label = side.querySelector('.sidebar-row .sidebar-label');
@@ -33,6 +35,7 @@ POSE = """() => {
     layoutWidth: visual.getBoundingClientRect().width,
     visualContain: getComputedStyle(visual).contain,
     banner: bannerRect ? {left: bannerRect.left - host.left, width: bannerRect.width} : null,
+    bannerEdgeVisible: bannerEl?.contains(bannerEdge),
     bannerBadgeWidth: bannerBadge ? bannerBadge.width : null,
     tabWidth: tabBtn ? tabBtn.width : null,
     card: card ? {left: card.left - host.left, top: card.top, width: card.width, height: card.height} : null,
@@ -235,8 +238,11 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
         before_reads = len(feed_requests)
         slider = page.locator('#app-sidebar [data-sidebar-filter] input[type="range"]')
         slider.focus()
+        scroller = page.locator('main.app-scroller')
+        assert scroller.evaluate('el => { el.scrollTop = 1500; return el.scrollTop; }') > 900
         slider.press('ArrowRight')
         page.wait_for_function("() => localStorage.getItem('trixie_content_filter') === 'spoilers'")
+        assert scroller.evaluate('el => el.scrollTop') == 0, 'a new feed must not leave its loader above the viewport'
         page.wait_for_timeout(150)
         st_spoilers = page.evaluate(FILTER_STATE)
         assert st_spoilers['value'] == 1 and st_spoilers['valueText'] == '中等限制', st_spoilers
@@ -453,6 +459,8 @@ def cycle(page, target, animated=True):
             low, high = sorted([before['banner']['width'], after['banner']['width']])
             if high - low > 2:
                 assert any(low + 0.5 < f['banner']['width'] < high - 0.5 for f in moving), moving
+                if before['bannerEdgeVisible'] and after['bannerEdgeVisible']:
+                    assert all(f['bannerEdgeVisible'] for f in moving), 'A clipped wrapper cuts off the resizing banner'
                 assert all(
                     abs(
                         (f['banner']['width'] - before['banner']['width'])

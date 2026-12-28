@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { MdPerson, MdShield } from '@/components/icons/shell';
-import { MdEdit, MdImage, MdLock } from '@/components/icons/common';
+import { MdImage, MdLock } from '@/components/icons/common';
+import { EditGlyph } from '@/components/icons/adjustGlyphs';
 import { MdLink, MdLinkOff, MdMarkEmailRead, MdPhotoCamera, MdVerifiedUser } from '@/components/icons/settings';
 import Avatar from '@/components/Avatar';
 import Badge from '@/components/Badge';
@@ -285,6 +286,7 @@ function AccountSections({ account }: { account: Account }) {
       <SettingsSection title="个人主页" icon={<MdPerson size={ICON.control} />}>
         <SettingsRow
           label="头像"
+          wrap="sm"
           supporting="JPG、PNG 或 WebP，不超过 5 MB（裁剪后保存为静态图片）"
           leading={
             <div className="relative shrink-0">
@@ -313,7 +315,7 @@ function AccountSections({ account }: { account: Account }) {
           supporting="宽高比 4:1，不超过 10 MB"
           wrap="sm"
           leading={
-            <div className="bg-surface-container-high text-on-surface-variant relative grid aspect-[4/1] w-28 shrink-0 place-items-center overflow-hidden rounded-sm sm:w-32">
+            <div className="bg-surface-container-high text-on-surface-variant relative grid aspect-[4/1] w-28 shrink-0 place-items-center overflow-hidden rounded-sm @sm/row:w-32">
               {!banner && <MdImage size={ICON.control} aria-hidden="true" />}
               {banner && (
                 /* The picture covers the plate only when it is its own layer: a grid child would
@@ -342,6 +344,7 @@ function AccountSections({ account }: { account: Account }) {
               icon={<MdImage />}
               onClick={() => bannerInput.current?.click()}
               loading={uploading === 'banner'}
+              collapse={false}
             >
               更换
             </RowButton>
@@ -353,7 +356,7 @@ function AccountSections({ account }: { account: Account }) {
           action={
             <RowButton
               label="修改用户名"
-              icon={<MdEdit />}
+              icon={<EditGlyph />}
               onClick={() => show('username')}
               disabled={!username}
               collapse={false}
@@ -372,7 +375,7 @@ function AccountSections({ account }: { account: Account }) {
             )
           }
           action={
-            <RowButton label="编辑个人资料" icon={<MdEdit />} onClick={() => show('profile')} collapse={false}>
+            <RowButton label="编辑个人资料" icon={<EditGlyph />} onClick={() => show('profile')} collapse={false}>
               编辑
             </RowButton>
           }
@@ -384,7 +387,7 @@ function AccountSections({ account }: { account: Account }) {
           label="密码"
           supporting="修改后需要重新登录"
           action={
-            <RowButton label="修改密码" icon={<MdEdit />} onClick={() => show('password')} collapse={false}>
+            <RowButton label="修改密码" icon={<EditGlyph />} onClick={() => show('password')} collapse={false}>
               修改
             </RowButton>
           }
@@ -423,7 +426,7 @@ function AccountSections({ account }: { account: Account }) {
               <RowButton
                 ref={emailAction}
                 label={email ? '更换邮箱' : '绑定邮箱'}
-                icon={<MdEdit />}
+                icon={<EditGlyph />}
                 onClick={() => {
                   setEmailStep('change');
                   show('email');
@@ -492,7 +495,7 @@ function AccountSections({ account }: { account: Account }) {
                   key="change"
                   ref={keyAction}
                   label="更换 API Key"
-                  icon={<MdEdit />}
+                  icon={<EditGlyph />}
                   onClick={() => show('apikey')}
                   disabled={keyBusy !== null || !credential}
                 >

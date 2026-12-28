@@ -1,6 +1,7 @@
 import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { SITE_STATUS_CACHE_TAG } from '@/lib/constants';
+import { readForcedMediaMethod } from '@/lib/mediaQuota.server';
 import { cacheSeconds } from '@/lib/serverMemo';
 import { upstreamOrigin } from '@/lib/upstream.server';
 import {
@@ -50,6 +51,7 @@ const FALLBACK_ROUTE_POLICY: InlineRoutePolicy = {
   api: '',
   thirdPartyUrl: '',
   thirdPartyPassApiKey: false,
+  forceMediaAcceleration: false,
 };
 
 export interface SiteBootstrap {
@@ -66,6 +68,7 @@ interface RawBootstrap {
       api_policy?: unknown;
       third_party_url?: unknown;
       third_party_pass_api_key?: unknown;
+      force_media_acceleration?: unknown;
     };
   };
   maintenance?: {
@@ -186,10 +189,14 @@ async function fetchSiteBootstrapRaw(): Promise<SiteBootstrap | null> {
         }
       : { active: false, message: '' };
     const seasonalThemes = parseBootstrapSeasonalThemes(raw?.seasonal_themes);
+    const forceMediaAcceleration = policy.force_media_acceleration === true;
     const routePolicy: InlineRoutePolicy = {
       api: policy.api_policy,
       thirdPartyUrl: typeof policy.third_party_url === 'string' ? policy.third_party_url : '',
       thirdPartyPassApiKey: policy.third_party_pass_api_key === true,
+      forceMediaAcceleration,
+      // The cached Rust response owns the switch; only the selected method is public.
+      forcedMediaMethod: forceMediaAcceleration ? readForcedMediaMethod() : null,
       blockFilters,
       blacklist,
       seasonalThemes: seasonalThemes.map(seasonalThemeStateToPublic),

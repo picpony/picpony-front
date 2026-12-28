@@ -10,9 +10,9 @@ import {
 import {
   createHeroRectArc,
   formatHeroClipRadius,
+  formatHeroCoverScale,
   formatHeroTransform,
   getHeroBoxTransform,
-  getHeroCoverTransform,
   heroRectCenterDistance,
   lerpHeroRectArc,
   solveHeroArcBow,
@@ -380,7 +380,7 @@ export function buildFlightKeyframes(flight: HeroFlight, leg: HeroLeg): FlightKe
     };
     image[index] = {
       offset,
-      transform: formatHeroTransform(getHeroCoverTransform(flight.base, display, host, outer)),
+      transform: formatHeroCoverScale(outer),
     };
   }
 
@@ -410,7 +410,7 @@ export function applyFlightPose(flight: HeroFlight, rect: HeroRect, radius: numb
   if (flight.clip.style.borderRadius !== staticRadius) {
     flight.clip.style.borderRadius = staticRadius;
   }
-  flight.image.style.transform = formatHeroTransform(getHeroCoverTransform(flight.base, rect, host, outer));
+  flight.image.style.transform = formatHeroCoverScale(outer);
 }
 
 export function moveFlightToPlane(flight: HeroFlight, plane: HeroScrollPlane, rect: HeroRect, radius: number) {
@@ -504,7 +504,8 @@ export function createHeroFlight({
     image.style.display = 'block';
     image.style.width = `${base.width}px`;
     image.style.height = `${base.height}px`;
-    image.style.transformOrigin = 'top left';
+    // The same canvas can be reused for a top-cropped card or a centred banner.
+    image.style.transformOrigin = treatment.dataset.imageHeroCrop === 'top' ? 'center top' : 'center';
     image.style.willChange = 'transform';
 
     const flight: HeroFlight = {

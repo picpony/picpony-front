@@ -1,5 +1,9 @@
 import type { SpringSpec } from '@/lib/spring';
 
+/** Half a 60 Hz frame. A fresh strike should already be moving on its first painted frame,
+ * even if its first rAF timestamp predates the click. */
+export const FIRST_FRAME_LEAD_MS = 8;
+
 /**
  * The launch velocity (in units per second) a spring-mounted glyph starting from rest needs for
  * its first excursion to crest at `peak`.

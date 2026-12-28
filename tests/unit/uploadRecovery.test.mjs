@@ -58,6 +58,7 @@ function storeFixture() {
       },
     },
     '@/lib/resources': { tasks: { expire() {} } },
+    '@/lib/upload/queries': { autoTagStatus: { peek: () => ({ data: true }) } },
   };
   const exports = loadTsModule('app/upload/uploadStore.ts', {
     jsx: false,

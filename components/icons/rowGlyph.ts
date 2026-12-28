@@ -24,21 +24,23 @@ export const RowGlyphContext = createContext<boolean | null>(null);
  * asks for, without the drumming. The hook still tracks the arrival, so a tier chosen later does
  * not leave it thinking it is somewhere else.
  */
-export function useGlyphTrigger(strike: RefObject<() => void>, host: RefObject<Element | null>) {
+export function useGlyphTrigger(strike: RefObject<() => void>, host: RefObject<Element | null> | null) {
   const row = useContext(RowGlyphContext);
   const arrived = useRef(row === true);
 
   useLayoutEffect(() => {
     if (row === arrived.current) return;
     arrived.current = row === true;
-    if (row === true && glyphMotion()) strike.current();
-  }, [row, strike]);
+    if (row === true && host && glyphMotion() && !host.current?.closest('[inert]')) strike.current();
+  }, [row, strike, host]);
 
   useEffect(() => {
     if (row !== null) return;
-    const control = host.current?.closest('a, button');
+    const control = host?.current?.closest('a, button');
     if (!control) return;
     const onClick = () => {
+      if (control.matches(':disabled, [aria-disabled="true"], [aria-busy="true"]') || control.closest('[inert]'))
+        return;
       if (glyphMotion()) strike.current();
     };
     control.addEventListener('click', onClick);

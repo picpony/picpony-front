@@ -3,20 +3,14 @@
 import { Component, type RefObject } from 'react';
 import { motionTier } from '@/lib/appearance';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
-import { beginPageTransit } from '@/lib/pageTransit';
 import { scrollAppToTop } from '@/lib/scrollTo';
 import { tabIntent } from '@/lib/tabIntent';
-import {
-  recallTabScroll,
-  rememberTabScroll,
-  tabMayRestore,
-  tabPanelTop,
-  tabShouldSmoothScrollTop,
-} from '@/lib/tabScroll';
+import { isConcealedPane } from '@/lib/tabPaneVisibility';
+import { recallTabScroll, rememberTabScroll, tabMayRestore, tabShouldSmoothScrollTop } from '@/lib/tabScroll';
 import { columnWindow } from '@/lib/tabStrip';
 import { runWhenIdle } from '@/lib/utils';
 import { AXIS_GAP, playSharedAxis, supportsEdgeMask } from './sharedAxis';
-import { isConcealedPane, leanPlan, loadingInView, paneClip, type LeanPlan, type PaneClip } from './tabGeometry';
+import { leanPlan, loadingInView, paneClip, type LeanPlan, type PaneClip } from './tabGeometry';
 
 /* --- the height a switch leaves ------------------------------------------- */
 
@@ -92,7 +86,8 @@ function holdFloor(panel: HTMLElement, scroller: HTMLElement, staying: HTMLEleme
     if (!panel.isConnected || !floor.style.minHeight) return stop();
     const rest = scroller.scrollHeight - floor.offsetHeight;
     const content = staying.offsetHeight + (follower?.offsetHeight ?? 0);
-    if (scroller.scrollTop + scroller.clientHeight <= rest + content + 1) {
+    // A short page cannot fill the window without the floor, even back at the top.
+    if (scroller.scrollTop <= 0 || scroller.scrollTop + scroller.clientHeight <= rest + content + 1) {
       floor.style.minHeight = '';
       stop();
     }
@@ -280,12 +275,17 @@ function prepareTabRun(
   held: boolean,
   beforeFollower?: FollowerPose,
 ): PrimedRun | null {
-  const instant = motionTier('tabs') === 'off';
+  const tier = motionTier('tabs');
+  const instant = tier === 'off';
   const scroller = getAppScroller();
+  // Read the resting track before the second pane contributes. A one-row inbox is
+  // shorter than its grid minimum, and a following control can have a gap above it.
+  const follower = instant ? null : followerOf(panel);
+  const primeBox = held ? (follower?.parentElement ?? panel) : null;
+  const primeHeight = primeBox?.getBoundingClientRect().height ?? 0;
 
-  /* The one write before the reads: both panes get a box. They share one grid cell, so
-   * the panel is as tall as the taller of the two for the run. `-entering` survives until
-   * the route commit lands. Mark a held prime on the panel before unhiding the entering pane
+  /* Measure both panes in a shared cell before switching to destination sizing.
+   * `-entering` survives until the route commit lands. Mark a held prime on the panel
    * so an enclosing `FollowHeight track` holds the outgoing height silently until playback. */
   if (held) panel.setAttribute('data-tab-primed', '');
   else panel.removeAttribute('data-tab-primed');
@@ -316,17 +316,18 @@ function prepareTabRun(
      (`columnWindow`) — where the scroller is the window and the strip slides (the reduced tier's
      short shift stays inside the column), and where the engine can mask the edges. */
   const edge =
-    view && scroller && stripWindow === scroller && motionTier('tabs') === 'standard' && supportsEdgeMask()
+    view && scroller && stripWindow === scroller && tier === 'standard' && supportsEdgeMask()
       ? columnWindow(column, {
           left: view.left + scroller.clientLeft,
           right: view.left + scroller.clientLeft + scroller.clientWidth,
         })
       : null;
-  const follower = instant ? null : followerOf(panel);
+  const outgoing = leaving.getBoundingClientRect();
+  const incoming = entering.getBoundingClientRect();
   let follow;
   if (follower) {
-    const out = leaving.getBoundingClientRect().bottom - column.bottom;
-    const into = entering.getBoundingClientRect().bottom - column.bottom;
+    const out = outgoing.bottom - column.bottom;
+    const into = incoming.bottom - column.bottom;
     const initial = beforeFollower ? beforeFollower.top - column.bottom : out;
     const opacity = beforeFollower?.opacity ?? 1;
     if (Math.abs(out - into) > 0.5 || Math.abs(initial - into) > 0.5 || opacity < 1) {
@@ -354,7 +355,7 @@ function prepareTabRun(
      * now, and `H_in` once the leaving pane is hidden, so `max(0, H_out − H_in)` less —
      * exact, not a bound, and only clamping when the destination is the shorter one. */
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const shrink = Math.max(0, leaving.offsetHeight - entering.offsetHeight);
+    const shrink = Math.max(0, outgoing.height - incoming.height);
     const finalMax = Math.max(0, max - shrink);
     next = Math.min(recallTabScroll(panel, to) ?? 0, finalMax);
   }
@@ -365,54 +366,51 @@ function prepareTabRun(
   if (view) {
     /* Half a window either side: a page scrolled during the run widens the clip a frame later. */
     const margin = Math.max(200, view.height / 2);
-    if (smoothTop && origin > 0) {
-      /* Gliding smoothly from `origin` back to `0` moves both panes downward by `origin`, so
-         cover the union of `[origin, 0]` up front to avoid 1-frame clip lag as the page rises. */
-      const unionClip = (pane: HTMLElement): PaneClip | null => {
-        const atZero = paneClip(pane, view.top, view.bottom, origin, margin);
-        const atOrigin = paneClip(pane, view.top, view.bottom, 0, margin);
-        const top = atZero?.top ?? 0;
-        const bottom = atOrigin?.bottom ?? 0;
-        return top > 0 || bottom > 0 ? { top, bottom } : null;
-      };
-      clip = {
-        leaving: unionClip(leaving),
-        entering: unionClip(entering),
-        offset: origin,
-      };
-    } else {
-      clip = {
-        leaving: paneClip(leaving, view.top, view.bottom, 0, margin),
-        entering: paneClip(entering, view.top, view.bottom, origin - next, margin),
-        offset: next,
-      };
-    }
+    // A glide back to the top can expose another `origin` pixels above the current view.
+    const top = smoothTop ? view.top - Math.max(0, origin) : view.top;
+    clip = {
+      leaving: paneClip(outgoing, top, view.bottom, 0, margin),
+      entering: paneClip(incoming, top, view.bottom, origin - next, margin),
+      offset: next,
+    };
   }
   /* The lean is the panel's own statement (`TabPanes lean`), so the tap and the reactive path
      cannot disagree about it. */
   let lean: LeanPlan | undefined;
-  if (view && scroller && panel.hasAttribute('data-tab-lean') && motionTier('tabs') === 'standard') {
+  if (view && scroller && tier === 'standard' && panel.hasAttribute('data-tab-lean')) {
     if (
       !loadingInView(leaving, view.top, view.bottom, 0) &&
       !loadingInView(entering, view.top, view.bottom, origin - next)
     ) {
       /* The panel's top on screen now, and once the arriving pane's offset is written. */
-      const panelTop = view.top + tabPanelTop(panel, scroller);
+      const panelTop = column.top + scroller.scrollTop;
       const out = leanPlan(leaving, view.top, view.bottom, 0, Math.max(view.top, panelTop - origin));
       const into = leanPlan(entering, view.top, view.bottom, origin - next, Math.max(view.top, panelTop - next));
       lean = { blocks: [...out.blocks, ...into.blocks], lift: [...out.lift, ...into.lift] };
     }
   }
   const offsetY = next - origin;
+  // Start moving the page end with the strip, not after the outgoing list disappears.
+  // Only shared-header lists need to keep the pre-switch reading offset reachable.
+  const sizeToDestination = !instant && scroller && stripWindow === scroller && !follower;
+  const minimum =
+    sizeToDestination && !mayRestore && origin > 0
+      ? Math.max(0, Math.ceil(origin + scroller.clientHeight - (scroller.scrollHeight - panel.offsetHeight)))
+      : 0;
+
+  /* Measure both panes at their natural sizes above, but do not let a taller off-screen
+     destination extend the scroll range while the finger is down. Cap the *group* when
+     controls follow it: their own translation already compensates for the taller grid.
+     Bounded consoles need the same cap even when list motion is disabled. */
+  const releasePrime = () => {
+    if (!primeBox) return;
+    primeBox.style.maxHeight = '';
+    primeBox.style.overflowY = '';
+  };
 
   /* The settle, for both ends a run can reach. `reversed` means it was played back and
    * `leaving` is the pane that stays. */
   let released = false;
-  /* The footer rides inside `[data-page-content]` and travels with every route
-   * change on its own; a tab switch is the exception — the sliding panes are
-   * *inside* the page — so this is the one caller that asks it to step aside. Held from the
-   * press, when the arriving pane first takes its place beside the leaving one. */
-  const endTransit = instant ? () => {} : beginPageTransit();
   /* A native touch pan sends pointercancel instead of pointerup. Wait for an uncancelled
      lift so scrolling leaves the strip running, but a tap lands it before the card's
      pointerup handler measures its launch position. Mouse and pen still land on press.
@@ -431,7 +429,7 @@ function prepareTabRun(
      * paint over the footer without it. */
     panel.style.overflowY = '';
     if (scroller && offsetY !== 0) scroller.style.overflowAnchor = '';
-    endTransit();
+    panel.removeAttribute('data-tab-sizing');
     panel.removeEventListener('pointerdown', onPress, true);
     panel.removeEventListener('pointerup', onLift, true);
   };
@@ -442,7 +440,13 @@ function prepareTabRun(
        same task as the outgoing pane's compensating offset comes off — one pose, two ways
        of writing it. */
     if (reversed && scroller && offsetY !== 0) scroller.scrollTop = origin;
-    if (scroller) holdFloor(panel, scroller, staying);
+    if (smoothTop) {
+      // A wheel can interrupt the return while only the departing rows hold this offset.
+      // Keep a visible destination where the user left it, but never land past its end.
+      if (origin > 0 && view && staying.getBoundingClientRect().bottom <= view.top) scrollAppToTop({ smooth: false });
+    } else if (scroller) {
+      holdFloor(panel, scroller, staying);
+    }
     if (staying.hasAttribute('data-tab-pane-active') && !going.hasAttribute('data-tab-pane-active')) {
       /* React already agrees — the commit landed during the run, or the tab was local state
          all along — so the flags have nothing left to hold, and nothing else would clear them:
@@ -527,6 +531,10 @@ function prepareTabRun(
       [record.from, record.to] = [record.to, record.from];
       const ahead = record.to === to ? entering : leaving;
       const behind = ahead === entering ? leaving : entering;
+      // A positive compensation still paints the original pane at `next` until land()
+      // restores `origin`. On the return leg keep both boxes so the browser cannot
+      // clamp that offset before the compensation comes off.
+      if (sizeToDestination && offsetY > 0) panel.toggleAttribute('data-tab-sizing', ahead === entering);
       behind.removeAttribute('data-tab-pane-entering');
       behind.setAttribute('data-tab-pane-leaving', '');
       ahead.removeAttribute('data-tab-pane-leaving');
@@ -535,6 +543,10 @@ function prepareTabRun(
     },
   };
   const go = () => {
+    if (sizeToDestination) {
+      panel.style.minHeight = minimum ? `${minimum}px` : '';
+      panel.setAttribute('data-tab-sizing', '');
+    }
     if (offsetY !== 0) panel.style.overflowY = 'clip';
     panel.addEventListener('pointerdown', onPress, true);
     panel.addEventListener('pointerup', onLift, true);
@@ -544,6 +556,10 @@ function prepareTabRun(
   if (!held) {
     go();
     return null;
+  }
+  if (primeBox) {
+    primeBox.style.maxHeight = `${primeHeight}px`;
+    primeBox.style.overflowY = 'clip';
   }
   const primed: PrimedRun = {
     panel,
@@ -559,6 +575,7 @@ function prepareTabRun(
       }
       primedRun = null;
       primeWatch?.();
+      releasePrime();
       panel.removeAttribute('data-tab-primed');
       suspendFloor(panel);
       /* Release any enclosing `FollowHeight` prime hold synchronously before `commit()` writes
@@ -572,9 +589,9 @@ function prepareTabRun(
       return true;
     },
     release: (keepFlags = false) => {
+      releasePrime();
       handle.cancel();
       released = true;
-      endTransit();
       panel.removeAttribute('data-tab-primed');
       if (!keepFlags) clearPaneFlags(panel);
     },
@@ -659,6 +676,7 @@ export function primeTabTransition(
     window.clearTimeout(timer);
     window.removeEventListener('pointerup', onUp, true);
     window.removeEventListener('pointercancel', onCancel, true);
+    window.removeEventListener('blur', letGo);
     if (primeWatch === stop) primeWatch = null;
   };
   /* The run is the watcher's from here: the release takes the watcher down with it. */
@@ -686,6 +704,7 @@ export function primeTabTransition(
   primeWatch = stop;
   window.addEventListener('pointerup', onUp, true);
   window.addEventListener('pointercancel', onCancel, true);
+  window.addEventListener('blur', letGo);
   if (press.deferred) {
     frame = window.requestAnimationFrame(() => {
       timer = window.setTimeout(prime, 0);

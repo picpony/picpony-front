@@ -88,6 +88,7 @@ export default function FeedbackDialog({
     );
 
   const rows = read.data?.rows ?? [];
+  const paging = read.isPrevious && read.isLoading;
   /* Handling the last feedback on a later page leaves a page the queue no longer has: move back one
      rather than show 暂无反馈 with the pager gone (review P6-F5). */
   if (read.data && !read.isPrevious && !read.isLoading && !read.error && !rows.length && current > 1) {
@@ -127,7 +128,11 @@ export default function FeedbackDialog({
                     onRetry={read.refresh}
                   />
                 )}
-                <ul className="space-y-3">
+                <ul
+                  aria-busy={paging || undefined}
+                  inert={paging || undefined}
+                  className={`space-y-3 transition-opacity spring-default-effects ${paging ? 'paging-dim' : 'opacity-100'}`}
+                >
                   {rows.map((feedback) => (
                     <li key={feedback.id}>
                       <Card variant="filled" className="space-y-3">
@@ -168,6 +173,7 @@ export default function FeedbackDialog({
                                 type="button"
                                 variant="text"
                                 size="xs"
+                                disabled={read.isPrevious}
                                 loading={mutation.pendingKeys.has(feedback.id)}
                                 onClick={() => setState(feedback, 'rejected')}
                               >
@@ -177,7 +183,7 @@ export default function FeedbackDialog({
                                 type="button"
                                 variant="filled"
                                 size="xs"
-                                disabled={mutation.pendingKeys.has(feedback.id)}
+                                disabled={read.isPrevious || mutation.pendingKeys.has(feedback.id)}
                                 onClick={() => onHandle(feedback)}
                               >
                                 处理并编辑标签
@@ -188,6 +194,7 @@ export default function FeedbackDialog({
                               type="button"
                               variant="text"
                               size="xs"
+                              disabled={read.isPrevious}
                               loading={mutation.pendingKeys.has(feedback.id)}
                               onClick={() => setState(feedback, 'pending')}
                             >
@@ -204,6 +211,7 @@ export default function FeedbackDialog({
                     currentPage={current}
                     totalPages={pages.totalPages}
                     onPageChange={pages.setPage}
+                    disabled={paging}
                     siblings={1}
                     className="mt-0 w-full"
                   />

@@ -10,6 +10,7 @@ STATE = """() => {
   return {
     open: window.state().open,
     right: Math.round(d.getBoundingClientRect().right),
+    opacity: +getComputedStyle(d).opacity,
     scrim: Math.round(parseFloat(getComputedStyle(s).opacity) * 100) / 100,
     inline: (d.getAttribute('style') || '') + '|' + (s.getAttribute('style') || ''),
     changes: window.changes.slice(),
@@ -43,7 +44,10 @@ def run(origin):
             page.wait_for_function('typeof window.setOpen === "function"')
 
             def start(tier='standard'):
-                page.evaluate('t => { window.__tier = t; window.setEnabled(true); window.setOpen(true); }', tier)
+                page.evaluate('''t => {
+                  window.__tier = document.documentElement.dataset.tier = t;
+                  window.setEnabled(true); window.setOpen(true);
+                }''', tier)
                 page.wait_for_timeout(250)
                 page.evaluate('() => { window.changes = []; }')
 
@@ -59,7 +63,7 @@ def run(origin):
                 st = page.evaluate(STATE)
                 assert st['inline'] == '|', (label, 'inline styles left', st)
                 assert st['open'] == expected_open, (label, 'open', st)
-                assert (st['right'] > 0) == expected_open, (label, 'panel on screen', st)
+                assert (st['right'] > 0 and st['opacity'] > 0) == expected_open, (label, 'panel on screen', st)
                 assert (st['scrim'] > 0) == expected_open, (label, 'scrim', st)
                 return st
 
@@ -72,6 +76,33 @@ def run(origin):
             drag(240, -40)
             end('touchend')
             assert check('release open', True)['changes'] == [True]
+            # A later disable reverts the entire GSAP context, including finished releases.
+            page.evaluate('window.setEnabled(false)')
+            assert check('disabled after release open', True)['changes'] == [True]
+
+            # Even beyond the commit threshold, a system cancellation never requests a close.
+            for tier in ('standard', 'reduced', 'off'):
+                start(tier)
+                drag(240, -160)
+                mid = page.evaluate(STATE)
+                assert mid['right'] == 128 and mid['scrim'] == 0.44, ('finger tracking', tier, mid)
+                end('touchcancel')
+                assert check('cancelled long drag: ' + tier, True)['changes'] == []
+
+            start('reduced')
+            drag(240, -160)
+            end('touchend')
+            # Motion may fade where the drag ended but cannot sweep the remaining half screen.
+            page.wait_for_function("document.querySelector('.drawer').style.opacity === '0' || !window.state().open")
+            assert page.evaluate(STATE)['right'] >= 127
+            assert check('reduced: release shut', False)['changes'] == [False]
+            page.evaluate('window.setEnabled(false)')
+            assert check('disabled after release shut', False)['changes'] == [False]
+            start('reduced')
+            drag(240, -120)
+            page.evaluate('window.setOpen(false)')
+            end('touchcancel')
+            assert check('reduced: interrupted swipe', False)['changes'] == []
 
             # Back while the edge gesture's finger is on the open drawer, then the system cancels the touch.
             start()
@@ -147,10 +178,37 @@ def run(origin):
             assert check('guard container drag ignored', True)['changes'] == []
             page.evaluate('window.setShowSlider(false)')
 
+            # Both axes share this hook. Capture the first pose in the opening commit,
+            # then reverse during dismissal before reading the settled endpoints.
+            for axis in ('y', 'x'):
+                first = page.evaluate('''axis => {
+                  window.__tier='reduced'; window.setPanel(axis, true);
+                  const css=getComputedStyle(document.querySelector('.edge'));
+                  const transform = new DOMMatrixReadOnly(css.transform);
+                  return [axis==='x' ? transform.m41 : transform.m42, +css.opacity];
+                }''', axis)
+                assert first == [8, 0], ('reduced edge arrival', axis, first)
+                page.wait_for_function("getComputedStyle(document.querySelector('.edge')).opacity === '1'")
+                page.evaluate('axis => window.setPanel(axis, false)', axis)
+                page.wait_for_timeout(40)
+                page.evaluate('axis => window.setPanel(axis, true)', axis)
+                page.wait_for_function("getComputedStyle(document.querySelector('.edge')).opacity === '1'")
+                page.evaluate('axis => window.setPanel(axis, false)', axis)
+                page.wait_for_function("getComputedStyle(document.querySelector('.edge')).opacity === '0'")
+                assert page.evaluate('''axis => {
+                  const pose = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.edge')).transform);
+                  return axis === 'x' ? pose.m41 : pose.m42;
+                }''', axis) == 8
+            assert page.evaluate('''() => {
+              window.__tier='off';window.setPanel('x',true);
+              const css=getComputedStyle(document.querySelector('.edge'));
+              return [+css.opacity,new DOMMatrixReadOnly(css.transform).m41];
+            }''') == [1,0]
+
             assert not errors, errors
             print(
-                'PASS: drawer swipe - release shut and open, a close during the drag (cancelled, lifted late, '
-                'never lifted), a close during a release, disabled mid-drag (closed and open), disabled during '
+                'PASS: drawer swipe - release shut and open, cancelled long drag, external close (cancelled, lifted late, '
+                'never lifted), a close during a release, disabled mid-drag (closed and open), disabled during and after '
                 'a release, off tier, slider/guard drag non-interference'
             )
 

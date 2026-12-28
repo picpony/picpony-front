@@ -14,12 +14,12 @@ Non-GET requests return without `respondWith`, leaving writes to the browser's n
 | `/_next/static/*` | Cache first, with network fallback |
 | `/_next/image` | Cache first, FIFO 500, unversioned cache (no background revalidation) |
 | `/api/*`, `/s/*`, `/companions/ponies-frame`, RSC payloads | Do not intercept (bypassed ahead of navigation handling) |
-| `derpicdn.net` | Do not intercept |
+| `derpicdn.net` and the [media Worker](request-lines.md#media-delivery) | Do not intercept |
 
 The exclusions preserve request identity:
 
 - Documents contain the current feed seed, request-line policy and appearance cookies.
-- `/api/*` covers all same-origin BFF handlers: `/api/v1/*` carries account data and `auth_bind` session cookies, while `/api/relay`, `/api/upload/submit` and `/api/search/*` are dynamic API hops.
+- `/api/*` covers all same-origin BFF handlers: `/api/v1/*` carries account data and `auth_bind` session cookies, while `/api/relay`, `/api/upload/submit` and `/api/search/*` are dynamic API hops. `/api/media/*` streams media without caching; a partial byte range is never an offline cache entry.
 - `/s/*` serves dynamic short-link redirects and must bypass navigation caching.
 - `/companions/ponies-frame` and iframe navigations must not receive `/offline.html` (which would paint an opaque offline page inside the fullscreen transparent companion layer).
 - Cross-origin image responses are opaque. Caching them could retain a failed response and bypass the image loader's recovery.

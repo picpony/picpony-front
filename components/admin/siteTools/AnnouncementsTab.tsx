@@ -9,6 +9,7 @@ import { Input } from '@/components/Input';
 import MarkdownEditor from '@/components/MarkdownEditor';
 import AnnouncementBody from '@/components/AnnouncementBody';
 import Modal from '@/components/Modal';
+import SectionHeading from '@/components/SectionHeading';
 import Tabs from '@/components/Tabs';
 import { TabPane, TabPanes } from '@/components/TabPanes';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -21,7 +22,7 @@ import { announcementHistory } from '@/lib/resources';
 import { AdminForm, AdminNote, FormActions, FormGrid } from '../AdminForm';
 import SectionHeader from '../SectionHeader';
 import { AdminListAnchor, AdminPager } from '../paging';
-import { tableError } from '../queries';
+import { tableError, useAdminQuery } from '../queries';
 import { useAdminMutation } from '../useAdminMutation';
 import type { AdminPanelProps } from '../registry';
 import { fieldErrors, protectedPanel } from './common';
@@ -32,7 +33,10 @@ type NoticeView = 'notice' | 'banner';
 
 function AnnouncementsTab({ token }: AdminPanelProps) {
   const [view, setView] = useState<NoticeView>('notice');
+  const [bannerVisited, setBannerVisited] = useState(false);
+  const banners = useAdminQuery(bannerAnnouncementsQuery, bannerVisited ? token : '');
   const [draft, setDraft] = useState<Values>({ version: '', title: '', content: '' });
+  const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
   /* The previewed notice stays put while its dialog leaves: closing clears `open` alone, so the
@@ -50,12 +54,9 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
     announcementHistory.invalidate();
     bannerAnnouncementsQuery.invalidate();
   };
-  const refreshCurrent = () => {
-    if (view === 'banner') bannerAnnouncementsQuery.invalidate();
-    else history.refresh();
-  };
+  const current = view === 'banner' ? banners : history;
   const submit = () => {
-    if (publish.isPending()) return;
+    if (uploading || publish.isPending()) return;
     let payload: ReturnType<typeof announcementPayload>;
     try {
       payload = announcementPayload(draft);
@@ -110,9 +111,10 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
           />
           <IconButton
             size="sm"
-            variant="danger-text"
+            variant="danger-quiet"
             icon={<MdDeleteOutline />}
             aria-label={`删除公告「${r.title}」`}
+            disabled={history.isPrevious}
             loading={remove.pendingKeys.has(r.id)}
             onClick={() =>
               confirmThen(
@@ -134,16 +136,16 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
     },
   ];
   return (
-    <div className="space-y-6">
-      <SectionHeader
-        section="announcement"
-        onRefresh={refreshCurrent}
-        isLoading={view === 'banner' ? false : history.refreshing}
-      />
+    <div className="space-y-4">
+      <SectionHeader section="announcement" onRefresh={current.refresh} isLoading={current.refreshing} />
       <Tabs<NoticeView>
+        activation="manual"
         label="公告类型"
         value={view}
-        onChange={setView}
+        onChange={(next) => {
+          if (next === 'banner') setBannerVisited(true);
+          setView(next);
+        }}
         tabs={[
           { value: 'notice', label: '公告' },
           { value: 'banner', label: '横幅公告' },
@@ -152,8 +154,9 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
       <TabPanes<NoticeView> value={view}>
         <TabPane value="notice">
           <div className="space-y-6">
-            <AdminNote>正文支持 Markdown，换行会保留；发布后将推送至全站用户信箱。</AdminNote>
-            <AdminForm aria-label="发布公告" onSubmit={submit}>
+            <AdminForm panel aria-label="发布公告" onSubmit={submit}>
+              <SectionHeading as="h3">发布公告</SectionHeading>
+              <AdminNote>正文支持 Markdown，换行会保留；发布后将推送至全站用户信箱。</AdminNote>
               <FormGrid>
                 {['version', 'title'].map((key) => (
                   <Input
@@ -178,6 +181,7 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
                   label="公告正文"
                   value={String(draft.content)}
                   disabled={publish.busy}
+                  onUploadingChange={setUploading}
                   invalid={Boolean(errors.content)}
                   describedBy={errors.content ? 'announcement-content-error' : 'announcement-content-label'}
                   onChange={(content) => {
@@ -192,17 +196,24 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
                 )}
               </div>
               <FormActions>
-                <Button type="submit" variant="filled" loading={publish.busy}>
+                <Button
+                  type="submit"
+                  variant="filled"
+                  loading={publish.busy || uploading}
+                  aria-description={uploading ? '正在上传图片…' : undefined}
+                >
                   发布公告
                 </Button>
               </FormActions>
             </AdminForm>
             <AdminListAnchor>
+              <SectionHeading as="h3">已发布的公告</SectionHeading>
               <DataTable
                 columns={columns}
                 rows={history.data?.announcements ?? []}
                 listKey={history.listKey}
                 rowKey={(r) => r.id}
+                paging={history.isPrevious && history.isLoading}
                 loading={history.loading}
                 {...tableError(
                   history.isPrevious ? `公告记录第 ${page} 页加载失败` : '公告记录加载失败',
@@ -220,9 +231,7 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
             </AdminListAnchor>
           </div>
         </TabPane>
-        <TabPane value="banner">
-          <BannerAnnouncementsPane token={token} />
-        </TabPane>
+        <TabPane value="banner">{bannerVisited && <BannerAnnouncementsPane token={token} read={banners} />}</TabPane>
       </TabPanes>
       {/* The same treatment the readers get (`AnnouncementBody`): this is the only tool for
         proofreading a site-wide notice. `--rt-quote-surface` comes with it because this preview is

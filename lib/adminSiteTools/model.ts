@@ -1,4 +1,12 @@
 import { ApiError } from '@/lib/api/errors';
+import {
+  MAX_MEDIA_BYTES,
+  type MediaControl,
+  type MediaControlPatch,
+  type MediaTraffic,
+  type MediaTrafficPatch,
+} from '@/lib/mediaControl';
+import { isMediaMethod, TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
 
 export type Row = Record<string, unknown>;
 export type Values = Record<string, string | boolean | string[]>;
@@ -11,7 +19,7 @@ export interface FieldSpec {
   optional?: boolean;
   disabled?: boolean;
   helper?: string;
-  options?: { value: string; label: string }[];
+  options?: { value: string; label: string; shortLabel?: string }[];
 }
 
 export class FormProblem extends ApiError {
@@ -194,12 +202,10 @@ export const cloudFields: FieldSpec[] = [
   },
   { key: 'semantic_cloud_clear_key', label: '清除已保存的密钥', kind: 'boolean' },
 ];
-/* The policy field is 线路规则 — the original console's own word for it — under the editor's API 线路
-   heading: as 全站 API 线路 the field repeated the heading directly above it (G2-016, as 搜索解析方式 did). */
-export const apiRouteFields: FieldSpec[] = [
+export const galleryRouteFields: FieldSpec[] = [
   {
     key: 'policy',
-    label: '线路规则',
+    label: 'API 线路规则',
     options: [
       { value: 'auto', label: '按用户设置' },
       { value: 'direct', label: '直连' },
@@ -218,7 +224,15 @@ export const apiRouteFields: FieldSpec[] = [
     key: 'third_party_pass_api_key',
     label: '向第三方线路传递用户的 API Key',
     kind: 'boolean',
-    helper: '开启后，所选第三方服务可接收到用户绑定的密钥',
+    helper: '关闭后，个人收藏和过滤器导入走 PicPony 中转。',
+  },
+];
+export const apiRouteFields: FieldSpec[] = [
+  ...galleryRouteFields,
+  {
+    key: 'force_media_acceleration',
+    label: '强制使用媒体加速线路',
+    kind: 'boolean',
   },
 ];
 export const relayFields: FieldSpec[] = [
@@ -320,7 +334,8 @@ export type ProviderType = 'openai_compatible' | 'gemini';
 export type OpenAiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 export type ThinkingLevel = OpenAiThinkingLevel | GeminiThinkingLevel;
-export type ModelStatus = 'ready' | 'model_disabled' | 'provider_disabled' | 'key_missing' | 'key_unavailable';
+export type ModelStatus =
+  'ready' | 'model_disabled' | 'provider_disabled' | 'key_missing' | 'key_unavailable' | 'model_deleted';
 
 export const PROVIDER_TYPE_OPTIONS: { value: ProviderType; label: string }[] = [
   { value: 'openai_compatible', label: 'OpenAI 兼容' },
@@ -357,6 +372,7 @@ const MODEL_STATUS_SET = new Set<ModelStatus>([
   'provider_disabled',
   'key_missing',
   'key_unavailable',
+  'model_deleted',
 ]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -385,6 +401,8 @@ export function modelStatusBadge(status: ModelStatus): {
       return { tone: 'warning', label: '供应商未配密钥' };
     case 'key_unavailable':
       return { tone: 'error', label: '密钥不可用' };
+    case 'model_deleted':
+      return { tone: 'warning', label: '模型已删除' };
   }
 }
 
@@ -534,9 +552,6 @@ export interface ModelDraft {
   max_tokens: number;
   thinking: ThinkingLevel;
   enabled: boolean;
-  chat_enabled: boolean;
-  is_primary: boolean;
-  fallback_rank: number;
 }
 
 export function modelProviderOptionLabel(provider: ModelProviderChoice): string {
@@ -560,12 +575,9 @@ function modelValidationFields(providerType: ProviderType, providers?: readonly 
       : { key: 'provider_id', label: '所属供应商' },
     { key: 'model', label: '模型名称', max: 160 },
     { key: 'thinking', label: '思考等级', options: thinkingOptionsFor(providerType) },
-    { key: 'fallback_rank', label: '备用顺序', kind: 'number', min: 0, max: 100 },
     { key: 'max_tokens_k', label: '最大输出长度（K）', kind: 'number', min: 1, max: MAX_OUTPUT_K },
     { key: 'timeout_seconds', label: '请求超时（秒）', kind: 'number', min: 1, max: MAX_TIMEOUT_SECONDS },
     { key: 'enabled', label: '启用此模型', kind: 'boolean' },
-    { key: 'chat_enabled', label: '参与对话路由', kind: 'boolean' },
-    { key: 'is_primary', label: '设为主模型', kind: 'boolean' },
   ];
 }
 
@@ -582,13 +594,9 @@ export function modelValues(
     max_tokens: 8 * TOKENS_PER_K,
     thinking: (providerType === 'gemini' ? 'minimal' : 'off') as ThinkingLevel,
     enabled: false,
-    chat_enabled: true,
-    is_primary: false,
-    fallback_rank: 1,
   };
   const timeoutSeconds = Math.max(1, Math.min(MAX_TIMEOUT_SECONDS, Math.round(m.timeout_ms / 1000)));
   const maxTokensK = Math.max(1, Math.min(MAX_OUTPUT_K, Math.round(m.max_tokens / TOKENS_PER_K)));
-  const isPrimary = m.is_primary === true;
   return {
     provider_id: m.provider_id,
     name: m.name,
@@ -597,9 +605,6 @@ export function modelValues(
     max_tokens_k: String(maxTokensK),
     thinking: normalizeThinking(providerType, m.thinking),
     enabled: m.enabled === true,
-    chat_enabled: isPrimary ? true : m.chat_enabled !== false,
-    is_primary: isPrimary,
-    fallback_rank: String(m.fallback_rank),
   };
 }
 
@@ -615,7 +620,6 @@ export function modelPayload(
   const normalizedValues: Values = {
     ...values,
     provider_id: providerId,
-    chat_enabled: values.chat_enabled === undefined ? true : values.chat_enabled,
     thinking: rawThinking === 'minimum' ? 'minimal' : rawThinking,
   };
   const body = fieldsPayload(modelValidationFields(providerType, providers), normalizedValues);
@@ -626,11 +630,6 @@ export function modelPayload(
   const model = text(body.model);
   const modelProblem = validateModelName(providerType, model);
   if (modelProblem) problems.model = modelProblem;
-  const isPrimary = body.is_primary === true;
-  const chatEnabled = body.chat_enabled === true;
-  if (isPrimary && !chatEnabled) {
-    problems.chat_enabled = '主模型必须参与对话路由';
-  }
   if (Object.keys(problems).length) throw new FormProblem(problems);
   return {
     provider_id: text(body.provider_id),
@@ -640,29 +639,83 @@ export function modelPayload(
     max_tokens: Number(body.max_tokens_k) * TOKENS_PER_K,
     thinking: normalizeThinking(providerType, body.thinking),
     enabled: body.enabled === true,
-    chat_enabled: chatEnabled,
-    is_primary: isPrimary,
-    fallback_rank: Number(body.fallback_rank),
   };
 }
 
-/** Layer 3: global system prompt, tool rounds, token/turn compaction thresholds, and compaction model. */
-export type CompactionStatus =
-  | 'ready'
-  | 'not_configured'
-  | 'model_deleted'
-  | 'model_disabled'
-  | 'provider_disabled'
-  | 'key_missing'
-  | 'key_unavailable';
+/** Both compaction and auto-tagging bind a model independently of chat routing. */
+export type BoundModelStatus = ModelStatus | 'not_configured';
 
-export interface CompactionModelChoice {
+export interface ModelChoice {
   id: string;
   name: string;
   model: string;
   provider_name: string;
   status: ModelStatus;
   ready: boolean;
+}
+
+export interface ChatRouting {
+  primary_model_id: string | null;
+  fallback_model_ids: string[];
+}
+
+interface RoutedModel extends ModelChoice {
+  chat_enabled: boolean;
+  is_primary: boolean;
+  fallback_rank: number;
+}
+
+/** Include unavailable bindings so viewing or editing a route never silently drops them. */
+export function chatRoutingFor(models: readonly RoutedModel[]): ChatRouting {
+  const routed = models.filter((model) => model.chat_enabled);
+  return {
+    primary_model_id: routed.find((model) => model.is_primary)?.id ?? null,
+    fallback_model_ids: routed
+      .filter((model) => !model.is_primary)
+      .sort((a, b) => a.fallback_rank - b.fallback_rank)
+      .map((model) => model.id),
+  };
+}
+
+export function readyModel(model: ModelChoice): boolean {
+  return model.ready && model.status === 'ready';
+}
+
+/** Promotion swaps slots so switching back restores the exact order. Never demote an unusable primary into the queue. */
+export function selectChatPrimary(route: ChatRouting, id: string | null, models: readonly ModelChoice[]): ChatRouting {
+  if (id === null) return { primary_model_id: null, fallback_model_ids: [] };
+  const fallbacks = [...route.fallback_model_ids];
+  const slot = fallbacks.indexOf(id);
+  if (slot >= 0) {
+    const previous = models.find((model) => model.id === route.primary_model_id);
+    if (previous && readyModel(previous)) fallbacks[slot] = previous.id;
+    else fallbacks.splice(slot, 1);
+  }
+  return { primary_model_id: id, fallback_model_ids: fallbacks };
+}
+
+export function moveFallback(route: ChatRouting, index: number, delta: -1 | 1): ChatRouting {
+  const next = index + delta;
+  const ids = [...route.fallback_model_ids];
+  if (!ids[index] || !ids[next]) return route;
+  [ids[index], ids[next]] = [ids[next], ids[index]];
+  return { ...route, fallback_model_ids: ids };
+}
+
+export function chatRoutingProblem(route: ChatRouting, models: readonly ModelChoice[]): string | null {
+  const { primary_model_id: primary, fallback_model_ids: fallbacks } = route;
+  if (primary === null) return fallbacks.length ? '请先选择主模型，再添加备选模型' : null;
+  const ids = [primary, ...fallbacks];
+  if (new Set(ids).size !== ids.length) return '主模型与备选模型不能重复';
+  const available = new Set(models.filter(readyModel).map((model) => model.id));
+  if (!available.has(primary)) return '主模型不可用，请更换主模型或暂停对话路由';
+  return fallbacks.some((id) => !available.has(id)) ? '请移除未就绪的备选模型，或先在供应商与模型中恢复其配置' : null;
+}
+
+export function autoTagProblem(id: string | null, models: readonly ModelChoice[]): string | null {
+  return id === null || models.some((model) => model.id === id && readyModel(model))
+    ? null
+    : '请选择已就绪的模型或关闭自动打标';
 }
 
 export interface HarnessConfigDraft {
@@ -684,32 +737,37 @@ export const CONTEXT_MAX_TURNS_MAX = 200;
 export const CONTEXT_MAX_TOKENS_MIN = 2_000;
 export const CONTEXT_MAX_TOKENS_MAX = 500_000;
 
-const COMPACTION_STATUS_SET = new Set<CompactionStatus>([
-  'ready',
-  'not_configured',
-  'model_deleted',
-  'model_disabled',
-  'provider_disabled',
-  'key_missing',
-  'key_unavailable',
-]);
-
-export function normalizeCompactionStatus(raw: unknown): CompactionStatus {
-  return typeof raw === 'string' && COMPACTION_STATUS_SET.has(raw as CompactionStatus)
-    ? (raw as CompactionStatus)
-    : 'not_configured';
+export function normalizeBoundModelStatus(raw: unknown): BoundModelStatus {
+  return typeof raw === 'string' && MODEL_STATUS_SET.has(raw as ModelStatus) ? (raw as ModelStatus) : 'not_configured';
 }
 
-export function compactionModelOptionLabel(choice: CompactionModelChoice): string {
-  const head = choice.model ? `${choice.name} · ${choice.model}` : choice.name;
-  const meta: string[] = [];
-  if (choice.provider_name) meta.push(choice.provider_name);
-  if (!choice.ready) meta.push(modelStatusBadge(choice.status).label);
-  return meta.length ? `${head}（${meta.join(' · ')}）` : head;
+/** Confirmations identify a configuration by provider and name. Use the whole snapshot,
+ * not the ready subset or queue position, so a duplicate keeps its ID across views. */
+export function duplicateModelNames(models: readonly ModelChoice[]): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const choice of models) {
+    const peers = models.filter(
+      (m) => m.id !== choice.id && m.provider_name === choice.provider_name && m.name === choice.name,
+    );
+    if (!peers.length) continue;
+    const suffix = choice.id.slice(-8);
+    const tag = peers.some((m) => m.id.endsWith(suffix)) ? choice.id : suffix;
+    names.set(choice.id, `#${tag} ${choice.name}`);
+  }
+  return names;
+}
+
+export function modelOptionLabel(choice: ModelChoice, name = choice.name): string {
+  const label = [choice.provider_name, name, choice.model].filter(Boolean).join(' · ');
+  return choice.ready ? label : `${label}（${modelStatusBadge(choice.status).label}）`;
+}
+
+export function modelOption(choice: ModelChoice, name = choice.name) {
+  return { value: choice.id, label: modelOptionLabel(choice, name), shortLabel: choice.ready ? name : undefined };
 }
 
 export function compactionStatusSummary(
-  status: CompactionStatus,
+  status: BoundModelStatus,
   modelName?: string | null,
   modelIdName?: string | null,
   providerName?: string | null,
@@ -783,13 +841,11 @@ const HARNESS_BASE_FIELDS: readonly FieldSpec[] = [
   },
 ];
 
-export function harnessFieldsFor(
-  models: readonly CompactionModelChoice[],
-  currentCompactionId?: string | null,
-): FieldSpec[] {
-  const options: { value: string; label: string }[] = [
+export function harnessFieldsFor(models: readonly ModelChoice[], currentCompactionId?: string | null): FieldSpec[] {
+  const names = duplicateModelNames(models);
+  const options: NonNullable<FieldSpec['options']> = [
     { value: '', label: '未指定（关闭上下文压缩）' },
-    ...models.map((m) => ({ value: m.id, label: compactionModelOptionLabel(m) })),
+    ...models.map((m) => modelOption(m, names.get(m.id))),
   ];
   const currentId = typeof currentCompactionId === 'string' ? currentCompactionId.trim() : '';
   if (currentId && !models.some((m) => m.id === currentId)) {
@@ -818,7 +874,7 @@ export function harnessValues(source: HarnessConfigDraft): Values {
   };
 }
 
-export function harnessPayload(values: Values, models?: readonly CompactionModelChoice[]): HarnessConfigDraft {
+export function harnessPayload(values: Values, models?: readonly ModelChoice[]): HarnessConfigDraft {
   const rawCompactionId = typeof values.compaction_model_id === 'string' ? values.compaction_model_id.trim() : '';
   const fields: readonly FieldSpec[] = models
     ? harnessFieldsFor(models, rawCompactionId)
@@ -1113,8 +1169,60 @@ export function storagePayload(values: Values): StorageConfigDraft {
   };
 }
 
+/** Form inputs use the same decimal GB as the monthly ledger, never binary GiB. */
+export const MEDIA_GB = 1_000_000_000;
+
+export type TrafficMethod = 'relay' | 'taiwan';
+
+/** The editor is keyed to Hong Kong. Tie Taiwan's edits to its own month and version so a
+ * refresh of that ledger never resets the other fields or rebases an old adjustment. */
+export function trafficFields(method: TrafficMethod, meter: MediaTraffic) {
+  if (method === 'relay') return { adjust: 'adjust_traffic', limit: 'limit_gb', used: 'used_gb', token: true };
+  return {
+    adjust: 'taiwan_adjust_traffic',
+    limit: 'taiwan_limit_gb',
+    used: 'taiwan_used_gb',
+    token: `${meter.version}:${meter.untilMs}`,
+  };
+}
+
+export function mediaControlPatch(media: MediaControl, values: Values): MediaControlPatch {
+  const method = values.force_media_acceleration ? values.media_method : null;
+  if (method !== null && method !== 'user' && !isMediaMethod(method))
+    throw new FormProblem({ media_method: '请选择媒体加速线路' });
+  const errors: Record<string, string> = {};
+  function amount(key: string, fallback?: number) {
+    const raw = text(values[key]).trim();
+    if (!raw && fallback !== undefined) return fallback;
+    const bytes = Math.round(Number(raw) * MEDIA_GB);
+    if (!/^\d+(?:\.\d{1,9})?$/.test(raw) || bytes > MAX_MEDIA_BYTES)
+      errors[key] = '请输入 0 至 1000 之间的数值，最多 9 位小数';
+    return bytes;
+  }
+  function adjustment(line: TrafficMethod, meter: MediaTraffic): MediaTrafficPatch {
+    const keys = trafficFields(line, meter);
+    const change: MediaTrafficPatch = { version: meter.version, untilMs: meter.untilMs };
+    if (values[keys.adjust] !== keys.token) return change;
+    const limit = amount(keys.limit);
+    const used = amount(keys.used, meter.usedBytes);
+    if (limit !== meter.limitBytes) change.limitBytes = limit;
+    if (used !== meter.usedBytes) change.usage = { from: meter.usedBytes, to: used };
+    return change;
+  }
+  const patch: MediaControlPatch = {
+    method: method === 'user' ? null : method,
+    ...adjustment('relay', media),
+  };
+  if (TAIWAN_MEDIA_ORIGIN && media.taiwan) {
+    const taiwan = adjustment('taiwan', media.taiwan);
+    if (taiwan.limitBytes !== undefined || taiwan.usage) patch.taiwan = taiwan;
+  }
+  if (Object.keys(errors).length) throw new FormProblem(errors);
+  return patch;
+}
+
 export function routePayload(values: Values): Row {
-  const body = fieldsPayload(apiRouteFields, values);
+  const body = fieldsPayload(apiRouteFields, { force_media_acceleration: false, ...values });
   const urls = text(body.third_party_urls)
     .split(/[\s,，]+/)
     .filter(Boolean);
@@ -1168,14 +1276,16 @@ export interface RateRule {
 export function ratePayload(rules: RateRule[]): Row {
   const result: Row = Object.create(null);
   if (!rules.length) throw new FormProblem({ rules: '没有可保存的频率规则' });
+  const errors: Record<string, string> = {};
   for (const r of rules) {
     const max = integer(r.max, 1, 10000),
       window = integer(r.window, 1, 86400);
-    if (!r.action || !max || !window || !['ip', 'user'].includes(r.key_type))
-      throw new FormProblem({
-        [r.action]: `请检查「${r.label}」的次数（1～10000）、窗口（1～86400 秒）和计数对象`,
-      });
+    if (!r.action) throw new FormProblem({ rules: '规则缺少接口名称，请刷新后重试' });
+    if (!max) errors[`${r.action}:max`] = `「${r.label}」最多次数请输入 1～10000 的整数`;
+    if (!window) errors[`${r.action}:window`] = `「${r.label}」时间窗口请输入 1～86400 秒的整数`;
+    if (!['ip', 'user'].includes(r.key_type)) errors[`${r.action}:key_type`] = `请选择「${r.label}」的计数对象`;
     result[r.action] = { max, window, key_type: r.key_type };
   }
+  if (Object.keys(errors).length) throw new FormProblem(errors);
   return { rules: result };
 }

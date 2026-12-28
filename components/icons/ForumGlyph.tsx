@@ -1,13 +1,8 @@
 'use client';
 
-import { useEffect, useId, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
-import { clamp01 } from '@/lib/utils';
+import { useId } from 'react';
 import { SvgIcon, type IconProps } from './SvgIcon';
-import { useGlyphTrigger } from './rowGlyph';
-import { useSolidStyle } from './useSolidStyle';
+import { useRadialGlyph } from './useRadialGlyph';
 
 /**
  * Material's `forum`, as the parts the fill tells apart: the front bubble (the one that is hollow in
@@ -33,79 +28,14 @@ const FILL = { x: 12, y: 13, radius: 15 };
  * it is.
  */
 export function ForumGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
-  const outlined = useRef<SVGGElement>(null);
-  const solidLayer = useRef<SVGGElement>(null);
-  const fill = useRef<SVGCircleElement>(null);
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const filling = useRef(false);
-  const strikeRef = useRef<() => void>(() => {});
-  const { solid, solidNow, wanted, begin, markSolid, settle } = useSolidStyle(filled, outlined, solidLayer);
-  useGlyphTrigger(strikeRef, fill);
-
-  useEffect(() => {
-    const fillNode = fill.current;
-    if (!fillNode) return;
-
-    let frame = 0;
-    let struckAt = 0;
-    let fillMs = 0;
-    let spread: (progress: number) => number = (progress) => progress;
-    /* How far the fill has spread, and where this gesture started. */
-    let spreadNow = 0;
-    let spreadFrom = 0;
-
-    const write = () => {
-      fillNode.setAttribute('r', (FILL.radius * spreadNow).toFixed(3));
-    };
-
-    const tick = (now: number) => {
-      frame = 0;
-      const elapsed = now - struckAt;
-      if (elapsed < fillMs) {
-        spreadNow = spreadFrom + (1 - spreadFrom) * spread(clamp01(elapsed / fillMs));
-        write();
-        frame = requestAnimationFrame(tick);
-        return;
-      }
-      /* The circle has covered the bubble: the row's state — which may have changed while it spread
-         — decides whether the solid stays, and a solid the row has left fades out. */
-      filling.current = false;
-      spreadNow = wanted.current || spreadNow >= 1 ? 1 : 0;
-      write();
-      markSolid();
-      settle();
-    };
-
-    const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      begin();
-      /* The fill is the whole gesture, so it takes the slowest spatial role: long enough to read as
-         a spread rather than a blink. */
-      spread = springEase(SHAPE_SPEC[shapeFor('slowSpatial', 'feedback')]);
-      fillMs = scaledMs(SPRING_MS.slowSpatial, 'feedback');
-      /* An idle glyph is whatever its markup shows — the row may have changed style since the last
-         gesture — so the cached spread is only trusted while a gesture is still running. */
-      if (!frame) spreadNow = solidNow.current ? 1 : 0;
-      spreadFrom = spreadNow;
-      if (spreadNow < 1) filling.current = true;
-      struckAt = performance.now();
-      if (!frame) frame = requestAnimationFrame(tick);
-    };
-
-    strikeRef.current = strike;
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [begin, markSolid, settle, solidNow, wanted]);
-
-  const radius = solid ? FILL.radius : 0;
+  const { outlined, solidLayer, spread, radius } = useRadialGlyph(filled, FILL, 'slowSpatial');
 
   return (
     <SvgIcon {...props}>
       <defs>
         <clipPath id={`forum-glyph-fill-${id}`}>
-          <circle ref={fill} cx={FILL.x} cy={FILL.y} r={radius} />
+          <circle ref={spread} cx={FILL.x} cy={FILL.y} r={radius} />
         </clipPath>
       </defs>
       <path d={BACK} />

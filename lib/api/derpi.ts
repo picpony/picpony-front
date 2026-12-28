@@ -2,10 +2,10 @@ import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import { currentPublicBlacklist } from '@/lib/blockFilters';
 import type { PonyImage, ApiResponse, FeaturedImage, Comment } from '@/lib/types/image';
 import type { DerpiProfileResponse } from '@/lib/types/user';
-import { proxyFetch, fetchDerpiImages, buildSearchQuery } from './client';
+import { proxyFetch, fetchDerpiImages, buildSearchQuery, prepareDerpiRead } from './client';
 import { listOf, readObject } from './http';
 import { ApiError } from './errors';
-import { DERPI_EVERYTHING_FILTER_ID, withoutOverflowBlacklisted } from '@/lib/searchQuery';
+import { DERPI_EVERYTHING_FILTER_ID, withoutBlacklisted } from '@/lib/searchQuery';
 
 /*
  * Derpibooru reads. Every one resolves with a validated payload or throws `ApiError`
@@ -22,11 +22,10 @@ function isImage(value: unknown): value is PonyImage {
   return typeof image.id === 'number' && Number.isSafeInteger(image.id);
 }
 
-/** Validate an `{ total, images }` envelope, dropping malformed and overflow-blacklisted rows. */
+/** Validate an image search and exclude any currently blocked rows. */
 function withNormalizedImages(data: { total?: unknown; images?: unknown }): ApiResponse {
   if (!Array.isArray(data.images)) throw new ApiError('invalid');
-  /* A query carries the newest hundred blacklisted ids; the rest are filtered here (review P3-O3). */
-  const images = withoutOverflowBlacklisted(data.images.filter(isImage), currentPublicBlacklist());
+  const images = withoutBlacklisted(data.images.filter(isImage), currentPublicBlacklist());
   const total = Number(data.total);
   return { total: Number.isFinite(total) && total >= 0 ? total : images.length, images };
 }
@@ -148,10 +147,10 @@ export async function searchDerpiImages(
   signal?: AbortSignal,
   contentFilter?: string,
 ): Promise<ApiResponse> {
+  const read = await prepareDerpiRead(signal);
   const q = buildSearchQuery(query, contentFilter);
-  const res = await proxyFetch(
+  const res = await read(
     `${DERPIBOORU_API_BASE}/search/images?q=${q}&page=${page}&per_page=${perPage}&sf=created_at&sd=desc`,
-    { signal },
     contentFilter,
   );
   return withNormalizedImages(await readObject(res));
@@ -172,13 +171,13 @@ export async function searchImagesByIds(
   if (ids.length === 0) {
     return { total: 0, images: [] };
   }
+  const read = await prepareDerpiRead(signal);
   const blacklist = new Set(currentPublicBlacklist());
   const visible = ids.filter((id) => !blacklist.has(id));
   if (visible.length === 0) return { total: 0, images: [] };
   const query = visible.map((id) => `id:${id}`).join(' OR ');
-  const res = await proxyFetch(
+  const res = await read(
     `${DERPIBOORU_API_BASE}/search/images?q=${encodeURIComponent(query)}&page=${page}&per_page=${perPage}`,
-    { cache: 'no-store', signal },
   );
   return withNormalizedImages(await readObject(res));
 }

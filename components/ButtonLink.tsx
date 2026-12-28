@@ -19,16 +19,17 @@ export default function ButtonLink({
   children,
   ...rest
 }: ButtonLinkProps) {
-  const label = rest['aria-label'] ?? (responsiveLabel && typeof children === 'string' ? children : undefined);
+  const collapse = responsiveLabel && Boolean(icon || trailingIcon);
+  const label = rest['aria-label'] ?? (collapse && typeof children === 'string' ? children : undefined);
   return (
     <Link
       {...rest}
       scroll={false}
       data-ripple="inner"
       aria-label={label}
-      className={buttonClasses({ variant, size, responsiveLabel, fullWidth, className })}
+      className={buttonClasses({ variant, size, responsiveLabel: collapse, fullWidth, className })}
     >
-      <ButtonContent icon={icon} trailingIcon={trailingIcon} responsiveLabel={responsiveLabel}>
+      <ButtonContent icon={icon} trailingIcon={trailingIcon} responsiveLabel={collapse} collapsedHint={label}>
         {children}
       </ButtonContent>
     </Link>

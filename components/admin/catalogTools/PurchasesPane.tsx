@@ -15,6 +15,7 @@ import { formatDateTime, formatExactCount, formatSignedCount } from '@/lib/forma
 import type { Purchase, LegacyPurchase } from '@/lib/adminCatalogTools/model';
 import { AdminNote } from '../AdminForm';
 import RefreshButton from '../RefreshButton';
+import { usersQuery } from '../sharedQueries';
 import { AdminListAnchor, AdminPager, useCursorPages, useShownListKey } from '../paging';
 import { tableError } from '../queries';
 import { useCatalogMutation } from './useCatalogMutation';
@@ -35,7 +36,15 @@ const query = defineResource<Params, api.PurchasePage<Row>>({
       : api.getShopPurchases(p.token, p.keyword, p.before, signal);
   },
 });
-export default function PurchasesPane({ token, legacy = false }: { token: string; legacy?: boolean }) {
+export default function PurchasesPane({
+  token,
+  legacy = false,
+  onRefund,
+}: {
+  token: string;
+  legacy?: boolean;
+  onRefund?: () => void;
+}) {
   const [keyword, setKeyword] = useState('');
   const [filter, setFilter] = useState('');
   const scope = `${token}:${legacy}:${filter}`;
@@ -48,6 +57,8 @@ export default function PurchasesPane({ token, legacy = false }: { token: string
   const committed = () => {
     query.expire({ token, keyword: filter, legacy, before: pages.cursor });
     shopItems.expire();
+    usersQuery.expire(token);
+    onRefund?.();
   };
   const columns: Column<Row>[] = [
     {
@@ -119,7 +130,8 @@ export default function PurchasesPane({ token, legacy = false }: { token: string
                 <Button
                   size="xs"
                   variant="danger-text"
-                  disabled={mutation.busy || mutation.uncertain}
+                  loading={mutation.busyRow === row.id}
+                  disabled={read.isPrevious || mutation.busy || mutation.uncertain}
                   onClick={() =>
                     confirmThen(
                       '确认退款',
@@ -129,6 +141,7 @@ export default function PurchasesPane({ token, legacy = false }: { token: string
                           () => api.refundShopPurchase(token, row.id),
                           () => showToast(`已退还 ${row.total_amount} 金币`, 'success'),
                           committed,
+                          row.id,
                         ),
                       { tone: 'danger' },
                     )
@@ -144,7 +157,7 @@ export default function PurchasesPane({ token, legacy = false }: { token: string
       : []),
   ];
   return (
-    <div className="@container space-y-6">
+    <div className="@container space-y-4">
       {legacy && <AdminNote>旧版流水仅供人工核对，不提供自动退款。</AdminNote>}
       <form
         role="search"
@@ -164,7 +177,7 @@ export default function PurchasesPane({ token, legacy = false }: { token: string
           placeholder={legacy ? '用户或原因关键词…' : '用户或商品关键词…'}
           className="min-w-0 @md:flex-1"
         />
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button type="submit" variant="filled">
             查询
           </Button>
@@ -178,9 +191,10 @@ export default function PurchasesPane({ token, legacy = false }: { token: string
           rows={read.data?.rows ?? []}
           listKey={listKey}
           rowKey={(row) => row.id}
+          paging={read.isPrevious && read.isLoading}
           loading={read.data === undefined && !read.error}
           {...tableError(
-            legacy ? '旧版流水加载失败' : '消费记录加载失败',
+            `${legacy ? '旧版流水' : '消费记录'}${read.isPrevious ? `第 ${pages.page} 页` : ''}加载失败`,
             read.error ? apiErrorMessage(read.error) : undefined,
           )}
           onRetry={read.error && isRetryable(read.error) ? read.refresh : undefined}

@@ -2,20 +2,22 @@
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MdErrorOutline } from '@/components/icons/common';
-import { MdArrowDownward, MdOutlineChatBubbleOutline } from '@/components/icons/messages';
+import { MdOutlineChatBubbleOutline } from '@/components/icons/messages';
 import Avatar from '@/components/Avatar';
 import Button from '@/components/Button';
 import ChatBubble, { ChatRun, markRuns } from '@/components/ChatBubble';
+import ChatJump from '@/components/ChatJump';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import ScrollArea from '@/components/ScrollArea';
 import Spinner from '@/components/Spinner';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
+import { parseShare } from '@/lib/api/messages';
+import { useVerifiedPreviews } from '@/lib/detailAccess';
 import { formatClock, formatDate, formatDayLabel, formatDateTime, parseBackendTime } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
-import { scrollAppToElement } from '@/lib/scrollTo';
 import { cn } from '@/lib/utils';
 import type { Message } from '@/lib/types/message';
 import type { OutboxItem } from './outbox';
@@ -30,6 +32,7 @@ export interface ThreadEntry {
 }
 
 interface ThreadProps {
+  active: boolean;
   /** The conversation, oldest first — the server's messages then the outgoing ones. */
   entries: readonly ThreadEntry[];
   isOwn: (message: Message) => boolean;
@@ -70,6 +73,7 @@ const BOTTOM_SLACK_PX = 80;
  * tab stop so the keyboard can scroll it.
  */
 export default function Thread({
+  active,
   entries,
   isOwn,
   me,
@@ -85,8 +89,15 @@ export default function Thread({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const endRef = useRef<HTMLDivElement>(null);
   const now = useNow();
+  const sharedIds = new Set<number>();
+  if (active) {
+    for (const { message } of entries) {
+      const share = parseShare(message.content);
+      if (share?.kind === 'image' && share.thumbUrl) sharedIds.add(share.imageId);
+    }
+  }
+  const previews = useVerifiedPreviews([...sharedIds]);
   /**
    * The log as of the last scroll or change — "before", for the next one: whether it was at
    * the bottom, the first row in view and its distance from the top, the two ends of the rows
@@ -209,15 +220,6 @@ export default function Thread({
     if (metrics.current.atBottom && unseen) setUnseen(0);
   };
 
-  const toBottom = () => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    /* The glide the rest of the app scrolls with (and the tiers that drop it): the end marker's
-       top to the bottom edge of the view. */
-    scrollAppToElement(endRef.current, { scroller: el, offset: el.clientHeight });
-    setUnseen(0);
-  };
-
   const runs = markRuns(
     entries,
     (entry) => (entry.outgoing || isOwn(entry.message) ? 'me' : 'them'),
@@ -251,7 +253,7 @@ export default function Thread({
       const who = own ? me : contact;
       const rendered = items.map((entry) => ({
         ...entry,
-        ...renderMessageBody(entry.item.message.content, own),
+        ...renderMessageBody(entry.item.message.content, previews),
       }));
       return (
         <Fragment key={lead.key}>
@@ -344,22 +346,13 @@ export default function Thread({
           )}
           {/* Short conversations sit at the bottom; loading, empty and error states centre in the pane. */}
           <div className={cn('flex flex-col', entries.length > 0 ? 'mt-auto' : 'my-auto')}>{body}</div>
-          <div ref={endRef} aria-hidden="true" />
         </div>
       </ScrollArea>
-      {unseen > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
-          <Button
-            variant="tonal"
-            size="xs"
-            icon={<MdArrowDownward />}
-            onClick={toBottom}
-            className="pointer-events-auto shadow-e2"
-          >
-            {unseen > 99 ? '99+ 条新消息' : `${unseen} 条新消息`}
-          </Button>
-        </div>
-      )}
+      <ChatJump
+        label={unseen > 0 ? `${unseen > 99 ? '99+' : unseen} 条新消息` : null}
+        scrollerRef={scrollerRef}
+        onJump={() => setUnseen(0)}
+      />
     </div>
   );
 }
@@ -387,7 +380,7 @@ function deliveryStatus(
   if (outgoing?.status === 'sending') return <span>发送中…</span>;
   if (outgoing?.status === 'failed') {
     return (
-      <span className="flex flex-wrap items-center gap-x-1 text-error">
+      <span className="flex flex-wrap items-center gap-x-1 text-error pointer-coarse:gap-4">
         <MdErrorOutline size={ICON.dense} aria-hidden="true" />
         <span>发送失败</span>
         <Button variant="text" size="xs" onClick={() => onRetry(outgoing)}>
@@ -410,8 +403,7 @@ function deliveryStatus(
  *
  * No `data-page-loading` here, unlike the lists: the thread never sits in the page's flow — it
  * is a fixed-height frame beside the contacts, or the phone's full-height view outside the page
- * column — so its arrival cannot move the footer, and holding the footer back would only make
- * it blink when a conversation is opened.
+ * column — so its arrival cannot change the page scroll range.
  */
 /** Placeholder while conversation message count and bubble heights are unknown. */
 export function ThreadSkeleton() {

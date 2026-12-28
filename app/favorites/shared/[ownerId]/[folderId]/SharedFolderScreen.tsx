@@ -25,9 +25,11 @@ import { useAddressPage } from '@/components/favorites/useAddressPage';
 function SharedSkeleton() {
   return (
     <div className="mx-auto max-w-7xl page-back-room-7xl" data-page-loading="">
-      <div className="mb-6 flex flex-col gap-2">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-4 w-40" />
+      <div className="mb-section flex flex-col gap-1">
+        <div className="flex h-10 items-center">
+          <Skeleton className="h-8 w-48 max-w-full" />
+        </div>
+        <Skeleton className="h-5 w-40" />
       </div>
       <ImageGridSkeleton />
     </div>
@@ -60,7 +62,7 @@ export default function SharedFolderScreen({ ownerId, folderId }: { ownerId: num
   const username = read.data?.username ?? null;
   const own = Number(user?.id) === ownerId;
   const route = sharedFolderHref(ownerId, folderId);
-  const [page, setPage] = useAddressPage(route, false);
+  const { page, setPage, turnPage } = useAddressPage(route, false);
   const listed = folderId === 0 || !publicList.data || publicList.data.some((folder) => folder.id === folderId);
   const ids = listed ? read.data?.ids : undefined;
   const state = useFavePage({ ids, page, setPage, listKey: `fave-shared:${ownerId}:${folderId}` });
@@ -188,7 +190,7 @@ export default function SharedFolderScreen({ ownerId, folderId }: { ownerId: num
           <FaveGridView
             state={state}
             page={page}
-            setPage={setPage}
+            setPage={turnPage}
             listKey={`fave-shared:${ownerId}:${folderId}`}
             failureTitle="收藏夹加载失败"
             seedCover={entry ? readFolderSeedCover(route, entry.latestImageId) : undefined}

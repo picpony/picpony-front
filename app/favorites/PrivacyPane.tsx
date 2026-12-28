@@ -10,13 +10,13 @@ import {
   MdFileCopy,
   MdLock,
   MdLockOutline,
-  MdMoreVert,
   MdPassword,
   MdRemoveCircleOutline,
   MdSelectAll,
   MdSend,
   MdSettings,
 } from 'react-icons/md';
+import { MoreGlyph } from '@/components/icons/actionGlyphs';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import {
   checkPrivacy,
@@ -27,7 +27,7 @@ import {
   type PrivacyStatus,
 } from '@/lib/favoritesPrivacy';
 import { useSelectionMode } from '@/lib/favoritesSelection';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { useSession } from '@/lib/hooks';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
@@ -147,7 +147,7 @@ export default function PrivacyPane({ token, active }: { token: string; active: 
      instead of leaving on its own exit. A portalled `Modal`, so where it sits changes no layout. */
   return (
     <>
-      <div key={view} className={cn(swapped && 'animate-page-transition')}>
+      <div key={view} className={cn(swapped && 'animate-fade-in')}>
         {face}
       </div>
       <PrivacyResetDialog open={resetOpen} token={token} username={username} onClose={() => setResetOpen(false)} />
@@ -176,7 +176,7 @@ function OpenPrivacy({
   const menuRef = useRef<HTMLButtonElement>(null);
   const selectRef = useRef<HTMLButtonElement>(null);
   const { share, shareDialog } = useShareToContact();
-  const [page, setPage] = useScreenStateFor('favorites:privacy', token, 1);
+  const { page, setPage, turnPage } = useScreenPage('favorites:privacy', token);
   const listKey = `fave-privacy:${token}`;
   const state = useLocalFavePage({ images, page, setPage, listKey });
   if (page > state.totalPages) setPage(state.totalPages);
@@ -323,7 +323,7 @@ function OpenPrivacy({
           </Button>
           <IconButton
             ref={menuRef}
-            icon={<MdMoreVert />}
+            icon={<MoreGlyph />}
             aria-label="隐私空间的更多操作"
             tooltip="更多操作"
             aria-haspopup="menu"
@@ -352,7 +352,7 @@ function OpenPrivacy({
       <FaveGridView
         state={state}
         page={page}
-        setPage={setPage}
+        setPage={selection.active ? setPage : turnPage}
         listKey={listKey}
         selection={gridSelection}
         entrance={false}

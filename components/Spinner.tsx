@@ -14,14 +14,7 @@ interface SpinnerProps {
    * is the only correct answer (the lightbox sits on media-stage and needs
    * `on-media`, which neither of the other two names).
    *
-   * `primary` resolves to **`primary-ink`**, not `primary`, and that is the
-   * whole reason the ink role exists: the arc is a mark drawn on a surface with
-   * a secondary-container track behind it, not a container with a label inside
-   * it. On the five palettes whose fill is a pale coat, the brand fill measures
-   * 1.07–2.13:1 against its own surface where the ink measures 2.91–2.92 — the
-   * busy indicator on every non-filled button would otherwise be all but
-   * invisible. One axis, deliberately, rather than two booleans that admit an
-   * illegal fourth state.
+   * The arc uses primary-ink: a mark on a surface, not the theme’s chosen fill.
    */
   tone?: 'primary' | 'on-primary' | 'inherit';
   /** 0–100. Omit for the indeterminate sweep. */

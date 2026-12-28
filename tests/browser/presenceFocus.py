@@ -34,7 +34,15 @@ def run(origin):
                 fresh(tier)
                 # 1. inside a leaving row: the same control of the row now in its place, then of the one before
                 page.focus('#menu-b')
-                assert remove('b') == 'menu-c', (tier, 'after b')
+                result = page.evaluate("""() => {
+                    window.fx.remove('b');
+                    const leaving = document.getElementById('row-b');
+                    const next = document.getElementById('row-c');
+                    const plays = (node, prop) => node?.getAnimations().some(a =>
+                        a.effect.getKeyframes().some(frame => prop in frame)) ?? false;
+                    return [document.activeElement.id, plays(leaving, 'opacity'), plays(next, 'transform')];
+                }""")
+                assert result == ['menu-c', tier != 'off', tier == 'standard'], (tier, result)
                 got = remove('c')
                 assert got == 'menu-a', (
                     tier,
@@ -70,6 +78,61 @@ def run(origin):
                 page.evaluate("()=>window.fx.busy('a')")
                 assert remove('a') == 'menu-b', (tier, 'slot shifted by a disabled control')
                 ok('presence-focus-' + tier)
+
+                # Count disabled actions but not optional links in unrelated columns.
+                result = page.evaluate(
+                    """tier=>{
+                      window.__tier='off';
+                      window.table.rows(['0','1','2','3','4','5','6']);
+                      window.__tier=tier;
+                      window.scrollTo(0,0);
+                      document.getElementById('delete-1').focus({preventScroll:true});
+                      window.table.rows(['5','6']);
+                      const next = document.querySelector('#records [data-presence-key="5"]');
+                      const style = getComputedStyle(next);
+                      return {focus:document.activeElement.id, top:style.marginTop, corner:style.borderTopLeftRadius,
+                        leavers:document.querySelectorAll('#records [data-presence-row]').length,
+                        moving:next.getAnimations().some(a=>a.effect.getKeyframes().some(k=>k.transform))};
+                    }""",
+                    tier,
+                )
+                assert result == {'focus': 'delete-5', 'top': '0px', 'corner': '16px',
+                                  'leavers': 0 if tier == 'off' else 5, 'moving': tier == 'standard'}, (tier, result)
+                page.focus('#delete-6')
+                assert page.evaluate("()=>{window.table.rows(['5']);return document.activeElement.id}") == 'delete-5'
+                assert page.evaluate(
+                    """()=>{
+                      window.table.rows([]);
+                      return document.activeElement.tabIndex===-1 && !!document.activeElement.closest('#records');
+                    }"""
+                )
+                page.wait_for_function("()=>!document.querySelector('#records [data-presence-row]')")
+                ok('data-table-focus-and-motion-' + tier)
+
+            page.evaluate("()=>{window.table.rows(['0','1']);window.table.paging(true)}")
+            assert page.locator('#records .m3-table-container').get_attribute('aria-busy') == 'true'
+            assert page.locator('#records [inert].paging-dim').count() == 1
+            page.focus('#elsewhere')
+            page.evaluate("()=>{window.table.paging(false);window.table.rows(['1'])}")
+            assert page.evaluate(ACTIVE) == 'elsewhere'
+            assert page.locator('#records [inert].paging-dim').count() == 0
+            ok('data-table-paging')
+
+            # An undo can land after a preference change, while a standard fade still owns the row.
+            restored = page.evaluate(
+                """()=>{
+                  window.table.rows(['0','1']);
+                  window.__tier='standard';
+                  window.table.rows(['1']);
+                  window.__tier='off';
+                  window.table.rows(['0','1']);
+                  const control = document.getElementById('delete-0');
+                  control.focus({preventScroll:true});
+                  return document.activeElement===control && !control.closest('[data-presence-row]');
+                }"""
+            )
+            assert restored
+            ok('data-table-interrupted-restore')
 
             # 7. a block leaving with the focus inside hands it to its fallback, on the commit that starts the exit
             page.evaluate("()=>{window.__tier='standard';}")

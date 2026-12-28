@@ -117,8 +117,6 @@ export type HeroStageNodes = HeroSurfaceNodes & {
 export type HeroNavigation = {
   push: (href: string) => void;
   replace: (href: string) => void;
-  /** Warm a route's payload ahead of the press (the card's intent ladder). */
-  prefetch?: (href: string) => void;
 };
 
 export type HeroOpenIntent = {

@@ -3,11 +3,12 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useId, useRef, useState } from 'react';
 import { MdImage, MdPalette } from '@/components/icons/common';
-import { HollySprigIcon, MdColorize } from '@/components/icons/settings';
+import { MdColorize } from '@/components/icons/settings';
 
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import PaletteTileFace, { tileRippleStyle } from '@/components/PaletteTileFace';
+import SeasonalPendant, { type Season } from '@/components/SeasonalPendant';
 import Select from '@/components/Select';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import { showToast } from '@/components/Toast';
@@ -99,34 +100,17 @@ const accentName = (accent: AccentChoice) =>
 /** The owner's own line for the choice, under its label. */
 const HUES_DESCRIPTION = '多色会在选中、收藏等处使用副色相与点缀色；单色仅使用主色';
 
-/** Seasonal limited-edition themes sit in a full-width showcase row above the 12-card regular
- *  grid so the regular 3 / 4 / 6 container grid keeps even rows at every width with zero orphans. */
+/** Seasonal cards share one line when there is room for two 320dp cards. The regular grid
+ * always starts on its own row and keeps its twelve even slots. */
 type BuiltInPalette = (typeof PALETTES)[number];
-const isLimitedPalette = (palette: BuiltInPalette) => 'limited' in palette && Boolean(palette.limited);
+const isLimitedPalette = (palette: BuiltInPalette) => 'limited' in palette;
 const LIMITED_PALETTES = PALETTES.filter(isLimitedPalette);
 const REGULAR_PALETTES = PALETTES.filter((palette) => !isLimitedPalette(palette));
 
-/** Editorial caption for seasonal showcase cards. */
-const LIMITED_SUBTITLE: Partial<Record<BuiltInPalette['id'], string>> = {
-  christmas: '云杉暖金与冬青莓红，附顶栏星纹与冬夜微雪',
+const LIMITED_SUBTITLE: Record<Season, string> = {
+  christmas: '云杉绿与莓红，雪落松林',
+  newyear: '朱砂红与暖金，烟火迎新',
 };
-
-/** Resolves token/generated colours for the Christmas holly ornament across scheme, harmony and selection states. */
-function hollyColors(palette: BuiltInPalette, scheme: 'light' | 'dark', hues: PaletteHues, selected: boolean) {
-  const seamColor = selected ? 'var(--md-sys-color-secondary-container)' : 'var(--md-sys-color-surface-container-high)';
-  if (selected) {
-    return {
-      leafColor: 'var(--md-sys-color-primary-ink)',
-      berryColor: 'var(--md-sys-color-tertiary)',
-      seamColor,
-    };
-  }
-  const face = THEME_FACES[palette.id][scheme];
-  const leafColor = scheme === 'light' ? palette.light.primary : 'var(--md-sys-color-success)';
-  const berryColor =
-    hues === 'multi' ? face.accent : scheme === 'light' ? palette.dark.primary : THEME_FACES[palette.id].light.monoPick;
-  return { leafColor, berryColor, seamColor };
-}
 
 /**
  * A palette's card: a full-width grid cell with a 12dp corner, a 4dp bezel around the concentric
@@ -140,25 +124,23 @@ function hollyColors(palette: BuiltInPalette, scheme: 'light' | 'dark', hues: Pa
 const CARD_CLASS =
   'state-layer focus-ring flex min-w-0 cursor-pointer flex-col items-stretch gap-1.5 rounded-md p-1 pb-1.5 text-center transition-ui select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:disabled-content';
 
-/** Full-width horizontal tonal radio card for a seasonal limited-edition theme: matches `CARD_CLASS`
- *  bezel (4dp around concentric 8dp preview) while pairing editorial copy and a `节日限定` badge. */
+/** The bezel matches CARD_CLASS. Measure each card, not the pair, for the hanging ornament. */
 const FEATURED_CARD_CLASS =
-  'state-layer focus-ring flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-md p-1 pr-3 text-left transition-ui select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:disabled-content';
+  'state-layer focus-ring @container/edition flex min-w-0 grow basis-80 cursor-pointer items-center gap-3 rounded-md p-1 pr-3 text-left transition-ui select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:disabled-content';
 
 /** Concentric inside the 12dp card with a 4dp bezel: 12 − 4 = 8dp (`rounded-sm`). Restores
  * `forced-color-adjust: auto` so a selected card's `forced-selected` opt-out never leaks raw
  * palette fills into only the active tile under forced colours. */
 const PREVIEW_CLASS = 'forced-boundary forced-color-adjust-auto relative -z-10 h-14 w-full overflow-hidden rounded-sm';
 const FEATURED_PREVIEW_CLASS =
-  'forced-boundary forced-color-adjust-auto relative -z-10 h-16 w-24 shrink-0 overflow-hidden rounded-sm @sm:w-36';
+  'forced-boundary forced-color-adjust-auto relative -z-10 h-16 w-20 shrink-0 overflow-hidden rounded-sm @[17rem]/edition:w-24 @sm/edition:w-28 @lg/edition:w-36';
 
 /** The label inside a card; `px-1` pairs with the card's 4dp bezel for 8dp horizontal clearance. */
 const labelClass = (selected: boolean) => cn('truncate px-1', selected ? 'text-label-m-emphasized' : 'text-label-m');
 
 /**
- * The theme colour picker: the featured seasonal limited-edition palette above the twelve-card
- * regular grid (ten static built-in palettes, the dynamic time-of-day 天空 palette and the user's
- * own custom palette), plus the 配色方案 they are shown in.
+ * The theme colour picker: available seasonal editions above the twelve regular cards
+ * (ten built-ins, `天空` and the custom palette), plus the `配色方案` they are shown in.
  *
  * A screen-level component, not a design primitive — one call site, and no
  * primitive can hold it: `SelectOption` has nowhere to put a swatch, and a colour
@@ -172,16 +154,11 @@ const labelClass = (selected: boolean) => cn('truncate px-1', selected ? 'text-l
  * `on-primary`, and the label takes the emphasized role; nothing rings it, and the focus ring is
  * the standard one.
  *
- * **The tiles cannot read the tokens.** Every colour token is the *active* theme's, and
- * eleven of the twelve tiles have to show a theme that is not active — so the hexes come
- * from `lib/generated/themeColors.ts` (the bar) and `lib/generated/themeFaces.ts` (the
- * rest), which `scripts/gen/palette.mjs` writes from the same run that writes the CSS. The
- * custom tile reads the fourteen hexes `applyCustomPalette` parks on `<html>` — the same
- * rule, not an exception to it.
+ * Tokens describe the active theme, not the theme being previewed. Built-ins use generated
+ * colours and faces. The custom tile reads the tones `applyCustomPalette` stores on `<html>`.
  *
- * `role="radiogroup"` with a roving tab stop, because that is what a single choice
- * among twelve is: the arrows move the choice through the twelve in reading order,
- * Home and End jump to either end.
+ * One `radiogroup` covers both sets of cards. Arrow keys traverse the visible choices in
+ * reading order; Home and End jump to the first and last.
  *
  * ---------------------------------------------------------------------------
  * 配色方案, and the custom tile's two controls
@@ -216,11 +193,8 @@ export default function PaletteSwatches({ className }: { className?: string }) {
   const customAccent = useCustomAccent();
   const liveSkyPhase = skyPhaseEntry(skyPhase);
   const skyTone = { primary: liveSkyPhase.primary, onPrimary: liveSkyPhase.onPrimary };
-  /* The custom tile's own colours, which cannot come from the tokens: those are always
-     the *active* theme's. `applyCustomPalette` parks the fourteen hexes on `<html>` and
-     leaves them there when you switch away — same trap the generated files keep the
-     other eleven out of. The screen mounts once the session is known, never in hydration,
-     so the scheme and 配色方案 hooks read the root on their first render. */
+  /* The picker mounts after hydration, so it can read stored custom tones even when
+     another palette is active. */
   const customTones = unpackCustomTones(useCustomTonesRaw());
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   /* The button each dialog was opened from: its wipe grows out of that one. */
@@ -259,8 +233,7 @@ export default function PaletteSwatches({ className }: { className?: string }) {
   const skyIndex = regularStart + REGULAR_PALETTES.length;
   const customIndex = skyIndex + 1;
   const count = customIndex + 1;
-  const christmasVisible = visibleLimited.some((palette) => palette.id === CHRISTMAS_PALETTE);
-  const christmasSelected = christmasVisible && active === CHRISTMAS_PALETTE;
+  const limitedSelected = visibleLimited.some((palette) => palette.id === active);
   const skySelected = active === SKY_PALETTE;
   const customActive = active === CUSTOM_PALETTE;
   const customSelected = Boolean(customSeed && customActive);
@@ -268,10 +241,7 @@ export default function PaletteSwatches({ className }: { className?: string }) {
      what the per-tile tabIndex alone produces when nothing matches; this keeps
      the roving stop from depending on the id normalisation. */
   const activeExists =
-    customSelected ||
-    skySelected ||
-    visibleLimited.some((p) => p.id === active) ||
-    REGULAR_PALETTES.some((p) => p.id === active);
+    customSelected || skySelected || limitedSelected || REGULAR_PALETTES.some((p) => p.id === active);
 
   /* The recipe is ~7 KB of HCT behind a dynamic import. Warming it on mount keeps
      the resolve's `await` off the interaction's path — /settings is the only
@@ -385,12 +355,12 @@ export default function PaletteSwatches({ className }: { className?: string }) {
           twelve regular cards (which fill 3, 4 or 6 columns evenly at every breakpoint with zero
           orphans), all inside one radiogroup for unified roving focus and arrow navigation. */}
       <div className="@container w-full">
-        <div role="radiogroup" aria-label="主题配色" className="flex flex-col gap-3">
+        <div role="radiogroup" aria-label="主题配色" className="flex flex-wrap gap-3">
           {visibleLimited.map((palette, index) => {
             const selected = palette.id === active;
             const titleId = `${idPrefix}-${palette.id}-title`;
             const descId = `${idPrefix}-${palette.id}-desc`;
-            const subtitle = LIMITED_SUBTITLE[palette.id] ?? '节日限定主题配色';
+            const face = THEME_FACES[palette.id];
             return (
               <button
                 key={palette.id}
@@ -417,14 +387,14 @@ export default function PaletteSwatches({ className }: { className?: string }) {
                 <span aria-hidden="true" className={cn(FEATURED_PREVIEW_CLASS, 'block')}>
                   <PaletteTileFace
                     tone={palette[scheme]}
-                    face={THEME_FACES[palette.id][scheme]}
+                    face={face[scheme]}
                     hues={hues}
                     selected={selected}
                     size="featured"
-                    variant={palette.id === CHRISTMAS_PALETTE ? 'christmas' : 'default'}
+                    season={palette.id}
                   />
                 </span>
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-1">
+                <span className="flex min-w-0 flex-1 flex-col gap-1 py-1">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span id={titleId} className={selected ? 'text-label-l-emphasized' : 'text-label-l'}>
                       {palette.label}
@@ -444,29 +414,31 @@ export default function PaletteSwatches({ className }: { className?: string }) {
                     </Badge>
                   </span>
                   <span id={descId} className={cn('text-body-s', !selected && 'text-on-surface-variant')}>
-                    {subtitle}
+                    {LIMITED_SUBTITLE[palette.id]}
                   </span>
                 </span>
-                {palette.id === CHRISTMAS_PALETTE && (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'hidden h-8 w-12 shrink-0 place-items-center @sm:grid',
-                      selected ? 'forced-colors:text-[color:HighlightText]' : 'forced-colors:text-[color:CanvasText]',
-                    )}
-                  >
-                    <HollySprigIcon
-                      {...hollyColors(palette, scheme, hues, selected)}
-                      selected={selected}
-                      className="h-8 w-12"
-                    />
-                  </span>
-                )}
+                <span
+                  aria-hidden="true"
+                  className="-mt-1 hidden w-20 shrink-0 self-start opacity-85 @[22rem]/edition:block @sm/edition:w-22 @lg/edition:w-24 forced-colors:hidden"
+                >
+                  <SeasonalPendant
+                    season={palette.id}
+                    ink={scheme === 'light' ? palette.light.primary : face.light.monoPick}
+                    foil={
+                      hues === 'multi'
+                        ? face[scheme].accent
+                        : scheme === 'light'
+                          ? palette.dark.primary
+                          : face.light.monoPick
+                    }
+                    paper={scheme === 'light' ? palette.light.onPrimary : palette.dark.primary}
+                  />
+                </span>
               </button>
             );
           })}
 
-          <div className="grid grid-cols-3 gap-2 @sm:grid-cols-4 @sm:gap-3 @xl:grid-cols-6">
+          <div className="grid w-full grid-cols-3 gap-2 @sm:grid-cols-4 @sm:gap-3 @xl:grid-cols-6">
             {REGULAR_PALETTES.map((palette, offset) => {
               const index = regularStart + offset;
               const selected = palette.id === active;
@@ -591,17 +563,19 @@ export default function PaletteSwatches({ className }: { className?: string }) {
         </div>
       </div>
 
-      {christmasSelected && (
+      {limitedSelected && (
         <div className="border-outline-variant border-t pt-4">
           <ToggleSwitch
             layout="row"
             checked={festiveEffects}
-            onChange={(on) => commitFestiveEffects(on)}
-            label="节日装饰与飘雪"
+            onChange={commitFestiveEffects}
+            label={active === CHRISTMAS_PALETTE ? '节日装饰与飘雪' : '节日装饰'}
             description={
-              festiveEffects && ambientTier !== 'standard'
-                ? '当前装饰动效已减弱或关闭，飘雪处于静置状态，仍保留静态节日徽饰'
-                : '关闭后仅保留圣诞夜配色方案'
+              festiveEffects && active === CHRISTMAS_PALETTE && ambientTier !== 'standard'
+                ? ambientTier === 'reduced'
+                  ? '装饰动效已减弱，不播放飘雪动画'
+                  : '装饰动效已关闭，仅保留静态装饰'
+                : '关闭后，所有节日主题仅保留配色'
             }
           />
         </div>

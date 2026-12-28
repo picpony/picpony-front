@@ -13,7 +13,7 @@ import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { useResource } from '@/lib/resource';
 import { announcementHistory } from '@/lib/resources';
-import { useScreenState } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { ListRowsSkeleton } from './Skeletons';
 
 /**
@@ -24,7 +24,7 @@ import { ListRowsSkeleton } from './Skeletons';
  * pop-up's are. A link looks like a link and a list has its markers, in the app's paragraph rhythm.
  */
 export default function AnnouncementsPane({ active }: { active: boolean }) {
-  const [page, setPage] = useScreenState('messages:announcement-page', 1);
+  const { page, turnPage } = useScreenPage('messages:announcement-page');
   const read = useResource(announcementHistory, { page }, { keepPrevious: true });
   const now = useNow();
 
@@ -51,6 +51,7 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
     return <EmptyState size="pane" icon={<MdCampaign size={ICON.display} />} title="暂无公告" />;
   }
 
+  const turning = read.isPrevious && read.isLoading;
   return (
     <div data-pagination-anchor aria-busy={read.isLoading || undefined}>
       {read.isPrevious && read.error !== undefined && (
@@ -62,7 +63,10 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
           onRetry={isRetryable(read.error) ? read.refresh : undefined}
         />
       )}
-      <ul>
+      <ul
+        inert={turning || undefined}
+        className={`transition-opacity spring-default-effects ${turning ? 'paging-dim' : 'opacity-100'}`}
+      >
         {data.announcements.map((item) => {
           const stamp = parseBackendTime(item.date);
           return (
@@ -95,9 +99,9 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
         <Pagination
           currentPage={page}
           totalPages={data.totalPages}
-          onPageChange={setPage}
+          onPageChange={turnPage}
+          disabled={turning}
           onPrefetchPage={(next) => announcementHistory.prefetch({ page: next })}
-          className="mt-6"
         />
       )}
     </div>

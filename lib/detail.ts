@@ -442,8 +442,7 @@ export function cancelOtherBackgroundImageDetailPrefetch(preserveId: number | st
     if (cancelQueuedEntry(imageId, entry) || cancelLoadingEntry(imageId, entry)) {
       cancelled += 1;
     } else if (entry.status === 'resolved' && entry.controller && !detailListeners.has(imageId)) {
-      /* A hover's background re-read of a record we can already show: the opened picture's
-         slot matters more. The record stays; the next request re-reads it. */
+      // Keep the record, but yield the background refresh slot to the chosen picture.
       unscheduleLaneJob(LANE, `${jobKey(imageId)}:refresh`);
       entry.controller.abort();
       entry.controller = undefined;
@@ -478,7 +477,7 @@ export interface MediaFactsOptions {
    * mount so Safari 16.4–17.3 receives Derpicdn's pre-transcoded `.mp4`.
    */
   preferWebm?: boolean;
-  /** Device preference for the detail page's image rendition (`medium` / `large` / `full`). */
+  /** Device preference for the detail page's image rendition (`medium` / `large`). */
   detailSize?: DetailImageSize;
   /** Device preference for the detail page's video rendition (`follow` / `medium` / `large` / `full`). */
   detailVideoSize?: DetailVideoSize;
@@ -498,7 +497,18 @@ export function mediaFacts(image: ImagePreview, options: MediaFactsOptions = {})
   const videoSrc = isVideo && !preferWebm && videoFallbackSrc ? videoFallbackSrc : rawVideoSrc;
   const videoPosterSrc = isVideo ? derpiVideoPosterUrl(image) : null;
   const fullSrc = originalMediaSource(image);
-  return { imageSrc, format, isVideo, videoSrc, videoFallbackSrc, videoPosterSrc, fullSrc };
+  // A full file in the medium slot is already small. Keep the preview, warmup and final on one host.
+  const small = image.representations?.medium;
+  return {
+    imageSrc,
+    format,
+    isVideo,
+    videoSrc,
+    videoFallbackSrc,
+    videoPosterSrc,
+    fullSrc,
+    smallSource: Boolean(small && small === (isVideo ? rawVideoSrc : imageSrc)),
+  };
 }
 
 /**

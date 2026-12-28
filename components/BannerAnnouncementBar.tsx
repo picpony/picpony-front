@@ -80,24 +80,24 @@ export default function BannerAnnouncementBar({ inert }: { inert?: boolean }) {
         const open = !dismissed.has(key);
         return (
           <Collapse
-            key={banner.id}
+            key={key}
             open={open}
             inert={inert}
             data-collapse-enter
-            onAnimationEnd={(event) => {
+            onTransitionEnd={(event) => {
               /* The row's own two tracks, not a control's transition bubbling up. */
-              if (!open && event.target === event.currentTarget) {
+              if (!open && event.target === event.currentTarget && event.propertyName === 'grid-template-rows') {
                 setGone((previous) => new Set(previous).add(key));
               }
             }}
           >
             <div
-              className={`flex items-center gap-2 py-1.5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] ${TONES[banner.tone] ?? TONES.info}`}
+              className={`flex min-h-12 items-center gap-3 py-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] ${TONES[banner.tone] ?? TONES.info}`}
             >
               <MdCampaign size={ICON.dense} className="shrink-0" aria-hidden="true" />
-              <p className="text-body-s-emphasized min-w-0 flex-1">
-                <span>{banner.title}</span>
-                {banner.content && <span className="font-normal"> · {banner.content}</span>}
+              <p className="min-w-0 flex-1 text-body-m wrap-anywhere">
+                <strong className="text-body-m-emphasized">{banner.title}</strong>
+                {banner.content && <span> · {banner.content}</span>}
                 {banner.link_url && (
                   <>
                     {' '}
@@ -105,7 +105,7 @@ export default function BannerAnnouncementBar({ inert }: { inert?: boolean }) {
                       href={banner.link_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="font-normal underline underline-offset-2"
+                      className="rounded-xs underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
                     >
                       {banner.link_text || '查看详情'}
                     </a>
@@ -118,7 +118,7 @@ export default function BannerAnnouncementBar({ inert }: { inert?: boolean }) {
                 dismiss
                 onClick={() => dismiss(banner)}
                 aria-label={`关闭公告「${banner.title}」`}
-                className="-mr-1.5"
+                className="-mr-1"
                 icon={<MdClose />}
               />
             </div>

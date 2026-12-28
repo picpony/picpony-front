@@ -117,7 +117,7 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
     icon,
     onRemove,
     removeLabel,
-    colors,
+    colors: categoryColors,
     className = '',
     disabled,
     onClick,
@@ -131,6 +131,8 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
   // control — render it as text so it is neither a tab stop nor a "button".
   const isInteractive = Boolean(onClick) || variant === 'filter';
   const isFilter = variant === 'filter';
+  // Selection always has the same checked surface, regardless of the resting category hue.
+  const colors = isFilter && selected ? undefined : categoryColors;
   const hasGlyph = isFilter || Boolean(icon);
   const crossLabel = removeLabel ?? (typeof children === 'string' ? `移除 ${children}` : '移除');
   /* Categorical chips keep `currentColor` (`on-accent-*`, already saturated in the category hue).
@@ -185,7 +187,7 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
      stay clear of the dismiss button. */
   const labelClasses = cn(
     'inline-flex min-w-0 items-center self-stretch',
-    isInteractive && onRemove ? 'rounded-l-sm rounded-r-xs' : 'rounded-sm',
+    isInteractive && onRemove ? 'rounded-l-sm rounded-r-xs pointer-coarse:min-w-12' : 'rounded-sm',
     isFilter
       ? cn('transition-[padding] spring-fast-spatial', selected ? 'pl-2' : 'pl-4')
       : hasGlyph
@@ -270,7 +272,7 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
              growing to the touch floor on the block axis only so its hover layer and focus ring
              stay cleanly within the chip's 8dp corner. */
           className={cn(
-            'touch-target-block state-layer focus-ring spring-fast-effects transition-[color,box-shadow] inline-flex size-7 shrink-0 touch-manipulation items-center justify-center rounded-xs focus-visible:outline-hidden focus-visible:ring-2',
+            'touch-target-block state-layer focus-ring spring-fast-effects transition-[color,box-shadow] inline-flex size-7 pointer-coarse:w-12 shrink-0 touch-manipulation items-center justify-center rounded-xs focus-visible:outline-hidden focus-visible:ring-2',
             disabled ? 'cursor-not-allowed' : 'cursor-pointer',
             rippleTone,
           )}

@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import ts from 'typescript';
 import { readRepoFile } from '../helpers/env.mjs';
-import { loadWithReactCompiler } from '../helpers/vmLoader.mjs';
+import { createTsLoader, loadWithReactCompiler } from '../helpers/vmLoader.mjs';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
@@ -51,7 +51,7 @@ test('in the page column the route fallback is the M3E loading indicator, announ
 
 test('inside the picture slot the route fallback renders nothing at all', () => {
   const html = renderToStaticMarkup(React.createElement(slot.ImageDetailSlot, null, React.createElement(Loading)));
-  assert.equal(html, '', 'no silhouette, no status, no footer hold');
+  assert.equal(html, '', 'no silhouette, no status, no pending page marker');
 });
 
 test('the slot boundary adds no element of its own and passes its content through', () => {
@@ -117,4 +117,57 @@ test('the page column is outside ImageDetailSlot, so its own fallback still show
   );
   assert.ok(children.length >= 1, 'the page is rendered in the shell');
   for (const node of children) assert.ok(!enclosingElements(node).includes('ImageDetailSlot'));
+});
+
+test('a pathname change stops a pending page glide, not a query update or a nested scroller', () => {
+  const frames = new Map();
+  let id = 0;
+  const scroller = () =>
+    Object.assign(new EventTarget(), {
+      style: { overflowAnchor: 'auto' },
+      isConnected: true,
+      scrollTop: 1200,
+      scrollHeight: 2400,
+      clientHeight: 600,
+      getBoundingClientRect: () => ({ top: 0 }),
+    });
+  const main = scroller();
+  const nested = scroller();
+  const load = createTsLoader({
+    fallbackProxy: true,
+    globals: {
+      document: new EventTarget(),
+      window: new EventTarget(),
+      requestAnimationFrame: (callback) => {
+        frames.set(++id, callback);
+        return id;
+      },
+      cancelAnimationFrame: (key) => frames.delete(key),
+    },
+    overrides: {
+      '@/lib/appScroller': { getAppScroller: () => main },
+      '@/lib/appearance': { motionTier: () => 'standard', scaledMs: (ms) => ms },
+      '@/lib/utils': { clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)) },
+      '@/lib/tabStrip': { stripProgress: () => (t) => t },
+    },
+  });
+  const scroll = load('lib/scrollTo.ts');
+  const memory = load('lib/scrollMemory.ts', { '@/lib/scrollTo': scroll });
+  const { default: RouteCrossFade } = load('components/RouteCrossFade.tsx', {
+    react: React,
+    '@/lib/scrollMemory': memory,
+  });
+  scroll.scrollAppToTop();
+  scroll.scrollAppToElement({ getBoundingClientRect: () => ({ top: -600 }) }, { scroller: nested, offset: 0 });
+  const before = { pathname: '/', enabled: false };
+  new RouteCrossFade(before).getSnapshotBeforeUpdate(before);
+  assert.equal(frames.size, 2);
+  new RouteCrossFade({ pathname: '/settings', enabled: false }).getSnapshotBeforeUpdate(before);
+  assert.equal(main.style.overflowAnchor, 'auto');
+  assert.equal(nested.style.overflowAnchor, 'none');
+  assert.equal(frames.size, 1);
+  main.scrollTop = 0;
+  for (const step of frames.values()) step(performance.now() + 2000);
+  assert.equal(main.scrollTop, 0);
+  assert.equal(nested.scrollTop, 600);
 });

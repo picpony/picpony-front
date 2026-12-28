@@ -8,6 +8,8 @@ The body is `overflow: hidden`. The page scroller is `<main class="app-scroller"
 
 Use `scrollAppToTop` / `scrollAppToElement`, not `window.scrollTo`. Scroller children use `min-h-full`, not `min-h-dvh`.
 
+By default, `scrollAppToElement` aligns the target 8 px below the scroller's `scroll-padding-top`. Set that padding to the height of a sticky header so native focus and programmatic jumps both clear it. An explicit `offset` replaces the entire inset. The outer detail host clips the hidden home bar without taking part in scrolling.
+
 Visible scrollbars use `OverlayScrollbars` (`components/ScrollArea.tsx` and `lib/overlayScrollbar.ts`) with the `.os-theme-picpony` Material 3 theme. Native scrollbars are hidden from first paint so tracks float over content without reserving layout gutters or shifting width when overflow changes.
 
 Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` channels so contrast scales cleanly across every surface container elevation and palette. Desktop fine pointers use tiered capsule thumbs (5→8 px on primary page/detail scrollers, 4→7 px on compact overlays and panels, 4→6 px inside multiline fields) with `(hover: hover)` rail reveal, crisp `fastEffects` arrival and gentler `defaultEffects` auto-hide fade-out; touch devices render a 4 px scroll indicator with no hover track. Rounded shells, focus outlines, safe areas and inset popovers apply matching track clearances, and `clickScroll` reads `motionTier('scroll')` and `scaledMs(..., 'scroll')` live on every track click.
@@ -16,6 +18,7 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 | --- | --- |
 | Page-level scroller and image-detail overlay | `ScrollArea` (`.main-scrollbar`, `.os-slot-page` / `.os-detail-slot`), floating pseudo-scrollbar, no gutter |
 | Overlays, drawers, popovers, panels and tables | `ScrollArea` (`.popover-scrollbar`), floating pseudo-scrollbar with `overscroll-contain`, no gutter |
+| Attached choice and suggestion lists | Let native anchors follow the scroller. Where unsupported, write measured coordinates in the ancestor scroll event. A drag follows the trigger; a completed outside tap dismisses the list. |
 | Multiline fields (`Textarea`, `ChatComposer`) | `useOverlayScrollbar` mounted onto the enclosing `.m3-field` slot |
 | HTML-injected rich text tables and `<pre>` blocks | `useRichTextScrollbars` (wrapper mode) |
 | Horizontal chips or tabs | `.scrollbar-hide` with `scroll-fade-x` |
@@ -24,6 +27,7 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 
 - Direct-child `ResizeObserver` updates (deduplicated by border-box size on reconnect), input refreshes and scrollbar pointer interactions sync live viewport geometry through `syncScrollbarGeometry()` so `--os-viewport-percent` and drag travel stay proportional across route, tab and async updates without invoking `update(true)` or `sleep()`.
 - While `<FollowHeight>` animates inside a viewport, it sets ref-counted `data-follow-height-running="true"` to pause the child `ResizeObserver` and defer one idle sync until settlement; active detail pull and step transitions pause only the detail scroller.
+- When a container transition holds the outgoing snapshot over a route fallback, `.os-slot-page[data-route-hold]` hides the temporary track through handoff. Keep measuring it and restore it on completion or cancellation.
 - Covered galleries and active Hero flights hide only sibling `.os-scrollbar` tracks without toggling inherited properties on `<main>`, and `.os-slot-page[data-image-hero-closing] > .os-scrollbar` suppresses opacity transitions as the gallery returns.
 - Default tracks sit at local `z-index: 5` (below sticky `z-index: 10` headers such as `ColorPicker`'s preview dock), while page, detail and multiline-field tracks sit at `15` (below `--z-route-crossfade`).
 
@@ -33,25 +37,38 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 
 | Change | Owner and result |
 | --- | --- |
-| New pathname | Route memory starts at zero |
+| New pathname | Cancel the previous page’s glide when saving its position; route memory starts at zero |
 | Back / Forward | Restore that history entry's offset |
-| Page turn | Pagination scrolls to its anchor using the distance-based law |
+| Explicit page turn | Pagination scrolls to its anchor using the distance-based law |
+| Sidebar content filter | Reset the visible gallery to the top before replacing its grid |
+| Back / Forward within a paged list | Cancel the glide and restore the visited entry's offset |
 | Tab switch | `startTabTransition` / `TabPanesDriver` |
 | Back / Forward between search queries | Search restores after the matching results render |
 | Image detail | Hero owns the detail and its background handoff |
 
-The route owner depends on pathname, not query changes. Search traversal is detected from the rendered entry rather than a racing `popstate` listener.
+`ChatJump` uses the same scroll controller in both direct messages and assistant threads. Its control follows `feedback`; its movement through content follows `scroll`. Follow the live bottom as content or the viewport changes during the glide. A user scroll cancels the jump.
 
-An overlay closes onto the background node's current offset, including deliberate sequence repositioning. A remounted page still restores its entry offset. When Back/Forward lands on a dynamic server route through `[data-route-fallback]` or `[data-page-loading]`, `RouteScrollMemory` suppresses saving the fallback's clamped zero offset and finishes restoring the saved offset as soon as the real content replaces the fallback (cancelling immediately on any user input). Direct comment/reply hash landings (`#reply-*`, `#comment-*`) align comfortably around the upper third of the viewport (`align: 'comfortable'`) rather than pinning to the top edge unless constrained by available scroll room.
+Query changes alone do not reset the scroller. The route owner recognizes traversal within a sequence of manual page turns. Search handles its own traversal from the rendered entry, after the matching results arrive.
 
-Offsets use `window.navigation.currentEntry.key`, with the documented URL fallback. Do not merge private scroll keys into App Router's `history.state`. Next may retain an earlier scroll target even after a later `scroll: false`; its handler is not the app's restoration owner.
+An overlay closes onto the background node's current offset, including deliberate sequence repositioning. A remounted page still restores its entry offset. Direct comment/reply hash landings (`#reply-*`, `#comment-*`) align comfortably around the upper third of the viewport (`align: 'comfortable'`) rather than pinning to the top edge unless constrained by available scroll room.
+
+On Back/Forward, `RouteScrollMemory` keeps the saved offset while `[data-route-fallback]` or `[data-page-loading]` is pending. Restore only as far as the page content permits, excluding the temporary footer. A whole-route placeholder stays at the top, but a long post can restore before its replies arrive. Finish restoring when the content settles and cancel deferred restoration on user input.
+
+Offsets use `window.navigation.currentEntry.key`, then the pager’s opaque entry identifier, then the URL. Do not merge private scroll keys into App Router's `history.state`. Next may retain an earlier scroll target even after a later `scroll: false`; its handler is not the app's restoration owner.
 
 ## Paging
 
+One explicit page turn creates one native history entry, including jumps and turns to page 1. Back and Forward follow the pages actually visited, not consecutive page numbers. Selecting the current page does nothing.
+
+- Addressable lists use `lib/pageHistory.ts` to push the new URL, omitting `page` on page 1. Leave other parameters intact. A manual reply turn drops the fragment; Back restores the original reply link.
+- Session-only lists use `useScreenPage` from `lib/screenState.ts`. Pass `turnPage` to the pager and `setPage` to internal updates. Use `usePageState` for accompanying fields such as the date or forum filters, or `usePageSnapshot` when a fresh visit must recompute a default such as the unread inbox tab. Same-URL entries keep these snapshots in memory, scoped to their owner and cleared on sign-out. Without the Navigation API, history holds only an opaque slot identifier.
+- Filter resets, bounds corrections, reply lookup and image-sequence reveals update in place. Do not push from an effect that follows a page number. Selection and modal layers keep their own Back priority; pagers inside dialogs and embedded tools remain local.
+- After deleting a thread, skip its reply pages back to a known in-app origin. If the origin cannot be verified, replace with the forum instead.
 - `Pagination` finds `[data-pagination-anchor]` through `closest()`; the marker must be an ancestor, not a sibling.
 - An overlay's scrolling body also carries `data-app-scroll-container`. Modal and Sheet already supply it.
 - Several pagers can share an enclosing anchor.
 - Without `totalPages`, show only the current page and a possible next page.
+- A waiting pager blocks repeat activation without disabling the focused button. Retained rows must be inert for both keyboard and pointer for the duration of the paging dim.
 - Retain rows during a page read with scoped `keepPrevious`; see [Data requests](data-requests.md#resource-snapshots).
 
 Programmatic scrolling follows the square root of travel over the shared 360–1100 ms range, using the tab-strip response. Do not add a fixed-duration argument to `runScroll`. The off tier still positions immediately.
@@ -62,7 +79,7 @@ Programmatic scrolling follows the square root of travel over the shared 360–1
 
 A cold load must not hide already painted SSR cards when the motion engine arrives. Decide engine availability once at mount and skip cascade when the route already owns entrance.
 
-`FadeInImage` cross-fades its M3E loading placeholder (`MediaLoadingPlaceholder`) on the image's clock and removes it only after the slowest-speed watchdog, pausing its morph clock while off-screen or fading out. No visible card may become blank during a page turn.
+`FadeInImage` keeps its M3E loading placeholder (`MediaLoadingPlaceholder`) below the incoming pixels until the image has loaded. Its morph clock pauses off-screen or during dismissal. No visible card may become blank during a page turn.
 
 ## Tab offsets
 
@@ -71,33 +88,41 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 - Move the scroller only when the panel is effectively the page.
 - Bounded `[data-tab-window-smooth-top]` consoles such as `/admin` do not snap or restore per-tab offsets; top-level section switches glide smoothly to `0` through `scrollAppToTop` (instant under the off tier and `applyInstantTabScroll`), while nested sub-tabs inside a pane keep the current offset.
 - If shared chrome above the panel exceeds `TAB_SHARED_CHROME_PX` (64 dp), keep the offset except for the settled-height clamp.
+- When switching between `全部` and `本站讨论`, preserve the tab row’s screen position, not the numeric offset. Compensate the featured slot before paint. If a cold read removes the slot, correct its displacement only while the reader remains at the original anchor. At scroll zero, close only the remaining visible gap. Do not compensate pagination, history restoration or image reveals.
 - A panel-page tab with no remembered offset uses zero; it must not inherit the previous tab's bottom.
 - Record the outgoing offset before React commits, including reactive switches reached through navigation.
 - The off tier uses the same positioning rules. `applyInstantTabScroll` is only the pre-engine fallback.
-- During transit the panel keeps `max(H_out, H_in)`; clamp against the settled height and hide the footer until the run settles.
+- A press alone must not change the scroll range. During a switch below shared chrome, a departing list must not add scrollable space to the destination. See [Height and footer](transitions.md#height-and-footer) for bounded panels and other exceptions.
 
 ## Image delivery and SSR
 
-`COOKIE_KEYS.galleryImageSize`, `COOKIE_KEYS.detailImageSize` and `COOKIE_KEYS.detailVideoSize` mirror the device-local media size preferences, and `MediaSizeProvider` (`components/SsrMediaProviders.tsx`) makes server markup and the client's first attempt agree. All browser-direct Derpibooru media goes directly to canonical `derpicdn.net`.
+`COOKIE_KEYS.galleryImageSize`, `COOKIE_KEYS.detailImageSize`, `COOKIE_KEYS.slideshowImageSize` and `COOKIE_KEYS.detailVideoSize` mirror the device-local media size preferences, and `MediaSizeProvider` (`components/SsrMediaProviders.tsx`) makes server markup and the client's first attempt agree. Browser requests use the selected [media line](request-lines.md#media-delivery); shared records always keep canonical URLs.
 
-`lib/mediaSize.ts` owns the Derpibooru rendition selection rules, `IMAGE_QUALITY` (`82`) and semantic `MEDIA_SIZES` presets. Philomena (`ImageView.thumb_urls/2`) populates all eight standard `representations` keys on every visible record (automatically pointing ungenerated smaller slots to `full.<ext>`), so selectors read their target standard slot directly without cross-slot fallback (`full` also accepts `view_url`). `lib/mediaSizeStore.ts` owns the device-local gallery (`small` / `medium` default / `large`), detail image (`medium` / `large` default / `full`) and detail video (`follow` default / `medium` / `large` / `full`) preferences exposed under `性能与加速`.
+`lib/mediaSize.ts` owns the Derpibooru rendition selection rules, `IMAGE_QUALITY` (`82`) and semantic `MEDIA_SIZES` presets. Philomena (`ImageView.thumb_urls/2`) populates all eight standard `representations` keys on every visible record (automatically pointing ungenerated smaller slots to `full.<ext>`), so selectors read their target standard slot directly without cross-slot fallback (`full` also accepts `view_url`). `lib/mediaSizeStore.ts` owns the device-local gallery (`small` / `medium` default), detail image and slideshow image (independent `medium` / `large` default) and detail video (`follow` default / `medium` / `large` / `full`) preferences exposed under `性能与加速`.
 
 | Image | Delivery |
 | --- | --- |
-| Still gallery card (`small` / `medium`) | Canonical `derpicdn.net` rendition through `/_next/image` once (`q=82`), then browser-direct `derpicdn.net` with exponential backoff |
-| Still gallery card (`large`) | Bypass optimizer; direct `large` `derpicdn.net` rendition with exponential backoff |
-| Animated gallery card | Bypass optimizer; `pickRendition` uses card width at up to 1.5× density, capped by `galleryImageSize`, direct `derpicdn.net` |
-| Detail final (`medium` / `large` / `full`) | Direct `derpicdn.net` rendition or original file (`DetailImage` renders `unoptimized`), never re-encoded through `/_next/image` |
+| Still gallery card (`small` / `medium`) | Canonical `derpicdn.net` rendition through `/_next/image` once (`q=82`), then direct CDN |
+| Animated gallery card | Direct CDN; `pickRendition` uses card width at up to 1.5× density, capped by `galleryImageSize` |
+| History and message previews | Use `thumb` and `small` respectively for stills. For video use a canonical `thumb*.gif` poster without optimization, or a placeholder if none exists. |
+| Detail final (`medium` / `large`) | Selected media line for the rendition (`DetailImage` renders `unoptimized`), never re-encoded through `/_next/image` |
+| Slideshow images (`幻灯片图片大小`) | Request `medium` (`标准（800px）`) or `large` (`高清（1280px）`, default) for both displayed and preloaded slides, without the oversized detail downgrade. A preview with only `view_url` uses that URL. |
+
+`MasonryGrid` mounts the visible band first and fills in the current page in batches of 12. On ordinary connections, a shared observer starts new still thumbnails and video posters one scroller height ahead and 600 px behind. Keep the initial server-rendered images and decoded cache hits in place. Save-Data and 2G retain native lazy loading. Scrolling does not request another API page.
+
+Let the browser paint incoming image data on gallery cards, in detail and in the lightbox. Do not start a second image fetch. The exception to native loading is the optional [parallel original](request-lines.md#original-image-connection): replace the ordinary preload and viewer fetch with one verified, in-memory result. Keep this out of thumbnail and resized detail requests. Partial painting depends on the encoded format, the browser and buffering along the route. Keep the preview underneath the detail image after the opening handoff. A partial frame is not a decoded cache hit or a signal to advance a slideshow.
+
+A failed cached optimizer URL counts as the one optimizer attempt. `lib/imageLoader.ts` then allows at most three browser attempts per load. An accelerator failure consumes one retry to switch immediately to the same file on `derpicdn.net`; retries never switch back. Direct failures use 500 ms and 1 s backoff (±25% jitter). Offline holds do not spend this budget.
 
 Do not allow open `?url=` proxy hosts in Next's optimizer. `next.config.ts` restricts `localPatterns` to `/api/v1/media/**` (empty query) and `remotePatterns` to `derpicdn.net/img/**`, disables redirects (`maximumRedirects: 0`), caps `maximumResponseBody` at 15 MB, uses a single quality (`qualities: [82]`), and narrows widths to `imageSizes: [64, 128, 256, 384]` and `deviceSizes: [640, 960, 1280, 1920]`. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
 
 ## Video cards
 
-`ImageCardVideo` attaches its source near the viewport and keeps `preload="metadata"` with a `#t=0.1` still frame and Derpicdn `.gif` poster (`derpiVideoPosterUrl`). On coarse pointers, reduced/off motion tiers or Save-Data, `ImageCard` renders that `.gif` poster through `FadeInImage` with a play badge (falling back to `ImageCardVideo` only when no `thumb*.gif` derivative exists); fine pointers keep hover playback through `startCardVideoPreview`.
+Idle cards show a single direct `thumb*.gif` poster and a play badge. A missing or failed poster leaves the badge; it must not trigger a video request, an image retry ladder or a metadata probe.
 
-Video media (`.webm` / `.mp4`) uses browser-direct `derpicdn.net` attempts in `lib/imageLoader.ts` with exponential backoff. Browsers without full WebM codec support (`supportsWebmVideo()` in `lib/videoFormat.ts`) or encountering codec decode/source errors fall back to Derpicdn's `.mp4` twin. Video elements never enter Next's image optimizer. Each retry mounts a fresh video element to clear its media error. A source change starts a new ladder; an offline failure holds its attempt until connectivity returns. The online listener also checks current connectivity so a quick reconnect cannot be missed. Only an exhausted ladder shows the card's retry control.
+A fine pointer must move over a card and stay for 180 ms without scrolling before `ImageCardVideo` mounts a muted player. Use the supported direct format once per hover. Keep the poster until playback starts. Leaving, losing visibility, reduced motion, Save-Data or a failed preview stops playback and releases the source. A fresh hover may try again.
 
-Frame readiness requires `readyState >= 2` without a media error, or a decoded poster when playback loading is deferred (for example iOS Low Power Mode). Load, can-play and seek events can reveal the frame; the load watchdog also checks the element before declaring a timeout. Metadata alone is not a decoded frame. Retrying clears the previous frame's readiness and shimmer state.
+Card and banner previews bypass both accelerators even when a small rendition aliases a full file. Detail playback has a separate budget: an accelerator failure tries the same file directly before a codec fallback.
 
 ## Flight sharpness
 
@@ -114,12 +139,15 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 
 | Command | Checks |
 | --- | --- |
+| `bun run test:browser --actions-only` | Page history, query and reply restoration, and the home tab stack |
+| `bun run test:favorites`, `bun run test:profile-gallery` | Folder and profile pagination across Back, Forward and picture visits |
 | `bun run net:scroll` | No empty grid frame during paging |
 | `bun run net:tabs` | Tab height, remembered offsets and first-visit zero |
 | `bun run net:tabnav` | Tab → detail → Back |
 | `bun run perf:pageturn` | No blank in-view card or late hiding of painted cards |
 | `bun run perf:sharpness:assert` | Controlled-CDN flyer upgrade before landing |
-| `bun run test:card-video` | Video frame readiness, media retries, offline recovery and hover playback |
+| `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline and Save-Data |
+| `node tests/browser/run.mjs --script=tests/browser/partialImage.py` | A split JPEG visibly paints before the second half arrives, once per rendition |
 
 Measure image work at DPR 2. The sharpness probe must sample `.image-hero-flyer-image`, not the underlying detail layer.
 

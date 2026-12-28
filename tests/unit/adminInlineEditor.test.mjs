@@ -16,6 +16,31 @@ const ime = loadTsModule('lib/ime.ts', { jsx: false });
 
 const { source, code: compiled } = compileWithReactCompiler('components/InlineEditorPanel.tsx');
 
+test('a finished row translation stays removable until the editor releases its fill', async () => {
+  const { startMove, dropMove } = loadTsModule('components/admin/tableMotion.ts', { jsx: false });
+  const row = {
+    animate(keyframes, timing) {
+      return fakeAnimation(this, keyframes, timing, []);
+    },
+  };
+  for (const fill of ['forwards', 'both']) {
+    const move = startMove(row, [{ transform: 'none' }, { transform: 'translateY(-614px)' }], { fill });
+    // Browser finish callbacks for the rows and the panel can run in either order.
+    move.finish();
+    await move.finished;
+    assert.equal(move.cancelled, false, 'the row must hold until removal');
+    dropMove(row, move);
+    assert.equal(move.cancelled, true, 'a finished fill must not displace the row after removal');
+  }
+  const first = startMove(row, [], { fill: 'forwards' });
+  first.finish();
+  await first.finished;
+  const second = startMove(row, [], {});
+  assert.equal(first.cancelled, true, 'a replacement also releases the old fill');
+  dropMove(row, first);
+  assert.equal(second.cancelled, false, 'late cleanup may not cancel a newer move');
+});
+
 /** A Web Animation as far as the panel reads one: its keyframes, its timing, cancel and finish. */
 function fakeAnimation(el, keyframes, timing, log) {
   let resolve;

@@ -5,7 +5,7 @@ import type { SVGProps } from 'react';
  * drawn mark, and the icon font's glyph is thin and off centre at control sizes.
  * Deliberately one shared file (checkbox, switch, palette swatch) rather than
  * copies of the same SVG. Stroke is `currentColor`, so the ink is the
- * enclosure's. `pathProps` exists for the checkbox's draw-on animation only.
+ * enclosure's. `pathProps` supports the checkbox and copy confirmation draw-on strokes.
  */
 export default function CheckGlyph({
   className,

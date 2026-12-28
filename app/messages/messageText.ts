@@ -120,10 +120,8 @@ const SHARE_THUMB_HOSTS = /^(?:[a-z0-9-]+\.)*(?:derpicdn\.net|derpibooru\.org|tr
 /**
  * The picture a share card may draw, or `''` for none (the card then shows its placeholder).
  *
- * The thumbnail rides in the message itself (`[image_share:<id>:<url>]`), so it is whatever the
- * sender wrote — a sender could otherwise make every reader's browser fetch an address of their
- * choosing the moment the conversation opened (review P4-F7). A real card's picture is a
- * Derpibooru rendition of the shared picture (`shareThumbUrl`), so only those hosts are drawn.
+ * Filter the verified record's rendition to Derpibooru hosts. Never draw a URL supplied by a
+ * sender in `[image_share:<id>:<url>]`, even when it points at one of these hosts.
  */
 export function shareThumbSrc(url: string): string {
   const raw = url.trim();

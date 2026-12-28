@@ -21,7 +21,7 @@ const virtual = {
   'next/link': `const React=require('react');module.exports=({children,scroll,prefetch,onNavigate,...props})=>React.createElement('a',{...props,'data-scroll':String(scroll)},children);`,
   /* ColorSwatch's dialog (components/Input.tsx) loads on demand and carries the HCT tools; no fixture here opens it. */
   './ColorPicker': `module.exports=()=>null;`,
-  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:1,default:1,slow:1};exports.motionTier=()=> 'off';exports.scaledMs=x=>x;`,
+  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:1,default:1,slow:1};exports.motionTier=()=>window.tier??'off';exports.motionScale=()=>exports.motionTier()==='off'?0:1;exports.scaledMs=x=>x;`,
   '@/lib/motionLazy': `exports.TabPanesMotion=()=>null;`,
   '@/lib/hooks': `exports.useMediaQuery=()=>false;`,
   '@/lib/historyLayers': `const React=require('react');exports.useHistoryLayer=()=>React.useRef(null);`,
@@ -56,18 +56,21 @@ import EmptyState from '@/components/EmptyState';
 import Avatar from '@/components/Avatar';
 import SignInRequired from '@/components/SignInRequired';
 import SearchInput from '@/components/SearchInput';
-import {Input} from '@/components/Input';
+import {Field,Input} from '@/components/Input';
 import Popover from '@/components/Popover';
 import {Tooltip} from '@/components/Tooltip';
+import {ToastContainer,lightboxToastSlot,showToast} from '@/components/Toast';
 import {useCombobox} from '@/lib/useCombobox';
 window.log=[];
 const WORDS=['apple','apricot','banana'];
 function Combo(){
   const [text,setText]=useState('');const [open,setOpen]=useState(false);const anchor=useRef(null);
   const options=useMemo(()=>text?WORDS.filter(w=>w.startsWith(text)):[],[text]);
-  const box=useCombobox({options,open,onOpenChange:setOpen,onSelect:(o)=>window.log.push('pick:'+o),onEnterWithoutActive:()=>window.log.push('enter:'+text),resetKey:text});
-  return <div ref={anchor}><input id="combo" aria-label="水果" {...box.inputProps} value={text} onChange={e=>{setText(e.target.value);setOpen(true);}}/>
-    <Popover open={box.isOpen} {...box.listboxProps} aria-label="建议" anchorRef={anchor} onClose={()=>setOpen(false)}>
+  const [locked,setLocked]=useState(false);window.lockCombo=next=>flushSync(()=>setLocked(next));
+  const edit=next=>{setText(next);setOpen(true)};window.editCombo=next=>flushSync(()=>edit(next));
+  const box=useCombobox({options,open,completeOnTab:text==="ap",disabled:locked,onOpenChange:setOpen,onSelect:o=>{window.log.push('pick:'+o);setText('')},onEnterWithoutActive:()=>window.log.push('enter:'+text),resetKey:text});
+  return <div><input ref={anchor} id="combo" readOnly={locked} aria-label="水果" {...box.inputProps} value={text} onChange={e=>edit(e.target.value)}/>
+    <Popover variant="search" open={box.isOpen} {...box.listboxProps} aria-label="建议" anchorRef={anchor} onClose={()=>setOpen(false)}>
       {options.map((o,i)=><div key={o} {...box.getOptionProps(i)} className={box.optionClassName(i)}>{o}</div>)}
     </Popover><button id="after-combo">之后</button></div>;
 }
@@ -95,9 +98,13 @@ function Fixture(){
   const [foldOpen,setFoldOpen]=useState(false),[foldLocked,setFoldLocked]=useState(false);
   window.fx={setBusy:v=>flushSync(()=>setBusy(v)),setCount:v=>flushSync(()=>setCount(v)),setChecked:v=>flushSync(()=>setChecked(v)),setAvatar:v=>flushSync(()=>setAvatar(v)),code:()=>code,positioning:()=>flushSync(()=>setPositioning(true))};
   window.codeValue=code;
+  window.fx.setMenu=next=>flushSync(()=>setMenuOpen(next));
   window.fx.setFold=(open,locked=false)=>flushSync(()=>{setFoldOpen(open);setFoldLocked(locked);});
+  window.fx.toast=()=>showToast('已删除','success',{action:{label:'撤销',onClick:()=>{window.log.push('undo');window.fx.toast();}}});
+  window.fx.enterViewer=()=>{const slot=document.createElement('div');document.body.append(slot);const release=lightboxToastSlot(slot);window.fx.exitViewer=()=>{release();slot.remove()}};
   if(positioning)return <Positioning/>;
   return <main>
+    <ToastContainer/>
     <form onSubmit={e=>{e.preventDefault();window.log.push('submit');}}><input id="field" aria-label="字段"/>
       <Button id="busy" type="submit" loading={busy} onClick={()=>window.log.push('busy-click')}>保存</Button></form>
     <IconButton id="fave" aria-label="收藏" toggle selected={faved} onClick={()=>setFaved(!faved)} icon={<svg/>}/>
@@ -110,7 +117,7 @@ function Fixture(){
     <TabPanes value={tabA}><TabPane value="one"><p>面板一</p></TabPane><TabPane value="two"><p>面板二</p></TabPane><TabPane value="three"><p>面板三</p></TabPane></TabPanes>
     <Tabs label="手动" activation="manual" tabs={[{value:'m1',label:'甲'},{value:'m2',label:'乙'},{value:'m3',label:'丙'}]} value={tabM} onChange={v=>{setTabM(v);window.log.push('manual:'+v);}} panelId={v=>'panel-'+v}/>
     <div id="code1"><CodeInput value={code} onChange={setCode} aria-label="验证码甲"/></div>
-    <div id="code2"><CodeInput value={code2} onChange={setCode2} aria-label="验证码乙"/></div>
+    <div id="code2"><Field error="验证码不正确"><CodeInput value={code2} onChange={setCode2} aria-label="验证码乙"/></Field></div>
     <DropZone accept="image/*" onFile={f=>window.log.push('file:'+f.name)} onReject={f=>window.log.push('reject:'+f.name)} aria-label="拖放区"><span>提示</span><button id="inner-btn" onClick={()=>window.log.push('inner')}>内部</button></DropZone>
     <div id="count"><CountBadge count={count} label={count+' 条未读'}/></div>
     <div id="checkbox"><Checkbox checked={checked} onChange={setChecked} label="勾选"/></div>
@@ -134,7 +141,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`;
 const html = `<!doctype html><html lang="zh-CN"><body><style>
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   [role=listbox],[role=menu]{background:white;border:1px solid #888}
+  [role=menu]{width:160px;min-height:96px}
+  #combo{margin-left:16px}
   .position-panel{width:280px}
+  .position-panel [data-popover-scroller]{max-height:140px;overflow-y:auto}
 </style><div id="root"></div><script src="/app.js"></script></body></html>`;
 
 await runComponentBrowserTest({

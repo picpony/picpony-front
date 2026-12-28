@@ -163,11 +163,12 @@ function readStored(key: string): string | null {
   }
 }
 
-function writeStored(key: string, value: string) {
+function writeStored(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
+    return true;
   } catch {
-    /* no-op: the attribute and the cookie still carry this session */
+    return false;
   }
 }
 
@@ -253,12 +254,17 @@ export function readSchemeSetting(): SchemeSetting {
   return readStored(LS_KEYS.darkMode) === 'true' ? 'dark' : 'light';
 }
 
+// A failed write can leave an older value readable. Keep the actual choice, not just
+// the resolved tier on <html>, so only 'system' continues to follow the OS.
+let unsavedMotionSetting: MotionSetting | undefined;
+let unsavedMotionSpeed: MotionSpeed | undefined;
+
 export function readMotionSetting(): MotionSetting {
-  return oneOf(readStored(LS_KEYS.motion), MOTION_SETTINGS, 'system');
+  return unsavedMotionSetting ?? oneOf(readStored(LS_KEYS.motion), MOTION_SETTINGS, 'system');
 }
 
 export function readMotionSpeed(): MotionSpeed {
-  return oneOf(readStored(LS_KEYS.motionSpeed), MOTION_SPEEDS, 'default');
+  return unsavedMotionSpeed ?? oneOf(readStored(LS_KEYS.motionSpeed), MOTION_SPEEDS, 'default');
 }
 
 /* No `readPalette`/`readEntranceMotion` beside these — deliberate: every reader wants the value in
@@ -399,11 +405,11 @@ export function entranceMotion(): boolean {
 }
 
 /**
- * Whether a navigation glyph may play its gesture. A drawer row drums its glyph on arrival and the
+ * Whether a navigation or action glyph may play its gesture. A drawer row drums its glyph on arrival and the
  * app bar's on a press — decoration on top of the state the glyph is already in, so 减弱 and 关闭
  * drop it whole and the glyph simply *is* its row's style. `自定义` plays it only where `feedback`
- * itself says 标准. `useGlyphTrigger` is the gate every icon goes through; a glyph that wires its
- * own listener (the sidebar toggle) asks this instead.
+ * itself says 标准. `useGlyphTrigger` gates clicks and arrivals; a successful action
+ * such as downloading, adding to cart or stepping can trigger its own glyph directly.
  */
 export function glyphMotion(): boolean {
   return motionTier('feedback') === 'standard';
@@ -948,8 +954,8 @@ export function commitMotion(setting: MotionSetting, speed: MotionSpeed) {
     writeStored(LS_KEYS.motionCustom, formatMotionCustom(speeds));
     applyMotionCustom(speeds);
   }
-  writeStored(LS_KEYS.motion, setting);
-  writeStored(LS_KEYS.motionSpeed, speed);
+  unsavedMotionSetting = writeStored(LS_KEYS.motion, setting) ? undefined : setting;
+  unsavedMotionSpeed = writeStored(LS_KEYS.motionSpeed, speed) ? undefined : speed;
   applyMotion(resolveMotionTier(setting), speed);
   flushSync(emit);
 }

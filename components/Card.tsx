@@ -74,7 +74,7 @@ const PADDINGS: Record<CardPadding, string> = {
   none: '',
   sm: 'p-3',
   md: 'p-4',
-  lg: 'p-4 sm:p-6',
+  lg: 'p-section',
 };
 
 const RADII: Record<CardRadius, string> = {

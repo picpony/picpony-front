@@ -7,6 +7,7 @@ import ButtonLink from '@/components/ButtonLink';
 import EmptyState from '@/components/EmptyState';
 import FadeInImage from '@/components/FadeInImage';
 import IconButton from '@/components/IconButton';
+import { SearchGlyph } from '@/components/icons/SearchGlyph';
 import MasonryGrid from '@/components/MasonryGrid';
 import { ICON } from '@/lib/icons';
 import { MEDIA_SIZES } from '@/lib/mediaSize';
@@ -41,7 +42,7 @@ export default function ImageSearchResults({
         title="以图搜图结果已失效"
         description="仅在当前页面会话中有效，请重新选择图片搜索"
         action={
-          <Button variant="tonal" icon={<MdImageSearch />} onClick={onSearchAgain}>
+          <Button variant="tonal" icon={<SearchGlyph image />} onClick={onSearchAgain}>
             以图搜图
           </Button>
         }
@@ -56,7 +57,7 @@ export default function ImageSearchResults({
 
   return (
     <section aria-labelledby={headingId}>
-      <div className="mb-6 flex items-center gap-3 sm:gap-4">
+      <div className="mb-section flex items-center gap-4 compact:gap-3">
         {result.preview && (
           <div className="relative size-14 shrink-0 overflow-hidden rounded-md bg-surface-container-high">
             <FadeInImage
@@ -77,8 +78,8 @@ export default function ImageSearchResults({
             {hidden > 0 ? `，其中 ${hidden} 张因当前内容筛选设置未显示` : ''}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          <Button variant="surface" icon={<MdImageSearch />} responsiveLabel onClick={onSearchAgain}>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="surface" icon={<SearchGlyph image />} responsiveLabel onClick={onSearchAgain}>
             重新搜图
           </Button>
           <IconButton dismiss aria-label="关闭以图搜图结果" icon={<MdClose />} onClick={onClose} />

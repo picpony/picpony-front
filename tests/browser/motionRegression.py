@@ -10,7 +10,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from fixtures import ADMIN_USER, FixtureProxy, create_context
+from fixtures import ADMIN_USER, STAMP, FixtureProxy, create_context, unwrap
 from runtime import REPO_ROOT, launch_browser, output_dir, parse_runner_args
 
 TIERS = [
@@ -47,6 +47,8 @@ CAPTURE_START = """(ms) => {
         pseudo: (e && e.pseudoElement) || '',
         cls: el ? String(el.getAttribute('class') || '') : '',
         tag: el ? el.tagName : '',
+        homeGlyph: Boolean(el?.closest('.home-tab-glyph')),
+        featured: Boolean(el?.matches('.m3-collapse') && el.querySelector('[data-sidebar-banner]')),
         id: el ? el.id : '',
       });
     }
@@ -106,11 +108,29 @@ def near(actual, expected):
     return actual is not None and abs(actual - expected) <= TOLERANCE_MS
 
 
+def gallery_loading_loops(page, motion):
+    # Exercise the shipped CSS even when every fixture image is already decoded.
+    return page.locator('main.app-scroller').evaluate("""(main, motion) => {
+      const probe = document.createElement('div');
+      probe.style.position = 'absolute';
+      main.append(probe);
+      const states = [];
+      const classes = motion === 'off' ? ['m3e-loading-shape'] : ['skeleton', 'text-shimmer', 'm3-progress-arc'];
+      for (const cls of [...classes, 'm3-progress-spin', 'm3-linear-bar', 'animate-dot-bounce']) {
+        probe.className = cls;
+        const style = getComputedStyle(probe, cls === 'skeleton' ? '::after' : null);
+        states.push(style.animationName === 'none' ? cls + ' missing' : style.animationPlayState);
+      }
+      probe.remove();
+      return states;
+    }""", motion)
+
+
 def durations(items, predicate):
     return sorted({a['dur'] for a in items if predicate(a)})
 
 
-def new_context(browser, base, proxy, motion, speed, width=1440):
+def new_context(browser, base, proxy, motion, speed, width=1440, entrance='off'):
     return create_context(
         browser,
         base,
@@ -119,11 +139,283 @@ def new_context(browser, base, proxy, motion, speed, width=1440):
         height=900,
         motion=motion,
         motion_speed=speed,
-        entrance_motion='off',
+        entrance_motion=entrance,
         reduced_motion='no-preference',
         user=ADMIN_USER,
-        cookies={'motion': motion, 'motionSpeed': speed, 'entranceMotion': 'off'},
+        cookies={'motion': motion, 'motionSpeed': speed, 'entranceMotion': entrance},
     )
+
+
+def quick_entry(browser, base, proxy):
+    """Observe the first paint too: the deferred scrollbar must not restart the page fade."""
+    context = new_context(browser, base, proxy, 'standard', 'default', entrance='non-blocking')
+    try:
+        page = context.new_page()
+        page.add_init_script("""
+          window.entryAnimations = [];
+          document.addEventListener('animationstart', event => {
+            if (event.target.matches('.app-splash, main [data-page-content]')) {
+              window.entryAnimations.push(event.animationName);
+            }
+          });
+        """)
+        page.goto(base + '/', wait_until='networkidle')
+        page.wait_for_function("""() => {
+          const page = document.querySelector('main[data-overlayscrollbars-viewport] [data-page-content]');
+          return page && !document.querySelector('.app-splash') && getComputedStyle(page).opacity === '1';
+        }""")
+        return page.evaluate('window.entryAnimations')
+    finally:
+        context.close()
+
+
+def check_cold_thread_end(page, base, proxy, tier, check):
+    """Hold a summary-only thread through the route snapshot and the visible loading state."""
+    def summaries(route):
+        data = json.loads(proxy.lookup(route.request.url)['body'])
+        for post in data['posts']:
+            if post['id'] == 6:
+                post.update(content_summary=True, title='Cold thread')
+        route.fulfill(json=data)
+
+    pending = []
+    page.route(lambda url: unwrap(url, base).path == '/api/v1/forum/posts', summaries)
+    page.route(lambda url: unwrap(url, base).path == '/api/v1/forum/posts/6', lambda route: pending.append(route))
+    page.set_viewport_size({'width': 390, 'height': 960 if tier.startswith('off/') else 680})
+    page.goto(base + '/?tab=forum', wait_until='networkidle')
+    main = page.locator('main.app-scroller')
+    row = main.locator('[data-forum-row="6"]')
+    # Wait for the signed-in projection to replace the full server seed before pressing.
+    row.get_by_text('Cold thread', exact=True).wait_for()
+    # A height-only resize does not resize the tall list itself.
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.locator('.os-slot-page > .os-scrollbar-vertical').wait_for(state='attached')
+    row.scroll_into_view_if_needed()
+    offset = main.evaluate('s => s.scrollTop')
+    row.tap()
+    page.wait_for_function("""() => {
+      const s = document.querySelector('main.app-scroller');
+      const loading = s.querySelector('[data-page-content] [data-route-fallback]');
+      if (!loading) return false;
+      const footer = s.querySelector('footer'), view = s.getBoundingClientRect();
+      const crop = document.querySelector('[data-route-crossfade-window]');
+      const track = s.parentElement.querySelector(':scope > .os-scrollbar-vertical');
+      const frames = window.threadEdges ??= [];
+      frames.push({
+        edge: footer.getBoundingClientRect().top - view.bottom,
+        clip: crop.getBoundingClientRect().bottom - view.bottom,
+        extra: s.scrollHeight - s.clientHeight - footer.offsetHeight,
+        indicator: loading.querySelector('.m3e-loading-indicator').getBoundingClientRect().top,
+        held: s.parentElement.hasAttribute('data-route-hold'),
+        hidden: track && getComputedStyle(track).visibility === 'hidden',
+      });
+      return frames.length >= 3 && !s.hasAttribute('data-route-transit') && loading.textContent.includes('正在加载帖子');
+    }""")
+    frames = page.evaluate('window.threadEdges')
+    check(tier, 'cold thread keeps the footer and snapshot at the viewport edge without borrowing list overflow',
+          all(abs(f[key]) <= 1 for f in frames for key in ('edge', 'clip', 'extra')), frames)
+    positions = [f['indicator'] for f in frames]
+    check(tier, 'the thread loading indicator stays put', max(positions) - min(positions) <= 1, positions)
+    if tier == 'standard/default':
+        held = [f for f in frames if f['held']]
+        check(tier, 'the held list never shows the temporary scrollbar and releases it at handoff',
+              held and all(f['hidden'] for f in held) and not frames[-1]['held'])
+    assert len(pending) == 1, 'a cold thread must count one view'
+
+    # A missing post has no long content to mask a leaked height reservation.
+    pending.pop().fulfill(status=404, json={'error': {'code': 'NOT_FOUND', 'message': 'Not found'}})
+    main.get_by_text('帖子不存在或已被删除', exact=True).wait_for()
+    check(tier, 'short thread error releases the loading floor',
+          main.evaluate('s => s.scrollHeight === s.clientHeight'))
+    page.go_back(wait_until='commit')
+    row.wait_for()
+    page.wait_for_function("!document.querySelector('[data-route-transit]')")
+    restored = main.evaluate('s => s.scrollTop')
+    check(tier, 'cold thread Back restores the pressed list offset',
+          offset > 0 and abs(restored - offset) <= 1, [offset, restored])
+
+
+def check_reply_restore(page, base, tier, check):
+    """Return to a short cached post with a saved offset deep in an uncached reply list."""
+    replies = {'total': 12, 'total_pages': 1, 'comments': [
+        {'id': i + 1, 'post_id': 7, 'user_id': 1, 'content': f'Reply {i + 1}', 'created_at': STAMP,
+         'author': {**ADMIN_USER, 'equipped_badges': []}} for i in range(12)
+    ]}
+
+    def comments(url):
+        return unwrap(url, base).path == '/api/v1/forum/posts/7/comments'
+
+    page.route(comments, lambda route: route.fulfill(json=replies))
+    page.goto(base + '/forum/7', wait_until='networkidle')
+    main = page.locator('main.app-scroller')
+    main.locator('#reply-12').wait_for()
+    main.evaluate('s => s.scrollTop = 470')
+    page.locator('header a[href="/"]').first.click()
+    page.wait_for_url(base + '/')
+
+    # Changing session drops the viewer-specific read but keeps the public preview.
+    page.evaluate("""() => {
+      localStorage.removeItem('user_info');
+      window.dispatchEvent(new Event('user_info_updated'));
+    }""")
+    page.wait_for_function("""() => !document.querySelector('[data-route-transit]')
+      && document.querySelector('main [data-masonry-id]')""")
+    pending = []
+    page.route(comments, lambda route: pending.append(route))
+    page.go_back(wait_until='commit')
+    main.get_by_text('正在加载回复…', exact=True).wait_for()
+    top = main.evaluate('s => s.scrollTop')
+    check(tier, 'restoration does not scroll into the temporary footer while replies load',
+          top == 0, top)
+    pending.pop().fulfill(json=replies)
+    main.locator('#reply-12').wait_for()
+    restored = main.evaluate('s => s.scrollTop')
+    check(tier, 'reply list restores the saved reading position', abs(restored - 470) <= 1, restored)
+
+
+def check_page_end(page, base, tier, check):
+    """Scroll during a real, delayed tab read, then navigate through the same live footer."""
+    pending = []
+    page.route('**/api/v1/notifications?*', lambda route: pending.append(route))
+    page.route('**/api/v1/announcements?*', lambda route: route.fulfill(json={
+        'announcements': [{'id': i + 1, 'version': '1.0', 'title': f'Release {i}',
+                           'content': 'Announcement text. ' * 12, 'created_at': STAMP} for i in range(10)],
+        'next_cursor': None,
+    }))
+    page.set_viewport_size({'width': 375, 'height': 568})
+    page.goto(base + '/messages?tab=announcement', wait_until='networkidle')
+    main = page.locator('main.app-scroller')
+    page.get_by_text('Release 0', exact=True).wait_for()
+    start = main.evaluate('s => s.scrollHeight')
+    main.evaluate("""s => {
+      const footer = s.querySelector('footer.site-footer');
+      const frames = [];
+      const sample = () => {
+        if (!window.endProbe) return;
+        const paint = getComputedStyle(footer);
+        const row = s.querySelector('[data-tab-pane=notification][data-tab-pane-active]');
+        const rect = footer.getBoundingClientRect(), view = s.getBoundingClientRect();
+        const snapshot = document.querySelector('[data-route-crossfade-layer] > *');
+        // In scroll coordinates, so a real wheel tick does not count as a layout jump.
+        const edge = Math.round(Math.min(view.height, rect.top - view.top + s.scrollTop));
+        frames.push({height: s.scrollHeight, scroll: s.scrollTop, active: !!row, edge,
+          moving: !!s.querySelector('[data-tab-pane-leaving]'), visible: rect.top < view.bottom - 1,
+          pending: !!row?.querySelector('[data-page-loading]'), shown: paint.visibility === 'visible',
+          solid: paint.opacity === '1' && getComputedStyle(footer.parentElement).opacity === '1',
+          snapshot: snapshot ? location.pathname : null,
+          clipped: !snapshot || snapshot.closest('[data-route-crossfade-window]').getBoundingClientRect().bottom <= rect.top + 1,
+          single: footer.isConnected && !footer.closest('[data-page-content]')
+            && document.querySelectorAll('footer.site-footer').length === 1});
+        requestAnimationFrame(sample);
+      };
+      window.endProbe = frames;
+      sample();
+    }""")
+    page.get_by_role('tab', name='系统', exact=True).tap()
+    main.locator('[data-tab-pane-active] [data-page-loading]').wait_for()
+    page.mouse.move(185, 295)
+    page.mouse.wheel(0, 380)
+    page.wait_for_function('window.endProbe.some(f => f.pending && f.scroll > 0)')
+    page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+    check(tier, 'cold page exposes the footer before API completion',
+          page.evaluate('window.endProbe.at(-1).shown && window.endProbe.at(-1).visible'))
+    assert len(pending) == 1, 'the cold tab must start exactly one request'
+    pending.pop().fulfill(json={'notifications': [
+        {'id': 1, 'kind': 'system', 'title': 'Landed', 'content': 'Just one notice', 'important': False,
+         'broadcast': False, 'created_at': STAMP, 'read': True},
+    ], 'next_cursor': None})
+    page.get_by_text('Landed', exact=True).wait_for()
+    page.wait_for_function('window.endProbe.some(f => f.active && !f.pending && f.shown)')
+    page.mouse.wheel(0, -380)
+    page.wait_for_function('window.endProbe.at(-1).scroll === 0')
+    page.mouse.wheel(0, 380)
+    page.wait_for_function('window.endProbe.at(-1).scroll > 0')
+    frames = page.evaluate('window.endProbe.filter(f => f.active)')
+    heights = {f['height'] for f in frames}
+    check(tier, 'cold inbox scroll uses the destination range through first scroll back',
+          len(heights) == 1 and start > max(heights) and max(f['scroll'] for f in frames) < 160, sorted(heights))
+    check(tier, 'cold inbox footer is visible during the request, not just after it',
+          all(f['shown'] for f in frames) and any(f['pending'] and f['visible'] for f in frames))
+    if tier == 'standard/default':
+        # Playwright hover scrolls a partially visible tab into view. Press its visible
+        # portion directly so any movement here is a change to the page’s own range.
+        pose = 's => [s.scrollTop, s.scrollHeight]'
+        resting = main.evaluate(pose)
+        box = page.get_by_role('tab', name='公告', exact=True).bounding_box()
+        page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] - 6)
+        page.mouse.down()
+        main.locator('[data-tab-primed]').wait_for()
+        primed = main.evaluate(pose)
+        page.mouse.move(150, 360)
+        page.mouse.up()
+        main.locator('[data-tab-primed]').wait_for(state='detached')
+        released = main.evaluate(pose)
+        check(tier, 'a cancelled press keeps the one-row inbox at its exact offset',
+              resting[0] > 0 and resting == primed == released, [resting, primed, released])
+    page.mouse.wheel(0, -380)
+    page.wait_for_function('window.endProbe.at(-1).scroll === 0')
+
+    # Visit both warm directions. The footer must start with the strip, not when it lands.
+    for label, sign in [('公告', 1), ('系统', -1)]:
+        mark = page.evaluate('window.endProbe.length - 1')
+        page.get_by_role('tab', name=label, exact=True).tap()
+        page.wait_for_function("""() => !document.querySelector('[data-tab-pane-leaving]')
+          && !document.querySelector('.page-end').getAnimations().length""")
+        run = page.evaluate('i => window.endProbe.slice(i)', mark)
+        y = [f['edge'] for f in run]
+        between = [f for f in run if f['moving'] and min(y) < f['edge'] < max(y)]
+        check(tier, f'{label} footer travels with the strip without jumping or doubling back',
+              sign * (y[-1] - y[0]) > 10 and all(sign * (b - a) >= -1 for a, b in zip(y, y[1:]))
+              and (len(between) >= 2 if tier.startswith('standard/') else not between), y)
+
+    main.locator('footer a[href="/policy"]').click()
+    page.wait_for_url(base + '/policy')
+    idle = """() => !document.querySelector('[data-route-transit], [data-route-crossfade-layer] > *')
+      && !document.querySelector('.page-end').getAnimations().length"""
+    page.get_by_role('tab', name='服务协议', exact=True).wait_for()
+    page.wait_for_function(idle)
+    page.locator('header a[href="/messages"]').tap()
+    page.get_by_text('Landed', exact=True).wait_for()
+    page.wait_for_function(idle)
+
+    if tier == 'standard/default':
+        # Both edges remain visible on desktop: a cut still looks wrong even if neither
+        # endpoint is hidden. Turn the live strip back before it finishes.
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        page.wait_for_function('window.endProbe.at(-1).edge > 500')
+        chat = page.get_by_role('tab', name='私信', exact=True)
+        system = page.get_by_role('tab', name='系统', exact=True)
+        for tab, sign in [(chat, 1), (system, -1)]:
+            mark = page.evaluate('window.endProbe.length - 1')
+            tab.tap()
+            page.wait_for_function(idle)
+            page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+            run = page.evaluate('i => window.endProbe.slice(i)', mark)
+            edges = [f['edge'] for f in run]
+            check(tier, 'desktop footer follows both visible tab heights',
+                  all(f['visible'] for f in run) and sign * (edges[-1] - edges[0]) > 10
+                  and len(set(edges)) >= 4
+                  and all(sign * (b - a) >= -1 for a, b in zip(edges, edges[1:])), edges)
+        mark = page.evaluate('window.endProbe.length - 1')
+        chat.tap()
+        page.wait_for_function('i => window.endProbe.at(-1).edge > window.endProbe[i].edge + 10', arg=mark)
+        system.tap()
+        page.wait_for_function(idle)
+        page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+        edges = page.evaluate('i => window.endProbe.slice(i).map(f => f.edge)', mark)
+        check(tier, 'reversing a live footer starts from its painted position',
+              abs(edges[0] - edges[-1]) <= 1 and max(edges) > edges[0] + 10
+              and max(abs(b - a) for a, b in zip(edges, edges[1:])) < 80, edges)
+
+    routes = page.evaluate('Array.from(new Set(window.endProbe.map(f => f.snapshot).filter(Boolean)))')
+    check(tier, 'observed both route snapshots unless motion is off',
+          routes == ([] if tier.startswith('off/') else ['/policy', '/messages']), routes)
+    stable = page.evaluate('''() => {
+      const frames = window.endProbe;
+      delete window.endProbe;
+      return frames.every(f => f.solid && f.shown && f.single && f.clipped);
+    }''')
+    check(tier, 'one solid footer outside both route snapshots, with no overdraw', stable)
 
 
 def main():
@@ -144,6 +436,13 @@ def main():
 
     def run_tier(browser, motion, speed, scale):
         tier = f'{motion}/{speed}'
+        if tier == 'standard/default':
+            entries = quick_entry(browser, base, proxy)
+            # Slow hydration can leave the splash to its CSS deadline instead of the JS exit.
+            lifted = 'app-splash-leave' in entries or 'app-splash-lift' in entries
+            check(tier, 'quick entry reveals the page only once through scrollbar setup',
+                  lifted and entries.count('pageIn') == 1, entries)
+
         fe, fs, de, ds, se, ss, ly = (round(v * scale) for v in base_roles)
         context = new_context(browser, base, proxy, motion, speed)
         try:
@@ -261,13 +560,51 @@ def main():
                 timeout=10000,
             )
             page.wait_for_timeout(300)
+            loops = gallery_loading_loops(page, motion)
+            check(tier, 'covered gallery pauses loading loops', set(loops) == {'paused'}, loops)
             check_detail_theme_reveal('image detail overlay')
+            if tier == 'standard/default':
+                # A direct /pic visit has no sequence. Press the actual gallery star, then
+                # step away and back without remounting the action bar.
+                # The index refresh after each write must reflect the same membership.
+                saved = True
+
+                def save_favourite(route):
+                    nonlocal saved
+                    saved = json.loads(route.request.post_data)['saved']
+                    route.fulfill(json={'image_id': 2000, 'folder_ids': [1] if saved else [], 'favorited': saved})
+
+                def favourites_index(route):
+                    if saved:
+                        route.fallback()
+                        return
+                    index = json.loads(proxy.lookup(route.request.url)['body'])
+                    index['items'] = [row for row in index['items'] if row['image_id'] != 2000]
+                    index['total'] = len(index['items'])
+                    route.fulfill(json=index)
+
+                page.route('**/me/favorites?*', favourites_index)
+                page.route('**/me/favorites/2000', save_favourite)
+                star = page.locator('[data-image-detail-overlay] button[aria-label="收藏"]').first
+                star.click()
+                page.locator('[data-image-detail-overlay] button[aria-label="收藏"][aria-pressed=false]').first.wait_for()
+                check(tier, 'unfavourite starts the original falling star', page.locator('[data-icon-toss]').count() == 1)
+                items = capture(page, star.click, 900)
+                check(tier, 'favourite draws the star once', sum(a['name'] == 'reaction-fill' for a in items) == 1)
+                for label, target in [('下一张', 2001), ('上一张', 2000)]:
+                    step = page.get_by_role('button', name=label, exact=True).first
+                    items = capture(page, step.click, 1400)
+                    check(tier, f'no repeated fill on {label}', page.url.endswith(f'/pic/{target}')
+                          and star.get_attribute('aria-pressed') == 'true'
+                          and not any(a['name'] == 'reaction-fill' for a in items), page.url)
             page.keyboard.press('Escape')
             page.wait_for_function(
                 '() => document.documentElement.dataset.imageHeroState === "gallery-idle" && !document.querySelector("[data-image-detail-overlay]")',
                 timeout=10000,
             )
             page.wait_for_timeout(300)
+            loops = gallery_loading_loops(page, motion)
+            check(tier, 'visible gallery resumes loading loops', set(loops) == {'running'}, loops)
 
             items = capture(page, lambda: page.get_by_role('button', name='侧边栏仅显示图标').click(), 900)
             got = durations(items, lambda a: a['id'] == 'app-sidebar' and a['name'] in ('width', 'translate', 'margin-right'))
@@ -278,6 +615,47 @@ def main():
             page.wait_for_timeout(2000)
             lists = page.evaluate(TRANSITIONS, ['.m3-field > fieldset', '::after'])
             check(tier, 'field focus indicator on FastEffects', lists is None or near(lists.get('opacity'), fe), lists)
+            search = page.get_by_role('button', name='以图搜图', exact=True).first
+            items = capture(page, search.click, 950)
+            got = durations(items, lambda a: a['name'] == 'search-glyph-sheen')
+            check(tier, 'image search glints only with standard feedback', got == ([fs] if motion == 'standard' else []), got)
+
+            page.goto(base + '/about', wait_until='networkidle')
+            # Keep the system clipboard untouched. Resolve the second request first, then
+            # refuse a retry: only the current successful card should draw a check.
+            page.evaluate("""() => {
+              window.__copies = [];
+              Object.defineProperty(navigator, 'clipboard', {value: {
+                writeText: text => new Promise((ok, fail) => window.__copies.push({text, ok, fail})),
+              }});
+              document.execCommand = () => false;
+            }""")
+            community = page.locator('[data-qr-tone=community] button')
+            patron = page.locator('[data-qr-tone=patron] button')
+            community.click()
+            patron.click()
+            check(tier, 'copy press does not imply success', not page.locator('.copy-glyph[data-copied]').count())
+            items = capture(page, lambda: page.evaluate("() => { __copies[1].ok(); __copies[0].ok(); }"), 800)
+            got = durations(items, lambda a: a['name'] == 'copy-check')
+            check(tier, 'only the latest copy draws a check',
+                  got == ([ds] if motion == 'standard' else [])
+                  and patron.locator('[data-copied]').count() == 1 and not community.locator('[data-copied]').count(), got)
+            patron.click()
+            items = capture(page, lambda: page.evaluate("() => __copies[2].fail()"), 550)
+            check(tier, 'failed retry restores paper, not success',
+                  not page.locator('.copy-glyph[data-copied]').count() and not any(a['name'] == 'copy-check' for a in items))
+
+            # Both arrows are one cloud apart *after* the growth of the success cutout.
+            page.locator('#app-sidebar a[href="/upload"]').click()
+            page.wait_for_url(base + '/upload')
+            page.wait_for_timeout(850)
+            upload = page.locator('#app-sidebar a[href="/upload"] svg:has([id^=upload-path-])')
+            pitch = upload.evaluate("""svg => {
+              const [first, second] = svg.querySelectorAll(':scope > g use');
+              const dy = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
+              return dy * svg.viewBox.baseVal.height / svg.getBoundingClientRect().height;
+            }""")
+            check(tier, 'upload arrows keep the same pitch at full size', abs(pitch - 16) < 0.01, pitch)
 
             page.goto(base + '/pic/1000')
             page.wait_for_timeout(3000)
@@ -315,15 +693,28 @@ def main():
             got = durations(items, lambda a: 'yarl__root' in a['cls'])
             check(tier, 'lightbox exits on DefaultEffects', got == ([de] if scale else []), got)
 
+            # Look inside the live SVG: a ripple or a menu animation is not glyph feedback.
+            share = page.locator('[data-image-detail-actions] button[aria-label="分享"]').first
+            share.evaluate("""button => {
+              const parts = button.querySelectorAll('svg > g > path');
+              window.__fold = [];
+              const observer = new MutationObserver(() => {
+                const pose = Array.from(parts, arm => arm.transform.baseVal[0]?.angle ?? 0);
+                if (Math.abs(pose[0]) > Math.abs(window.__fold[0] ?? 0)) window.__fold = pose;
+              });
+              for (const arm of parts) observer.observe(arm, {attributeFilter: ['transform']});
+            }""")
+            share.click()
+            page.wait_for_timeout(750)
+            fold = page.evaluate('window.__fold')
+            moved = len(fold) == 2 and 0 < fold[0] <= 11 and fold[0] == -fold[1]
+            reset = share.locator('svg [transform]').count() == 0
+            check(tier, 'share folds around its hub then resets', reset and (moved if motion == 'standard' else not fold), fold)
+
             page.goto(base + '/pic/2000')
             page.wait_for_timeout(3500)
             fills = page.evaluate("() => document.getAnimations().filter(a => a.animationName === 'reaction-fill').length")
             check(tier, 'no fill for a picture that loads favourited', fills == 0, fills)
-            next_button = page.get_by_role('button', name='下一张')
-            if next_button.count():
-                items = capture(page, lambda: next_button.first.click(), 1500)
-                got = [a for a in items if a['name'] == 'reaction-fill']
-                check(tier, 'no fill walking to a favourited neighbour', not got, got)
 
             def like_route(route):
                 want = json.loads(route.request.post_data or '{}').get('liked')
@@ -344,9 +735,84 @@ def main():
             got = durations(items, lambda a: a['name'] == 'reaction-fill')
             check(tier, 'like press plays the fill once', got == [fs], got)
             page.wait_for_timeout(300)
+            # A rejected write may retract the falling copy before the next frame.
+            # Observe the viewport layer at insertion, not the icon slot or the press ripple.
+            like.evaluate("""button => {
+              window.__dropPath = null;
+              const original = button.querySelector('svg').getBoundingClientRect();
+              const observer = new MutationObserver(() => {
+                const copy = document.querySelector('[data-icon-toss]');
+                if (!copy) return;
+                observer.disconnect();
+                const frames = copy.getAnimations()[0].effect.getKeyframes();
+                const ys = frames.map(frame => new DOMMatrix(frame.transform).m42);
+                window.__dropPath = {
+                  aligned: Math.abs(parseFloat(copy.style.left) - original.left) < 1 &&
+                    Math.abs(parseFloat(copy.style.top) - original.top) < 1,
+                  rises: Math.min(...ys) < 0,
+                  falls: ys[ys.length - 1] + original.top >= innerHeight,
+                };
+              });
+              observer.observe(document.body, {childList: true});
+              window.__stopDropProbe = () => observer.disconnect();
+            }""")
             items = capture(page, lambda: like.click(), 900)
             got = [a for a in items if a['name'] == 'reaction-fill']
             check(tier, 'no fill when a failed un-like restores the thumb', not got, got)
+            path = page.evaluate('() => { window.__stopDropProbe(); return window.__dropPath; }')
+            expected = {'aligned': True, 'rises': True, 'falls': True} if motion == 'standard' else None
+            check(tier, 'un-like drops the icon past the viewport and cancels on refusal',
+                  path == expected and not page.locator('[data-icon-toss]').count(), path)
+
+            if speed == 'default':
+                page.goto(base + '/shop', wait_until='networkidle')
+                cart = page.get_by_role('button', name='加入购物车', exact=True).first
+                cart.click()
+                cart.click()
+                # Do not mistake either earlier impulse for the final successful add.
+                page.wait_for_timeout(650)
+                cart.evaluate("""button => {
+                  window.__cart = button.querySelector('svg');
+                  window.__drop = false;
+                  const observer = new MutationObserver(() => {
+                    if (!window.__cart.querySelector('g > path[transform]')) return;
+                    window.__drop = true;
+                    observer.disconnect();
+                  });
+                  observer.observe(window.__cart.querySelector('g > path'), {attributeFilter: ['transform']});
+                }""")
+                cart.click()
+                full = page.get_by_role('button', name='已达库存上限', exact=True).first
+                full.wait_for()
+                page.wait_for_timeout(650)
+                result = full.evaluate("""b => ({
+                  same: b.querySelector('svg') === window.__cart, moved: window.__drop,
+                  clean: !b.querySelector('svg [transform]'), disabled: b.disabled
+                })""")
+                check(tier, 'last cart item retains its glyph and settles',
+                      result == {'same': True, 'moved': motion == 'standard', 'clean': True, 'disabled': True}, result)
+
+            if tier == 'standard/default':
+                # A gallery reselect resumes page 2. Its fixed href must not warm page 1.
+                reads = []
+                page.on('request', lambda req: reads.append(unwrap(req.url, base).path))
+                page.goto(base + '/?page=2', wait_until='networkidle')
+                page.locator('#app-sidebar a[href="/"]').hover()
+                page.wait_for_timeout(250)  # Past the hover intent delay.
+                check(tier, 'gallery reselect does not fetch the first-page banner',
+                      not any(path.endswith('/images/featured') for path in reads))
+
+                # The flight origin is stable even when the crop below it moves.
+                page.goto(base + '/?tab=forum', wait_until='networkidle')
+                post = page.locator('[data-tab-pane=forum] a[href="/forum/1"]').first
+                post.hover()
+                post.click()
+                flight = page.locator('[data-forum-transform]').first
+                host = flight.evaluate("""el => el.parentElement ===
+                  document.querySelector('[data-route-crossfade-window]').parentElement""")
+                check(tier, 'forum flight is a sibling of the moving crop', host)
+                flight.wait_for(state='detached')
+
             check(tier, 'no page errors', not errors, errors[:3])
         finally:
             context.close()
@@ -354,14 +820,23 @@ def main():
         context = new_context(browser, base, proxy, motion, speed, width=390)
         try:
             page = context.new_page()
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(base + '/')
             page.wait_for_timeout(2500)
+            drawer = page.locator('#app-sidebar')
+            if motion == 'reduced':
+                pose = drawer.evaluate("""el => {
+                    const style = getComputedStyle(el);
+                    return [parseFloat(style.translate), Number(style.opacity), el.inert];
+                }""")
+                check(tier, 'closed drawer is just 8px away, transparent and inert', pose == [-8, 0, True], pose)
             items = capture(page, lambda: page.locator('header button').first.click(), 900)
             got = durations(items, lambda a: a['id'] == 'app-sidebar' or 'z-drawer-scrim' in a['cls'])
             check(
                 tier,
-                'phone drawer and scrim open on DefaultSpatial + DefaultEffects',
-                got == (sorted({de, ds}) if scale else []),
+                'phone drawer uses short effects travel under reduced, spatial travel under standard',
+                got == (sorted({de, ds}) if motion == 'standard' else [de] if scale else []),
                 got,
             )
             page.wait_for_timeout(500)
@@ -374,6 +849,73 @@ def main():
                 got == (sorted({fe, de}) if scale else []),
                 got,
             )
+            forum = page.locator('nav[aria-label="首页导航"] [data-tab=forum]')
+            items = capture(page, forum.tap, 800)
+            got = [a['dur'] for a in items if a['homeGlyph'] and a['name'] == 'clip-path']
+            shown = forum.locator('.home-tab-glyph > svg').evaluate_all("els => els.map(el => getComputedStyle(el).clipPath)")
+            check(tier, 'both home glyphs exchange their outline and fill',
+                  got == ([ds] * 4 if motion == 'standard' else []) and len(shown) == 2
+                  and '100%' in shown[0] and '100%' not in shown[1], [got, shown])
+
+            # The gallery tab row is the anchor. Adding a card above it changes scrollTop,
+            # not the position of the target just tapped. Only the first feed page has one.
+            main = page.locator('main.app-scroller')
+            row = main.get_by_role('tablist', name='图库视图')
+            banner = main.locator('[data-sidebar-banner]')
+            feed = row.get_by_role('tab', name='全部', exact=True)
+            discussed = row.get_by_role('tab', name='本站讨论', exact=True)
+            page.goto(base + '/?page=2', wait_until='networkidle')
+            main.evaluate('el => el.scrollTop = 12')
+            for tab, url in [(discussed, '/?view=discussed'), (feed, '/?page=2')]:
+                items = capture(page, tab.tap, 1000)
+                check(tier, f'no featured card on {url}', page.url == base + url and not banner.count()
+                      and not any(a['featured'] for a in items) and abs(main.evaluate('el => el.scrollTop') - 12) < 2)
+
+            response = page.goto(base + '/?view=discussed', wait_until='networkidle')
+            check(tier, 'direct discussion has no featured card or placeholder',
+                  'data-sidebar-banner' not in response.text() and not banner.count())
+            main.locator('[data-tab-pane=home-discussed] [data-masonry-id]').first.wait_for()
+            main.evaluate('el => el.scrollTop = 12')
+            top = row.bounding_box()['y']
+            for tab, opening in [(feed, True), (discussed, False)]:
+                view = 'feed' if opening else 'discussion'
+                items = capture(page, tab.tap, 1000)
+                tracks = {a['name']: a['dur'] for a in items if a['featured']}
+                expected = {'opacity': de if opening else fe} if scale else {}
+                if motion == 'standard':
+                    expected['clip-path'] = ly
+                check(tier, f'{view} featured card motion', tracks == expected, tracks)
+                after = row.bounding_box()['y']
+                check(tier, f'{view} keeps the tab row in place',
+                      page.url == base + ('/' if opening else '/?view=discussed')
+                      and banner.count() == int(opening) and abs(after - top) < 2, [page.url, top, after])
+
+            if tier == 'standard/default':
+                # Reopen without a seed. The heading must not follow the skeleton offscreen
+                # when an empty/filtered image removes the slot before the reveal ends.
+                def featured(url):
+                    return unwrap(url, base).path.endswith('/images/featured')
+
+                held = []
+                page.route(featured, lambda route: held.append(route))
+                page.goto(base + '/?view=discussed', wait_until='networkidle')
+                before = row.bounding_box()['y']
+                with page.expect_request(lambda request: featured(request.url)):
+                    feed.tap()
+                banner.wait_for()
+                held.pop().fulfill(json={'image': None, 'interactions': []})
+                banner.wait_for(state='detached')
+                page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+                after = row.bounding_box()['y']
+                check(tier, 'empty recommendation preserves the gallery row', abs(after - before) < 2, [before, after])
+                page.unroute(featured)
+
+            if speed == 'default':
+                check_page_end(page, base, tier, check)
+                check_cold_thread_end(page, base, proxy, tier, check)
+            if tier == 'standard/default':
+                check_reply_restore(page, base, tier, check)
+            check(tier, 'no page errors during touch and route checks', not errors, errors[:3])
         finally:
             context.close()
 

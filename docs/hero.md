@@ -4,19 +4,21 @@ Current contracts for `lib/hero/`. Read [Transitions](transitions.md) for route 
 
 ## Opening
 
-`useHero` keeps `@/lib/hero` and `HeroStageActive` out of initial gallery `<script>` tags and warms both immediately after the gallery's first painted frame (`afterFirstFrame`) and on card hover/focus/press intent. Once resident, arming through `armImageHeroOpen` on card pointerdown (except while scrolling) and activation execute synchronously; an ultra-early press before the engine arrives falls through cleanly to normal `<Link>` navigation.
+`useHero` keeps `@/lib/hero` and `HeroStageActive` out of initial gallery `<script>` tags and warms their shared code after the gallery’s first painted frame (`afterFirstFrame`). Hover and focus do not read a card’s detail route, data or final media. A mouse press can start these reads; touch waits for a confirmed tap. The Stage can still prepare a local frame on press. An ultra-early activation before the engine arrives falls through to normal `<Link>` navigation.
 
 1. `HeroController.armOpen` mounts `HeroStageActive` with the future session ID and `stage.phase === 'armed'`, and primes the background transform layer until launch, disarm, expiry or teardown.
 2. Keep the Stage, its back copy and its scroller pre-rasterized and non-interactive (`opacity: 0.001`, `pointer-events: none`) until `data-image-hero-stage-ready` is set. Arming or entering `opening` alone must not reveal them.
 3. `prepareArmedFlight` builds the plane, flyer and tracks in `holdHeroMotion`. Armed opens precompute container keyframes, defer overlay/container WAAPI attachment until `release()` and keep `[data-image-detail-crossfade]` opacity-promoted.
-4. Activation adopts that ID, validates geometry through `takePreparedFlight`, marks the Stage ready and releases motion. Activation prefetches `/pic/[id]` (`prefetchRoutePayload`) and starts `warmDetailFinal`. Fresh opens defer `router.push` until landing (bounded by `HERO_LANDED_ROUTE_DEFER_MAX_MS` within `HERO_HANDOFF_FOLLOW_MAX_MS`), seal the route without `inert` until reveal and defer home-tab `<nav inert>` until `galleryInert` settles.
+4. Activation adopts that ID, validates geometry through `takePreparedFlight`, marks the Stage ready and releases motion. Activation prefetches `/pic/[id]` (`prefetchRoutePayload`) and starts `warmDetailFinal` only for reusable URLs. The no-store server relay waits for the mounted detail image. Fresh opens defer `router.push` until landing (bounded by `HERO_LANDED_ROUTE_DEFER_MAX_MS` within `HERO_HANDOFF_FOLLOW_MAX_MS`), seal the route without `inert` until reveal and defer home-tab `<nav inert>` until `galleryInert` settles.
 5. Cancellation, another armed card or `HERO_ARM_TTL_MS` disposes the preparation.
 
 Do not reread the landing box while held tracks already transform it. Flight preparation does not fetch or decode a sharper bitmap.
 
 Mid-flight remeasurement uses `getHeroRestingDetailRect` to remove the window/counter-transform pair. Their sampled tracks can drift between keyframes; that drift is not a new layout destination. Real viewport and media-box changes still re-aim the flight.
 
-In the split image-detail layout, the left media pane is `position: sticky` while the right info feed scrolls. `HeroStage` and routed overlays provide a non-scrolling `fixedAnchor` inside `[data-image-detail-unclip]` beside the scroller; when `isHeroTargetSticky` is true, opening flights mount and replant on `fixedAnchor`, `followHeroScroll` translates only the scrolling `[data-image-detail-reveal]` blocks, and both surfaces share `--image-detail-media-max-height` and a constant `--image-detail-body-min-height` reservation so Stage and route land on identical boxes and carry mid-flight wheel/touch streams smoothly through `FollowHeight` expansion.
+In the [split layout](design/layout.md#image-detail), the media pane and overlay header stay pinned. Determine step clearance from the armed snapshot source, not the previous live sequence: `featured:` has no arrows, while a gallery card or a historical step keeps the reservation. When `isHeroTargetSticky` is true, opening flights mount and replant on the non-scrolling `fixedAnchor` inside `[data-image-detail-unclip]`. During adoption, `followHeroScroll` translates only `[data-image-detail-reveal="body"]`. Stage and route share the media width calculation, `--image-detail-media-max-height` and a constant `--image-detail-body-min-height` reservation so wheel and touch input can continue through `FollowHeight` expansion.
+
+Keep scroll anchoring disabled on the split overlay scroller. Expanding tags and comments under the sticky header can otherwise cause a corrective scroll that interrupts the wheel stream inherited from the Stage.
 
 The Stage subscribes only to the Hero runtime. `AppLayout` observes route commits; router suspension must not replace an in-flight Stage. Clear readiness before cancelling a departing Stage's tracks, and keep it hidden (`opacity: 0.001`, `pointer-events: none`) until React removes it. Seal a returning route before resetting its window or pull styles.
 
@@ -37,6 +39,8 @@ The lease survives Stage removal and visual handoff, without holding detail data
 ### Track construction
 
 Scalar tracks use two keyframes plus `linear()` where supported, falling back to sampled keyframes on Chrome 109 and Safari 16.4; arc and container tracks keep their samples. Flight clip and window tracks animate `transform` and `opacity` only, keeping `.image-detail-clip` square during flight: forward flights hold `.image-hero-flyer-clip` at the detail's circular radius, while return flights run at most one mid-flight switch toward the card's scaled radius (circular when aspects match, elliptical via `formatHeroClipRadius` for cropped cards), cleared on interruption or teardown. Start shared tracks with the flyer; see [Motion system](motion-system.md#browser-compatibility).
+
+The canvas scales around the thumbnail’s crop anchor. Tall still cards mark `data-image-hero-crop="top"` to match `object-top`; other cards and the featured banner stay centred. Use the same scale for sampled tracks and directly applied poses so the pixels and the clip land together.
 
 Read initial offsets and dimensions before inserting flight DOM and pass `HeroMotionOptions.preread`. Later rebuilds read current geometry. Sample each rectangle arc once through `sampleHeroRectArc` and reuse it across bow solving.
 
@@ -106,11 +110,11 @@ Optional sections (artists, OCs, description and sources) render only with data,
 
 `FollowHeight` follows optional sections and tag-row height changes on the layout spring in the `list` category, ignoring sub-`1 px` rounding noise across initial overlay tag/info publication, late metadata, `显示更多` and `展开简介`. Empty section wrappers have zero height and no gap; section spacing belongs inside the expanding content. One-row chip placeholders include the coarse-pointer margins; vote placeholders use the real row's type-role line height. Filling values must not move the media or actions. Tag visibility observers and settling timers wait until values are publishable. Arriving tag blocks, optional description/sources and late comment blocks fade in via `playDetailArrival` on `defaultEffects` at their final position (skipped on direct-page initial paint and while stepping).
 
-When a preview fails, switch the media's DOM layer flag before publishing a decoded final as paintable. The parent React state may commit later; that must not expose a transparent target at handoff.
+When a preview fails, switch the media’s DOM layer flag before publishing a decoded final as paintable. After the opening handoff, still images can [paint partial scans](scrolling.md#image-delivery-and-ssr) above the preview. Only full decode can retire the preview or supply a final frame for the return flight.
 
 Keep published body content normally painted, without containment or skipped-content rules that can reveal blank space on the first scroll.
 
-`scheduleDetailCodeWarm` warms, in separate idle slices, the detail module, the first card's route payload, deferred detail code and needed font glyphs. Code warmup must not introduce a backend record read or view count.
+`scheduleDetailCodeWarm` warms the shared detail module, deferred detail code and font glyphs in separate idle slices. It must not request an arbitrary card’s route or backend record.
 
 ### Settled states and recovery
 
@@ -141,6 +145,8 @@ Viewer stepping, orphan ladders and close-to-sequence focus belong to [Transitio
 
 Render Hero flyers on `<canvas>` rather than an `<img>` layer so high-DPR flights stay on one un-tiled texture without mid-flight tile rasterization.
 
+Keep smoothing enabled for `srcset` captures even when the frame budget does not require downscaling. Reversing density correction on rounded dimensions can miss the decoded height by a pixel. Nearest-neighbour sampling would skip or repeat a row across the centre of the flyer.
+
 Capture decoded pixels via `getMediaPixelSize`, not density-corrected `naturalWidth`, and repaint in flight from `warmDetailFinal` (`watchDetailFinalProbe`) or the routed final `<img>`. `heroFrameCache` aliases non-volatile thumbnail and final keys to one `FrameAsset` within `HERO_FRAME_CACHE_LIMIT` and `HERO_FRAME_CACHE_MAX_PIXELS` (dropping aliases on context loss or volatile upgrade); `warmImageHeroFrame` and `warmHeroDetailFinalFrame` keep textures warm while idle.
 
 Do not warm a sharper opening source; neighbour warming is for steps. Production and development use different image delivery. Detailed rules and probes are in [Scrolling / Flight sharpness](scrolling.md#flight-sharpness).
@@ -160,6 +166,8 @@ Useful scenarios:
 - Rapid reopen/reversal, pull-follow, pull-retreat, pull-frame and pull-loading.
 - `detail-content`, `detail-content-reduced` and `detail-content-off` hold the record through handoff, verify fixed controls and the regular tag heading, then fill optional sections and multiple tag rows. Assert retained nodes, stationary media/actions and the correct layout interpolation for each tier. `detail-content-empty` verifies that absent optional sections never appear.
 - `landing-content-resize` repeatedly changes content below the media during flight. The final flyer must still match the resting media box within half a pixel.
+- `preview-rows` checks the centre rows of a prepared desktop flyer before any final image can replace the card bitmap.
+- `tall-landing` checks a synthetic 17:40 still on mobile and desktop. Match both the outer card rectangle and the top of the canvas to within 0.5 CSS px.
 - `repeat-open` covers prepared and unprepared launches of the same card; `return-surface` samples surface opacity, stationary content and header geometry through the return. `pull-reopen` verifies the resting landing slot after reversing a dismissal.
 - `return-scroll-surface`, `return-scroll-fallback` and `return-scroll-reopen` keep a return unfinished while scrolling. The window and flyer must move together, content must stay stationary, and reopening must preserve the scrolled pose with or without `ScrollTimeline`.
 - The `same-image-*` cases alternate eight or nine directions before either leg settles, using the Back button, Escape and browser Back from both opening and closing. Fast variants run sixteen turns near the first presented frame. Cover both final directions; assert one flyer and history token, then the exact original gallery history entry.

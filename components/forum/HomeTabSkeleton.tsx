@@ -8,12 +8,12 @@ import { ForumListSkeleton } from '@/components/ForumPostList';
 /**
  * The 论坛 pane before its first answer, in the pane's own geometry: the header (a 40dp action
  * beside the title), the 40dp search row, the chip row (48px of target under a finger), then a
- * page of rows. What the home route's boundary shows while the server reads the forum's first
- * page for a cold `/?tab=forum`.
+ * single status indicator. The fixed skeletons hide themselves from assistive technology;
+ * the list owns the pending marker and the announcement.
  */
 export function ForumPaneSkeleton() {
   return (
-    <div className="mx-auto max-w-4xl" data-page-loading="" aria-hidden="true">
+    <div className="mx-auto max-w-4xl">
       <div className="mb-6 flex h-10 items-center justify-between gap-4">
         <Skeleton className="h-7 w-20" />
         <Skeleton className="h-10 w-24 rounded-full" />

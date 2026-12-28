@@ -1,6 +1,6 @@
 'use client';
 
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { motionScale, motionTier } from '@/lib/appearance';
 
 /**
  * The press wave, on the Web Animations API — here rather than in the GSAP-backed motion module
@@ -78,7 +78,8 @@ export function rippleHostOf(control: HTMLElement): HTMLElement {
 }
 
 /**
- * Paints one Material press wave inside `host`, from (`x`, `y`) in host coordinates; the span
+ * Paints one Material press wave inside `host`, centred by default. Pointer presses pass the
+ * contact point in host coordinates and the bounds used to compute it. The span
  * cleans itself up once released and faded. Exported for the one case `<RippleLayer />`
  * delegation cannot reach: a control whose ripple target is not an ancestor of what the pointer
  * hits.
@@ -88,9 +89,10 @@ export function rippleHostOf(control: HTMLElement): HTMLElement {
  * (composited transform and opacity on a self-removing span); under `off` there is no wave at all
  * and the active-state tint is the whole of the press.
  */
-export function spawnRipple(host: HTMLElement, x: number, y: number): RippleHandle | null {
-  if (motionTier() === 'off') return null;
-  const { width, height } = host.getBoundingClientRect();
+export function spawnRipple(host: HTMLElement, x?: number, y?: number, bounds?: DOMRectReadOnly): RippleHandle | null {
+  const scale = motionScale();
+  if (!scale) return null;
+  const { width, height } = bounds ?? host.getBoundingClientRect();
   if (width <= 0 || height <= 0) return null;
 
   /* Full half-diagonal plus a 2px margin for the uniform core, extended by a proportional soft
@@ -104,8 +106,8 @@ export function spawnRipple(host: HTMLElement, x: number, y: number): RippleHand
     Math.min(MAX_START_SCALE, (Math.min(width, height) * RECT_SHORT_SIDE_SHARE) / cover),
   );
   /* Clamp taps landing in an expanded `touch-target` overhang to the painted edge. */
-  const cx = Math.min(width, Math.max(0, x));
-  const cy = Math.min(height, Math.max(0, y));
+  const cx = Math.min(width, Math.max(0, x ?? width / 2));
+  const cy = Math.min(height, Math.max(0, y ?? height / 2));
 
   /* Read and freeze the wave's ink from the already-styled host *before* mutating the DOM so
      pointerdown never forces a synchronous write-then-read style recalculation on the new span. */
@@ -124,14 +126,11 @@ export function spawnRipple(host: HTMLElement, x: number, y: number): RippleHand
   if (resolvedColor) ripple.style.color = resolvedColor;
   host.appendChild(ripple);
 
-  const fadeIn = scaledMs(FADE_IN_MS);
-  const spread = scaledMs(Math.round(Math.min(SPREAD_MAX_MS, Math.max(SPREAD_MIN_MS, 220 + Math.sqrt(cover) * 10))));
-  const fadeOut = scaledMs(FADE_OUT_MS);
-  const fadeCancel = scaledMs(FADE_CANCEL_MS);
+  const spread = Math.round(Math.min(SPREAD_MAX_MS, Math.max(SPREAD_MIN_MS, 220 + Math.sqrt(cover) * 10))) * scale;
   const animations: Animation[] = [
     /* One keyframe at offset 0: the end value is the underlying one — the token — so the opacity
        keeps its single owner in globals.css. */
-    ripple.animate([{ opacity: 0, offset: 0 }], { duration: fadeIn, easing: 'linear' }),
+    ripple.animate([{ opacity: 0, offset: 0 }], { duration: FADE_IN_MS * scale, easing: 'linear' }),
     ripple.animate(
       [
         { transform: `translate(${cx - width / 2}px, ${cy - height / 2}px) scale(${startScale})` },
@@ -169,10 +168,10 @@ export function spawnRipple(host: HTMLElement, x: number, y: number): RippleHand
     /* Let a quick tap complete the visible sweep before dissolving smoothly into the surface. */
     release() {
       const minHold = Math.round(spread * RELEASE_HOLD_SHARE);
-      leave(Math.max(0, minHold - (performance.now() - spawnedAt)), fadeOut);
+      leave(Math.max(0, minHold - (performance.now() - spawnedAt)), FADE_OUT_MS * scale);
     },
     cancel() {
-      leave(0, fadeCancel);
+      leave(0, FADE_CANCEL_MS * scale);
     },
   };
 }
@@ -183,9 +182,9 @@ export interface PressHandlers {
   press(): void;
   /** A finger lifted before the delay — a tap too quick to have pressed yet. */
   tap?(): void;
-  /** A finger lifted after it had pressed. */
+  /** The pointer lifted after pressing. */
   release?(): void;
-  /** A finger drifted past the slop or the browser took the touch for a scroll. */
+  /** The gesture was abandoned (scroll, pointer cancellation, blur or explicit cleanup). */
   cancel?(): void;
 }
 
@@ -199,52 +198,52 @@ export interface PressHandlers {
  * difference between a list that ripples under every flick and one that behaves like a native one.
  *
  * `delay` is the tap timeout by default; a long press (a tooltip on touch) passes its own.
- * Listens on `window` for this pointer only, and removes its listeners when the press resolves.
+ * Listens on `window` for this pointer only. The returned function cancels an unfinished press.
  */
 export function trackPress(
   event: Pick<PointerEvent, 'pointerType' | 'pointerId' | 'clientX' | 'clientY'>,
   handlers: PressHandlers,
   delay: number = TOUCH_PRESS_DELAY_MS,
-): void {
-  if (event.pointerType !== 'touch') {
-    handlers.press();
-    return;
-  }
-  const { pointerId, clientX: startX, clientY: startY } = event;
-  let pressed = false;
-  let timer: number | null = window.setTimeout(() => {
-    timer = null;
-    pressed = true;
-    handlers.press();
-  }, delay);
+): () => void {
+  const { pointerId, pointerType, clientX: startX, clientY: startY } = event;
+  const options = { capture: true, passive: true };
+  let timer: number | undefined;
+  let done = false;
 
-  const stop = () => {
-    if (timer !== null) window.clearTimeout(timer);
-    timer = null;
-    window.removeEventListener('pointermove', onMove, true);
-    window.removeEventListener('pointerup', onUp, true);
-    window.removeEventListener('pointercancel', onCancel, true);
+  const finish = (cancelled: boolean) => {
+    if (done) return;
+    done = true;
+    if (timer !== undefined) window.clearTimeout(timer);
+    if (pointerType === 'touch') window.removeEventListener('pointermove', onMove, options);
+    window.removeEventListener('pointerup', onEnd, options);
+    window.removeEventListener('pointercancel', onEnd, options);
+    window.removeEventListener('blur', cancel);
+
+    if (cancelled) handlers.cancel?.();
+    else if (timer !== undefined) handlers.tap?.();
+    else handlers.release?.();
   };
-  const abandon = () => {
-    stop();
-    handlers.cancel?.();
-  };
+  const cancel = () => finish(true);
   function onMove(e: PointerEvent) {
-    if (e.pointerId !== pointerId) return;
-    if (Math.hypot(e.clientX - startX, e.clientY - startY) > TOUCH_SLOP_PX) abandon();
+    if (e.pointerId === pointerId && Math.hypot(e.clientX - startX, e.clientY - startY) > TOUCH_SLOP_PX) cancel();
   }
-  function onUp(e: PointerEvent) {
-    if (e.pointerId !== pointerId) return;
-    stop();
-    if (pressed) handlers.release?.();
-    else handlers.tap?.();
+  function onEnd(e: PointerEvent) {
+    if (e.pointerId === pointerId) finish(e.type === 'pointercancel');
   }
-  function onCancel(e: PointerEvent) {
-    if (e.pointerId === pointerId) abandon();
+
+  window.addEventListener('pointerup', onEnd, options);
+  window.addEventListener('pointercancel', onEnd, options);
+  window.addEventListener('blur', cancel);
+  if (pointerType === 'touch') {
+    window.addEventListener('pointermove', onMove, options);
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      handlers.press();
+    }, delay);
+  } else {
+    handlers.press();
   }
-  window.addEventListener('pointermove', onMove, { capture: true, passive: true });
-  window.addEventListener('pointerup', onUp, { capture: true, passive: true });
-  window.addEventListener('pointercancel', onCancel, { capture: true, passive: true });
+  return cancel;
 }
 
 /**
@@ -260,58 +259,27 @@ export function startCenteredRipple(
   onPressChange?: (pressed: boolean) => void,
 ): void {
   if (event.button !== 0 || !host || isDisabled?.()) return;
+  if (!onPressChange && motionTier() === 'off') return;
+  const enabled = () => host.isConnected && !isDisabled?.();
   let wave: RippleHandle | null = null;
-  let released = false;
   let active = false;
-  const pulse = () => {
-    if (!host.isConnected || isDisabled?.()) return null;
-    const rect = host.getBoundingClientRect();
-    return spawnRipple(host, rect.width / 2, rect.height / 2);
-  };
-  const clearPress = () => {
+  const end = (cancelled: boolean) => {
     if (!active) return;
-    active = false;
     onPressChange?.(false);
-  };
-  const pointerId = event.pointerId;
-  const cleanup = () => {
-    window.removeEventListener('pointerup', end, true);
-    window.removeEventListener('pointercancel', end, true);
-    window.removeEventListener('blur', onBlur);
-  };
-  const end = (e: PointerEvent) => {
-    if (e.pointerId !== pointerId) return;
-    cleanup();
-    released = true;
-    clearPress();
-    if (e.type === 'pointercancel') wave?.cancel();
+    if (cancelled) wave?.cancel();
     else wave?.release();
   };
-  const onBlur = () => {
-    cleanup();
-    released = true;
-    clearPress();
-    wave?.cancel();
-  };
-  window.addEventListener('pointerup', end, { capture: true, passive: true });
-  window.addEventListener('pointercancel', end, { capture: true, passive: true });
-  window.addEventListener('blur', onBlur, { passive: true });
   trackPress(event, {
-    press: () => {
-      if (released || !host.isConnected || isDisabled?.()) return;
+    press() {
+      if (!enabled()) return;
       active = true;
+      wave = spawnRipple(host);
       onPressChange?.(true);
-      wave = pulse();
     },
-    tap: () => {
-      wave = pulse();
-      wave?.release();
+    tap() {
+      if (enabled()) spawnRipple(host)?.release();
     },
-    cancel: () => {
-      cleanup();
-      released = true;
-      clearPress();
-      wave?.cancel();
-    },
+    release: () => end(false),
+    cancel: () => end(true),
   });
 }

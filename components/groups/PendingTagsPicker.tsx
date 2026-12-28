@@ -9,6 +9,7 @@ import SectionHeading from '@/components/SectionHeading';
 import { showToast } from '@/components/Toast';
 import { ICON } from '@/lib/icons';
 import { clearPendingTags, removePendingTags, usePendingTags } from '@/lib/pendingTags';
+import { tagChipColors } from '@/lib/tagCategories';
 
 interface PendingTagsPickerProps {
   /** Tags already in the list being built; they are shown as added and cannot be picked again. */
@@ -117,6 +118,7 @@ export default function PendingTagsPicker({ chosen, onAdd, confirm, disabled = f
               <Chip
                 key={tag}
                 variant="filter"
+                colors={tagChipColors(tag)}
                 selected={added || picked.has(tag)}
                 disabled={disabled || added}
                 onClick={() => toggle(tag)}

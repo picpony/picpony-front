@@ -1,61 +1,87 @@
 'use client';
 
-/**
- * The footer is held back while the page is still a placeholder — decided by script, one
- * attribute on the footer, rather than by a `:has()` rule in the stylesheet.
- *
- * The footer sits at the bottom of the page column (`mt-auto`), so under a placeholder shorter
- * than the window it was painted at the bottom of the screen and thrown off it when the content
- * landed — the most repeated layout shift in the app. A placeholder that stands in for a page's
- * first load carries `data-page-loading`; while one is in the page (and not inside a tab pane
- * that is not the one on screen), the footer carries `data-page-held` and globals.css keeps its
- * box but does not show it.
- *
- * **Why not the stylesheet.** It was `[data-page-content]:has([data-page-loading]…) .page-chrome`,
- * and Blink invalidates the whole page for that rule: every flip of a tab pane's active flag
- * restyled both panes' subtrees (2,092 elements, 50–90ms on a desktop, measured with the rule
- * alone stripped: 0.1ms), and every insertion or removal in the page — a grid chunk, a
- * placeholder leaving, an image remounting — was a full-page recalc (150–330ms on a throttled
- * phone). Every rewrite that kept `:has()` measured the same. One `querySelector` per batch of
- * mutations costs a fraction of a millisecond.
- *
- * The server paints the footer held (the attribute is in the markup), so the first byte never
- * shows it under a placeholder; the ref below releases it as soon as the page is known to have
- * none, before the first client paint. Without script the stylesheet shows it (`scripting: none`).
- */
+import { trackPageEnd } from '@/lib/pageEndMotion';
 
-import { registerPageFooter } from '@/lib/pageTransit';
+export const PAGE_LOADING_ATTRIBUTES = [
+  'data-page-loading',
+  'data-route-fallback',
+  'data-tab-pane-active',
+  'data-tab-pane-entering',
+  'data-tab-pane-done',
+  'data-tab-primed',
+  'data-tab-sizing',
+];
 
-const HELD = 'data-page-held';
-/** A first-load placeholder that is not inside a concealed tab pane. */
-const PLACEHOLDER = '[data-page-loading]:not([data-tab-pane]:not([data-tab-pane-active]) [data-page-loading])';
+/* A pressed tab is not selected yet. Conversely a switch can land before React has
+ * committed its active flag. Check every enclosing pane without forcing layout in any. */
+const CONCEALED =
+  '[data-tab-pane-done], [data-tab-pane]:not([data-tab-pane-active], [data-tab-pane-entering]), [data-tab-primed] > [data-tab-pane-entering], [data-tab-sizing] > [data-tab-pane-leaving]';
 
-/**
- * A ref callback for the page footer: watches the page it sits in for as long as it is mounted,
- * and registers the footer for the tab switch's own hold (`beginPageTransit`). The page column
- * is keyed on the pathname, so each route gets its own watcher.
- */
-export function holdFooterWhileLoading(footer: HTMLElement | null): (() => void) | undefined {
-  if (!footer) return undefined;
-  const unregister = registerPageFooter(footer);
-  const page = footer.closest<HTMLElement>('[data-page-content]');
-  if (!page) {
-    footer.removeAttribute(HELD);
-    return unregister;
+export function hasPendingContent(page: Element): boolean {
+  for (const node of page.querySelectorAll('[data-page-loading], [data-route-fallback]')) {
+    if (!node.closest(CONCEALED)) return true;
   }
-  const update = () => {
-    footer.toggleAttribute(HELD, page.querySelector(PLACEHOLDER) !== null);
+  return false;
+}
+
+/** Reserve space in the page, never hide the footer. See docs/transitions.md#height-and-footer. */
+export function bindPageEnd(footer: HTMLElement | null) {
+  const end = footer?.parentElement;
+  const scroller = end?.closest<HTMLElement>('main.app-scroller');
+  const plane = scroller?.querySelector<HTMLElement>('[data-page-plane]');
+  if (!end || !plane || !scroller) return;
+  const edge = trackPageEnd(scroller, plane, end);
+
+  let page: HTMLElement | null = null;
+  let pending = false;
+  let reserved: { node: HTMLElement; fill: boolean } | null = null;
+  const release = () => {
+    if (reserved) reserved.node.style.minHeight = '';
+    reserved = null;
+  };
+  const resize = () => {
+    // Only a viewport floor stays meaningful after reflow, not a measured list height.
+    if (reserved?.fill) reserved.node.style.minHeight = `${scroller.clientHeight}px`;
+    else release();
+  };
+
+  const update = (records: MutationRecord[] = []) => {
+    const current = plane.firstElementChild as HTMLElement | null;
+    const changed = current !== page;
+    const switched = records.some(
+      (record) => record.attributeName === 'data-tab-pane-active' || record.attributeName === 'data-tab-sizing',
+    );
+    const loading = !!current && hasPendingContent(current);
+    if (!changed && !switched && loading === pending) return;
+    if (changed || switched || !loading) release();
+    if (current && loading && edge.height > 0) {
+      // A short fallback must not pull the footer up through the still-visible snapshot.
+      // Carry only the painted part of the page across routes, never the old scroll range.
+      // A refresh of the same list can keep its full height to preserve the reading position.
+      const refresh = !changed && !pending && !switched && !plane.querySelector('[data-tab-pane-leaving]');
+      const floor = changed ? edge.visibleHeight : refresh ? edge.height : 0;
+      if (floor > 0) {
+        reserved = { node: current, fill: changed && floor === scroller.clientHeight };
+        current.style.minHeight = `${floor}px`;
+      }
+    }
+    pending = loading;
+    page = current;
+    edge.commit(changed ? 'page' : switched ? 'tabs' : undefined);
   };
   update();
   const observer = new MutationObserver(update);
-  observer.observe(page, {
+  observer.observe(plane, {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['data-page-loading', 'data-tab-pane-active'],
+    attributeFilter: PAGE_LOADING_ATTRIBUTES,
   });
+  window.addEventListener('resize', resize);
   return () => {
+    window.removeEventListener('resize', resize);
     observer.disconnect();
-    unregister();
+    edge.disconnect();
+    release();
   };
 }

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 64" preserveAspectRatio="none">
+  <!-- The far bank, snow-capped peak and foreground use separate ink weights. -->
+  <defs>
+    <path id="spruce" d="M0 0Q-1.4 5.7-6.3 11l3.3-.4q-1.3 4.7-6 8.4l4-.5q-2.6 5-7 8.5 12 3.2 24 0-4.4-3.5-7-8.5l4 .5q-4.7-3.7-6-8.4l3.3.4Q1.4 5.7 0 0Z"/>
+  </defs>
+
+  <!-- Print the mountain opaque inside the wash, so the far bank cannot show through it. -->
+  <g opacity=".49">
+    <path opacity=".45" d="M0 64C105 60 184 30 247 30Q287 30 361 44V64Z"/>
+    <path opacity=".44" d="M0 64C115 64 160 48 232 45Q258 44 310 54V64Z"/>
+    <path d="M153 64C219 64 329 55 414 29L451 15Q458 12 465 15L543 43Q587 57 727 64Z"/>
+  </g>
+  <path opacity=".95" d="M414 29 451 15Q458 12 465 15L504 29 485 26 476 29 457 22 445 27 438 25Z"/>
+
+  <path d="M0 64C80 64 97 52 156 52S257 64 333 64ZM382 64Q438 64 541 54C637 46 661 64 760 64Z"/>
+  <use href="#spruce" transform="translate(119 38) scale(0.59)"/>
+  <use href="#spruce" transform="translate(139 21) scale(1.18)"/>
+  <use href="#spruce" transform="translate(162 29) scale(0.97)"/>
+  <use href="#spruce" transform="translate(180 41) scale(0.54)"/>
+  <g opacity=".65">
+    <use href="#spruce" transform="translate(593 38) scale(0.64)"/>
+    <use href="#spruce" transform="translate(608 32) scale(0.9)"/>
+  </g>
+</svg>

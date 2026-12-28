@@ -1,8 +1,15 @@
 /** The shell's pure contracts: masonry placement, the home pill's history model, the tab strip's motion, the maintenance read. */
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import { flush, plain } from '../helpers/env.mjs';
-import { createTsLoader, loadTsModule } from '../helpers/vmLoader.mjs';
+import {
+  createReactHarness,
+  createTsLoader,
+  findAllElements,
+  findElement,
+  loadTsModule,
+} from '../helpers/vmLoader.mjs';
 
 const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
 
@@ -214,23 +221,32 @@ function fakeBrowser(entries, index) {
     get search() {
       return new URL(list[index].url, origin).search;
     },
+    get hash() {
+      return new URL(list[index].url, origin).hash;
+    },
   };
   const history = {
+    get state() {
+      return list[index].state;
+    },
     get length() {
       return list.length;
     },
-    pushState(_state, _title, url) {
+    pushState(state, _title, url = list[index].url) {
       calls.push(['push', url]);
-      list.splice(index + 1, Infinity, { url });
+      list.splice(index + 1, Infinity, { url, state });
       index += 1;
     },
-    replaceState(_state, _title, url) {
+    replaceState(state, _title, url = list[index].url) {
       calls.push(['replace', url]);
-      list[index] = { url };
+      list[index] = { url, state };
     },
     back() {
       calls.push(['back']);
-      index -= 1;
+      this.go(-1);
+    },
+    go(delta) {
+      index += delta;
       setImmediate(() => (listeners.get('popstate') ?? []).forEach((fn) => fn()));
     },
   };
@@ -239,7 +255,7 @@ function fakeBrowser(entries, index) {
     history,
     navigation: {
       get currentEntry() {
-        return { url: new URL(list[index].url, origin).href, index };
+        return { url: new URL(list[index].url, origin).href, index, key: `entry:${index}` };
       },
       entries: () => list.map((entry, i) => ({ url: new URL(entry.url, origin).href, index: i })),
     },
@@ -276,6 +292,102 @@ function loadHomeTabs(browser) {
     jsx: false,
   })('lib/homeTabs.ts');
 }
+
+test('session pagination restores the visited page and its filters without putting private state into history', async () => {
+  const browser = fakeBrowser(['/history'], 0);
+  const { window } = browser;
+  delete window.navigation;
+  const hooks = createReactHarness();
+  const loadPage = createTsLoader({ overrides: hooks.dependencies, globals: { window } });
+  const { usePageState, useScreenPage, clearScreenState } = loadPage('lib/screenState.ts');
+  const { currentPageRun } = loadPage('lib/pageHistory.ts');
+  const render = async () => {
+    const result = hooks.render(() => {
+      const [date, setDate] = usePageState('history:date', '');
+      return { ...useScreenPage('history:page', 'private-owner'), date, setDate };
+    });
+    await hooks.effects();
+    return result;
+  };
+  const visit = async (delta) => {
+    window.history.go(delta);
+    await flush();
+    return render();
+  };
+  const first = await render();
+  first.setDate('2026-01-01');
+  (await render()).turnPage(4);
+  const fourth = await render();
+  assert.equal(fourth.page, 4);
+  fourth.turnPage(4);
+  fourth.turnPage(0);
+  assert.equal(window.history.length, 2);
+  assert.equal(browser.url(), '/history');
+  assert.doesNotMatch(JSON.stringify(window.history.state), /private-owner|2026-01-01/);
+  fourth.turnPage(2);
+  const second = await render();
+  second.setDate('2026-02-02');
+  second.setPage(1);
+  await render();
+  assert.equal(window.history.length, 3, 'internal adjustments do not push');
+  const back = await visit(-1);
+  assert.equal(back.page, 4);
+  assert.equal(back.date, '2026-01-01');
+  assert.equal(currentPageRun().depth, 1);
+  const forward = await visit(1);
+  assert.equal(forward.page, 1);
+  assert.equal(forward.date, '2026-02-02');
+  assert.equal((await visit(-2)).page, 1);
+  assert.equal(currentPageRun().depth, 0);
+  hooks.dispose();
+  clearScreenState();
+  const signedOut = await visit(1);
+  assert.equal(signedOut.page, 1);
+  assert.equal(signedOut.date, '');
+  hooks.dispose();
+});
+
+test('leaving a deleted thread skips its reply turns but never jumps to an unverified origin', () => {
+  for (const origin of ['in-app', 'cold', 'unknown']) {
+    const urls = origin === 'cold' ? ['/forum/5'] : ['/?tab=forum', '/forum/5'];
+    const browser = fakeBrowser(urls, urls.length - 1);
+    if (origin === 'unknown') delete browser.window.navigation;
+    const replaced = [];
+    const router = { back: () => browser.window.history.back(), replace: (...args) => replaced.push(args) };
+    const loadPage = createTsLoader({
+      globals: { window: browser.window },
+      overrides: { react: { useCallback: (fn) => fn }, 'next/navigation': { useRouter: () => router } },
+    });
+    const { writePageUrl } = loadPage('lib/pageHistory.ts');
+    const { useBackOrParent } = loadPage('lib/backNavigation.ts');
+    writePageUrl('/forum/5', 4, 'push');
+    writePageUrl('/forum/5', 2, 'push');
+    useBackOrParent('/?tab=forum')();
+    assert.equal(browser.url(), '/forum/5?page=4', 'ordinary Back is one turn');
+    browser.window.history.go(1);
+    useBackOrParent('/?tab=forum', { skipPageTurns: true })();
+    if (origin === 'in-app') {
+      assert.equal(browser.url(), '/?tab=forum');
+      assert.equal(replaced.length, 0);
+    } else {
+      assert.deepEqual(plain(replaced), [['/?tab=forum', { scroll: false }]]);
+    }
+  }
+});
+
+test('page URLs keep unrelated parameters, ignore background writes and correct in place', () => {
+  const { window, calls, url } = fakeBrowser(['/?view=discussed&keep=yes'], 0);
+  const { writePageUrl } = createTsLoader({ globals: { window } })('lib/pageHistory.ts');
+  writePageUrl('/', 3, 'push', { view: 'discussed' });
+  writePageUrl('/', 3, 'push');
+  writePageUrl('/favorites/folder/1', 7, 'push');
+  writePageUrl('/', 1, 'replace', { view: null });
+  assert.deepEqual(calls, [
+    ['push', '/?view=discussed&keep=yes&page=3'],
+    ['replace', '/?keep=yes'],
+  ]);
+  assert.equal(url(), '/?keep=yes');
+});
 
 test('the home pill pushes 论坛 once and goes back to 图库, never accumulating entries', async () => {
   const browser = fakeBrowser(['/settings', '/'], 1);
@@ -722,7 +834,7 @@ test('leanPlan ignores zero-height sticky slots while still descending through d
 
   const { leanPlan } = load(
     'lib/motion/tabGeometry.ts',
-    { '@/lib/tabStrip': strip },
+    { '@/lib/tabStrip': strip, '@/lib/tabPaneVisibility': load('lib/tabPaneVisibility.ts') },
     { HTMLElement: FakeElement, getComputedStyle: (el) => el.style },
   );
   const plan = leanPlan(pane, 64, 844, 0, 120);
@@ -762,7 +874,7 @@ function bootstrapPayload(maintenance = { maintenance_mode: false, maintenance_m
   };
 }
 
-function loadBootstrap({ respond, env = {}, cookie } = {}) {
+function loadBootstrap({ respond, env = {}, cookie, readForcedMediaMethod = () => null } = {}) {
   const requests = [];
   const fetch = async (url, init) => {
     requests.push({ url, revalidate: init?.next?.revalidate, hasSignal: Boolean(init?.signal) });
@@ -780,6 +892,7 @@ function loadBootstrap({ respond, env = {}, cookie } = {}) {
         }),
       },
       '@/lib/constants': { SITE_STATUS_CACHE_TAG: 'site-status' },
+      '@/lib/mediaQuota.server': { readForcedMediaMethod },
       '@/lib/serverMemo': { cacheSeconds: (s) => s },
       '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
       '@/lib/blockFilters': blockFilters,
@@ -810,6 +923,85 @@ test('the bootstrap read reports the maintenance switch and the trimmed message'
   );
   assert.equal(requests[0].revalidate, 30);
   assert.ok(requests[0].hasSignal, 'bounded by a timeout');
+});
+
+test('SSR reads only the local method, and only while the Rust switch is on', async () => {
+  const payload = bootstrapPayload();
+  const policy = payload.routing_policy.policy;
+  policy.forced_media_method = 'worker';
+  let reads = 0;
+  let selected = 'relay';
+  const { readSiteBootstrap, requests } = loadBootstrap({
+    respond: () => json(payload),
+    readForcedMediaMethod: () => {
+      reads++;
+      return selected;
+    },
+  });
+  assert.equal((await readSiteBootstrap()).routePolicy.forcedMediaMethod, null);
+  assert.equal(reads, 0);
+  policy.force_media_acceleration = true;
+  assert.equal((await readSiteBootstrap()).routePolicy.forcedMediaMethod, 'relay');
+  selected = null;
+  const { routePolicy } = await readSiteBootstrap();
+  assert.equal(routePolicy.forceMediaAcceleration, true);
+  assert.equal(routePolicy.forcedMediaMethod, null);
+  assert.equal(reads, 2);
+  assert.equal(requests.length, 3);
+});
+
+test('SSR preconnects only the effective external accelerator and seeds the same method', async () => {
+  const lib = createTsLoader({
+    globals: { process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'https://taiwan-media.invalid' } } },
+  });
+  const { COOKIE_KEYS } = lib('lib/constants');
+  const { mediaOrigin } = lib('lib/mediaRoute');
+  const routePolicy = { api: 'auto' };
+  const cookies = new Map();
+  const font = () => ({ variable: '' });
+  const { default: layout } = loadTsModule('app/layout.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...createReactHarness().dependencies,
+      'next/font/google': { Geist: font, Geist_Mono: font, Noto_Sans_SC: font },
+      'next/headers': { cookies: async () => cookies, headers: async () => new Headers() },
+      '@/components/SsrMediaProviders': { MediaSizeProvider: 'MediaSizeProvider' },
+      '@/lib/bootstrap.server': {
+        readSiteBootstrapOnce: async () => ({ routePolicy, maintenance: { active: false }, seasonalThemes: [] }),
+      },
+      '@/lib/constants': lib('lib/constants'),
+      '@/lib/mediaRoute': lib('lib/mediaRoute'),
+      '@/lib/mediaSize': lib('lib/mediaSize'),
+      '@/lib/sidebarMode': lib('lib/sidebarMode'),
+      '@/lib/motionPreferences': lib('lib/motionPreferences'),
+      '@/lib/generated/themeColors': lib('lib/generated/themeColors'),
+      '@/lib/skyPalette': lib('lib/skyPalette'),
+      '@/lib/seasonalThemes': lib('lib/seasonalThemes'),
+      '@/lib/paletteSpec': lib('lib/paletteSpec'),
+      '@/lib/route.server': lib('lib/route.server'),
+    },
+  });
+  for (const [forced, device, pin, expected] of [
+    [true, 'worker', 'relay', 'relay'],
+    [true, 'relay', 'worker', 'worker'],
+    [true, 'worker', 'taiwan', 'taiwan'],
+    [true, 'taiwan', null, 'taiwan'],
+    [true, 'relay', null, 'relay'],
+    [false, 'worker', 'relay', 'worker'],
+  ]) {
+    cookies.set(COOKIE_KEYS.mediaMethod, { value: device });
+    routePolicy.forceMediaAcceleration = forced;
+    routePolicy.forcedMediaMethod = pin;
+    const tree = await layout({});
+    const provider = findElement(tree, (el) => el.type === 'MediaSizeProvider');
+    assert.equal(provider.props.accelerated, forced);
+    assert.equal(provider.props.method, expected);
+    const links = findAllElements(tree, (el) => el.props?.rel === 'preconnect').map((el) => el.props.href);
+    assert.deepEqual(
+      links,
+      forced && expected !== 'relay' ? [mediaOrigin(false), mediaOrigin(true, expected)] : [mediaOrigin(false)],
+    );
+  }
 });
 
 test('the bootstrap read fails open', async () => {
@@ -1733,7 +1925,7 @@ test('mountWrappedScrollbar destroy preserves inner descendant focus when live b
   assert.equal(bodyFocusCalls, 0, 'never refocuses document.body during destroy');
 });
 
-test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-flow margins and .m3-row seams', () => {
+function createSnapshotHarness() {
   const DEFAULT_STYLE = {
     display: 'block',
     position: 'static',
@@ -1761,7 +1953,18 @@ test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-
     justifySelf: 'auto',
   };
 
-  function makeEl(tag, { rect = { left: 0, top: 0, width: 100, height: 40 }, style = {}, attrs = {}, cls = '' } = {}) {
+  function makeEl(
+    tag,
+    {
+      rect = { left: 0, top: 0, width: 100, height: 40 },
+      style = {},
+      attrs = {},
+      cls = '',
+      scrollTop = 0,
+      scrollHeight = rect.height,
+      clientHeight = rect.height,
+    } = {},
+  ) {
     const classSet = new Set(cls ? cls.split(/\s+/).filter(Boolean) : []);
     const attrMap = new Map(Object.entries(attrs));
     let rectReads = 0;
@@ -1769,7 +1972,9 @@ test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-
       nodeType: 1,
       tagName: tag.toUpperCase(),
       style: {},
-      scrollTop: 0,
+      scrollTop,
+      scrollHeight,
+      clientHeight,
       scrollLeft: 0,
       parentElement: null,
       children: [],
@@ -1821,6 +2026,10 @@ test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-
       hasAttribute: (name) => attrMap.has(name),
       setAttribute: (name, value) => attrMap.set(name, String(value)),
       removeAttribute: (name) => attrMap.delete(name),
+      closest: () => null,
+      addEventListener(type, listener) {
+        this[`on${type}`] = listener;
+      },
       append(...nodes) {
         for (const child of nodes) {
           child.parentElement = this;
@@ -1892,7 +2101,7 @@ test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-
         });
         copy.style = { ...this.style };
         if (deep) {
-          for (const child of this.children) copy.append(child.cloneNode(true));
+          for (const child of this.childNodes) copy.append(child.cloneNode(true));
         }
         return copy;
       },
@@ -1900,6 +2109,37 @@ test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-
     return el;
   }
 
+  const fakeDocument = {
+    createElement: (tag) => makeEl(tag),
+    createTreeWalker(root) {
+      const nodes = [root, ...root.getElementsByTagName('*')];
+      let index = 0;
+      return {
+        get currentNode() {
+          return nodes[index] ?? null;
+        },
+        nextNode() {
+          index += 1;
+          return nodes[index] ?? null;
+        },
+      };
+    },
+  };
+  const api = load(
+    'lib/pageSnapshot.ts',
+    {},
+    {
+      document: fakeDocument,
+      NodeFilter: { SHOW_ELEMENT: 1 },
+      getComputedStyle: (el) => el._computed,
+      HTMLElement: Object,
+    },
+  );
+  return { ...api, makeEl };
+}
+
+test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-flow margins and .m3-row seams', () => {
+  const { makeEl, captureVisualClone } = createSnapshotHarness();
   const host = makeEl('div', { rect: { left: 0, top: 76, width: 1000, height: 800 } });
   const source = makeEl('div', { rect: { left: 0, top: -600, width: 1000, height: 2000 } });
   const header = makeEl('div', { rect: { left: 0, top: -500, width: 1000, height: 600 } });
@@ -1952,33 +2192,6 @@ test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-
   panel.append(hiddenPane, activePane);
   source.append(header, panel);
 
-  const fakeDocument = {
-    createElement: (tag) => makeEl(tag),
-    createTreeWalker(root) {
-      const nodes = [root, ...root.getElementsByTagName('*')];
-      let index = 0;
-      return {
-        get currentNode() {
-          return nodes[index] ?? null;
-        },
-        nextNode() {
-          index += 1;
-          return nodes[index] ?? null;
-        },
-      };
-    },
-  };
-  const { captureVisualClone } = load(
-    'lib/pageSnapshot.ts',
-    {},
-    {
-      document: fakeDocument,
-      NodeFilter: { SHOW_ELEMENT: 1 },
-      getComputedStyle: (el) => el._computed,
-      HTMLElement: Object,
-    },
-  );
-
   const snapshot = captureVisualClone(source, host);
   assert.ok(snapshot);
   const [cloneHeader, clonePanel] = snapshot.node.children;
@@ -2001,13 +2214,179 @@ test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-
   assert.equal(survivingRow.getAttribute('data-forum-row'), 'comment:101');
 });
 
+test('captureVisualClone skips pruned descendants and preserves mixed content, media and offsets', () => {
+  const { captureVisualClone, makeEl, restoreSnapshotScroll } = createSnapshotHarness();
+  const host = makeEl('div');
+  const source = makeEl('section');
+  const prunedChild = () => {
+    const child = makeEl('img', { attrs: { src: 'never-load.jpg' } });
+    child.cloneNode = () => assert.fail('pruned descendants must never be cloned');
+    Object.defineProperty(child, 'scrollTop', { get: () => assert.fail('pruned descendants must not be measured') });
+    return child;
+  };
+  const panel = makeEl('div', { attrs: { 'data-tab-panel': '' } });
+  panel.append(
+    makeEl('div', { attrs: { 'data-tab-pane': 'hidden' }, style: { display: 'none' } }).append(prunedChild()),
+  );
+  const offscreen = makeEl('article', { rect: { left: 0, top: 500, width: 100, height: 25 } }).append(prunedChild());
+  const video = makeEl('video', { attrs: { src: 'movie.webm', poster: 'frame.jpg' } });
+  video.cloneNode = () => assert.fail('replace media without arming its sources');
+  const text = { nodeType: 3, textContent: 'before', cloneNode: () => ({ nodeType: 3, textContent: 'before' }) };
+  const icon = makeEl('svg').append(makeEl('path', { attrs: { id: 'path' } }));
+  const cloneIcon = icon.cloneNode.bind(icon);
+  icon.cloneNode = (deep) => {
+    assert.equal(deep, true, 'intact branches should be deep-cloned natively');
+    return cloneIcon(deep);
+  };
+  const image = makeEl('img', { attrs: { src: 'base.jpg', srcset: 'other.jpg 2x', sizes: '100vw' } });
+  Object.assign(image, { complete: true, naturalWidth: 100, currentSrc: 'decoded.jpg' });
+  const strip = makeEl('div', { attrs: { 'data-image-hero-id': '1' } }).append(image);
+  strip.scrollLeft = 27;
+  source.append(panel, offscreen, text, video, icon, strip);
+
+  const snapshot = captureVisualClone(source, host, { keepImages: true });
+  const [panelCopy, spacer, textCopy, videoBox, svg, scroller] = snapshot.node.childNodes;
+  assert.equal(panelCopy.firstElementChild.style.display, 'none');
+  assert.equal(spacer.style.height, '25px');
+  assert.equal(textCopy.textContent, 'before');
+  assert.notEqual(textCopy, text);
+  assert.equal(videoBox.tagName, 'DIV');
+  assert.equal(videoBox.style.height, '40px');
+  assert.equal(svg.firstElementChild.tagName, 'PATH');
+  assert.equal(svg.firstElementChild.hasAttribute('id'), false);
+  assert.equal(scroller.hasAttribute('data-image-hero-id'), false);
+  assert.equal(scroller.firstElementChild.getAttribute('src'), 'decoded.jpg');
+  assert.equal(scroller.firstElementChild.hasAttribute('srcset'), false);
+  assert.equal(scroller.firstElementChild.getAttribute('decoding'), 'sync');
+  restoreSnapshotScroll(snapshot);
+  assert.equal(scroller.scrollLeft, 27);
+});
+
+test('captureVisualClone disarms unfinished images except the requested loading mode', () => {
+  const { captureVisualClone, makeEl } = createSnapshotHarness();
+  const host = makeEl('div');
+  const lazy = makeEl('img', { attrs: { src: 'lazy.jpg', srcset: 'lazy.jpg 1x', sizes: '100vw' } });
+  lazy.loading = 'lazy';
+  const eager = makeEl('img', { attrs: { src: 'eager.jpg' } });
+  const rich = makeEl('img', { attrs: { src: 'pending.jpg', 'data-loading': '' } });
+  const source = makeEl('section').append(lazy, eager, rich);
+  const images = (options) => captureVisualClone(source, host, options).node.children;
+  for (const image of images()) {
+    for (const attr of ['src', 'srcset', 'sizes']) assert.equal(image.hasAttribute(attr), false);
+    assert.equal(image.style.visibility, 'hidden');
+  }
+  const [lazyCopy, eagerCopy] = images({ keepLoading: true });
+  assert.equal(lazyCopy.hasAttribute('src'), false);
+  assert.equal(eagerCopy.getAttribute('src'), 'eager.jpg');
+  const [cover, , richCopy] = images({ keepImages: true });
+  assert.equal(cover.getAttribute('loading'), 'eager');
+  assert.equal(richCopy.hasAttribute('src'), false);
+  cover.naturalWidth = 100;
+  cover.onload();
+  assert.equal(cover.style.visibility, 'visible');
+  assert.equal(lazy.getAttribute('src'), 'lazy.jpg', 'the source tree remains untouched');
+});
+
+test('a second navigation fades the painted arrival and releases the shared-axis press listener', () => {
+  const { captureVisualClone, makeEl, restoreSnapshotScroll } = createSnapshotHarness();
+  const source = makeEl('div', { style: { opacity: '0.42', visibility: 'visible' } });
+  Object.assign(source.style, { opacity: '0', visibility: 'hidden' });
+  const snapshot = captureVisualClone(source, makeEl('div'));
+  assert.equal(snapshot.node.style.visibility, 'visible');
+  assert.equal(snapshot.node.style.opacity, '0.42');
+
+  const frames = [];
+  const animate = (keyframes) => {
+    frames.push(keyframes);
+    return { finished: new Promise(() => {}), cancel() {} };
+  };
+  const page = Object.assign(new EventTarget(), { style: {}, animate });
+  Object.assign(snapshot.node, { dataset: {}, animate });
+  const layer = { appendChild() {} };
+  let start, stop, settle;
+  const { playRouteCrossFade } = load(
+    'lib/routeCrossFadePlay.ts',
+    {
+      '@/lib/motion/sharedAxis': {
+        playSharedAxis({ onSettle }) {
+          settle = onSettle;
+          return { finish: onSettle };
+        },
+      },
+      '@/lib/motionTokens': { HANDOFF_MS: 1, TRAVEL_PX: { standard: 16 } },
+      '@/lib/appearance': { motionTier: () => 'standard', scaledMs: (ms) => ms },
+      '@/lib/springTiming': { springTiming: () => ({}) },
+      '@/lib/appScroller': {},
+      '@/lib/pageTransit': { setRouteTransit() {}, takeRouteContainerExpectation: () => false },
+      '@/lib/routeCrossFade': {
+        arm(_, cleanup) {
+          stop = cleanup;
+        },
+        cancelRouteCrossFade() {
+          const cleanup = stop;
+          stop = null;
+          cleanup?.();
+        },
+        routeMove: () => ({ axis: 'y', direction: 1 }),
+        settleEntryAnimations() {},
+      },
+      '@/lib/pageSnapshot': { restoreSnapshotScroll },
+      '@/lib/tabStrip': {},
+      '@/lib/maskStyle': {},
+    },
+    {
+      document: { querySelector: (selector) => (selector === '[data-page-content]' ? page : null) },
+      requestAnimationFrame(callback) {
+        start = callback;
+        return 1;
+      },
+      cancelAnimationFrame() {},
+    },
+  );
+  playRouteCrossFade(layer, snapshot, '/', '/');
+  start();
+  assert.equal(frames[0][0].opacity, '0.42', 'the outgoing frame never jumps back to opaque');
+  playRouteCrossFade(layer, snapshot, '/', '/search');
+  assert.equal(getEventListeners(page, 'pointerdown').length, 1);
+  settle();
+  assert.equal(getEventListeners(page, 'pointerdown').length, 0);
+  assert.equal(page.style.visibility, '');
+});
+
+function loadScrollTo(globals) {
+  return load(
+    'lib/scrollTo.ts',
+    {
+      '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/appearance': { motionTier: () => 'off' },
+      '@/lib/tabStrip': { stripProgress: () => (t) => t, STRIP_LAUNCH: 0.5 },
+      '@/lib/utils': { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) },
+    },
+    globals,
+  );
+}
+
+test('top-aligned anchors clear sticky detail controls and respect an explicit offset', () => {
+  const scroller = {
+    scrollTop: 0,
+    scrollHeight: 2000,
+    clientHeight: 800,
+    getBoundingClientRect: () => ({ top: 100 }),
+  };
+  const target = { getBoundingClientRect: () => ({ top: 500 - scroller.scrollTop, height: 100 }) };
+  let scrollPaddingTop = '73px';
+  const { scrollAppToElement } = loadScrollTo({ getComputedStyle: () => ({ scrollPaddingTop }) });
+  scrollAppToElement(target, { scroller });
+  assert.equal(scroller.scrollTop, 400 - 73 - 8);
+  scrollAppToElement(target, { scroller, offset: 20 });
+  assert.equal(scroller.scrollTop, 400 - 20);
+  scrollPaddingTop = 'auto';
+  scrollAppToElement(target, { scroller });
+  assert.equal(scroller.scrollTop, 400 - 8);
+});
+
 test('comfortableAnchorOffset places short rows around the upper third, centers tall rows and clamps at minOffset', () => {
-  const { comfortableAnchorOffset } = load('lib/scrollTo.ts', {
-    '@/lib/appScroller': { getAppScroller: () => null },
-    '@/lib/appearance': { motionTier: () => 'standard', scaledMs: (ms) => ms },
-    '@/lib/tabStrip': { stripProgress: () => (t) => t, STRIP_LAUNCH: 0.5 },
-    '@/lib/utils': { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) },
-  });
+  const { comfortableAnchorOffset } = loadScrollTo();
   // Short row on desktop viewport (~760px): lands around 34% down (~258px), showing context above.
   assert.equal(comfortableAnchorOffset(96, 760), 258);
   // Medium-tall row (~320px): centered vertically (220px) so the full row stays in view.
@@ -2021,205 +2400,7 @@ test('comfortableAnchorOffset places short rows around the upper third, centers 
 });
 
 test('captureVisualClone prunes deep off-screen comment rows inside nested scrollers before gating MAX_CLONE_NODES', () => {
-  const DEFAULT_STYLE = {
-    display: 'block',
-    position: 'static',
-    float: 'none',
-    clear: 'none',
-    overflowX: 'visible',
-    overflowY: 'visible',
-    contain: 'none',
-    contentVisibility: 'visible',
-    opacity: '1',
-    containerType: 'normal',
-    containerName: 'none',
-    marginTop: '0px',
-    marginRight: '0px',
-    marginBottom: '0px',
-    marginLeft: '0px',
-    paddingTop: '0px',
-    paddingBottom: '0px',
-    borderTopWidth: '0px',
-    borderBottomWidth: '0px',
-    verticalAlign: 'baseline',
-    gridColumn: 'auto',
-    gridRow: 'auto',
-    alignSelf: 'auto',
-    justifySelf: 'auto',
-  };
-
-  function makeEl(
-    tag,
-    {
-      rect = { left: 0, top: 0, width: 390, height: 844 },
-      style = {},
-      attrs = {},
-      scrollTop = 0,
-      scrollHeight = rect.height,
-      clientHeight = rect.height,
-    } = {},
-  ) {
-    const classSet = new Set();
-    const attrMap = new Map(Object.entries(attrs));
-    let rectReads = 0;
-    const el = {
-      nodeType: 1,
-      tagName: tag.toUpperCase(),
-      style: {},
-      scrollTop,
-      scrollLeft: 0,
-      scrollHeight,
-      clientHeight,
-      parentElement: null,
-      children: [],
-      childNodes: [],
-      get firstChild() {
-        return this.childNodes[0] ?? null;
-      },
-      get lastChild() {
-        return this.childNodes.at(-1) ?? null;
-      },
-      get firstElementChild() {
-        return this.children[0] ?? null;
-      },
-      get lastElementChild() {
-        return this.children.at(-1) ?? null;
-      },
-      get nextSibling() {
-        const list = this.parentElement?.childNodes ?? [];
-        return list[list.indexOf(this) + 1] ?? null;
-      },
-      get previousSibling() {
-        const list = this.parentElement?.childNodes ?? [];
-        return list[list.indexOf(this) - 1] ?? null;
-      },
-      get nextElementSibling() {
-        const list = this.parentElement?.children ?? [];
-        return list[list.indexOf(this) + 1] ?? null;
-      },
-      get previousElementSibling() {
-        const list = this.parentElement?.children ?? [];
-        return list[list.indexOf(this) - 1] ?? null;
-      },
-      get className() {
-        return [...classSet].join(' ');
-      },
-      set className(value) {
-        classSet.clear();
-        for (const token of String(value).split(/\s+/).filter(Boolean)) classSet.add(token);
-      },
-      classList: {
-        contains: (name) => classSet.has(name),
-        add: (name) => classSet.add(name),
-        remove: (name) => classSet.delete(name),
-      },
-      get attributes() {
-        return [...attrMap.entries()].map(([name, value]) => ({ name, value }));
-      },
-      getAttribute: (name) => (attrMap.has(name) ? attrMap.get(name) : null),
-      hasAttribute: (name) => attrMap.has(name),
-      setAttribute: (name, value) => attrMap.set(name, String(value)),
-      removeAttribute: (name) => attrMap.delete(name),
-      append(...nodes) {
-        for (const child of nodes) {
-          child.parentElement = this;
-          this.childNodes.push(child);
-          if (child.nodeType === 1) this.children.push(child);
-        }
-        return this;
-      },
-      replaceWith(next) {
-        const parent = this.parentElement;
-        if (!parent) return;
-        next.parentElement = parent;
-        const ci = parent.children.indexOf(this);
-        if (ci >= 0) parent.children.splice(ci, 1, next);
-        const ni = parent.childNodes.indexOf(this);
-        if (ni >= 0) parent.childNodes.splice(ni, 1, next);
-        this.parentElement = null;
-      },
-      contains(target) {
-        let cur = target;
-        while (cur) {
-          if (cur === this) return true;
-          cur = cur.parentElement;
-        }
-        return false;
-      },
-      getBoundingClientRect() {
-        rectReads += 1;
-        return {
-          left: rect.left,
-          top: rect.top,
-          width: rect.width,
-          height: rect.height,
-          right: rect.left + rect.width,
-          bottom: rect.top + rect.height,
-        };
-      },
-      get rectReads() {
-        return rectReads;
-      },
-      _computed: { ...DEFAULT_STYLE, ...style },
-      getElementsByTagName(selector) {
-        const out = [];
-        const walk = (node) => {
-          for (const child of node.children) {
-            if (selector === '*' || child.tagName === selector.toUpperCase()) out.push(child);
-            walk(child);
-          }
-        };
-        walk(this);
-        return out;
-      },
-      querySelectorAll() {
-        return [];
-      },
-      cloneNode(deep) {
-        const copy = makeEl(this.tagName, {
-          rect,
-          style: this._computed,
-          attrs: Object.fromEntries(attrMap),
-          scrollTop: this.scrollTop,
-          scrollHeight: this.scrollHeight,
-          clientHeight: this.clientHeight,
-        });
-        copy.style = { ...this.style };
-        if (deep) {
-          for (const child of this.children) copy.append(child.cloneNode(true));
-        }
-        return copy;
-      },
-    };
-    return el;
-  }
-
-  const fakeDocument = {
-    createElement: (tag) => makeEl(tag),
-    createTreeWalker(root) {
-      const nodes = [root, ...root.getElementsByTagName('*')];
-      let index = 0;
-      return {
-        get currentNode() {
-          return nodes[index] ?? null;
-        },
-        nextNode() {
-          index += 1;
-          return nodes[index] ?? null;
-        },
-      };
-    },
-  };
-  const { captureVisualClone } = load(
-    'lib/pageSnapshot.ts',
-    {},
-    {
-      document: fakeDocument,
-      NodeFilter: { SHOW_ELEMENT: 1 },
-      getComputedStyle: (el) => el._computed,
-      HTMLElement: Object,
-    },
-  );
+  const { captureVisualClone, makeEl, restoreSnapshotScroll } = createSnapshotHarness();
 
   // Mirror `<section data-image-detail-overlay>` nesting: 13 wrappers down to comment list,
   // with an inner scroll viewport at depth 4 (`scrollHeight > clientHeight`) wrapped by
@@ -2262,6 +2443,11 @@ test('captureVisualClone prunes deep off-screen comment rows inside nested scrol
 
   const snapshot = captureVisualClone(overlay, host);
   assert.ok(snapshot, 'deep off-screen comments must be pruned so the exit clone succeeds');
+  assert.equal(snapshot.scroll.length, 1, 'the nested viewport is the only scroller');
+  const viewport = snapshot.scroll[0].node;
+  assert.equal(viewport.scrollTop, 0);
+  restoreSnapshotScroll(snapshot);
+  assert.equal(viewport.scrollTop, 2400);
   const surviving = snapshot.node.getElementsByTagName('*');
   assert.ok(surviving.length < 1000, `expected pruned clone < 1000 nodes, got ${surviving.length}`);
   assert.equal(

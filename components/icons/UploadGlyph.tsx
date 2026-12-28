@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
-import { clamp01 } from '@/lib/utils';
+import { HANDOFF_MS } from '@/lib/motionTokens';
+import { SPRINGS, SPRING_MS, springEase } from '@/lib/spring';
+import { createGlyphClock } from './glyphClock';
+import { outsideCircle } from './useRadialGlyph';
 import { SvgIcon, type IconProps } from './SvgIcon';
 import { useGlyphTrigger } from './rowGlyph';
 import { useSolidStyle } from './useSolidStyle';
@@ -23,27 +23,17 @@ const ARROW = 'M8 13h2.55v3h2.9v-3H16l-4-4z';
 const ARROW_PIVOT = { x: 12, y: 13 };
 /** The filled glyph draws the arrow larger; this is that size, as a scale about the pivot. */
 const FILLED_SCALE = 1.25;
-/** Far enough up to leave the cloud's top, and far enough down to come back in under its floor. */
-const FLY_OUT = 14;
-const FLY_BACK = 14;
+// One cloud-height apart: the outgoing tail clears the top as the new arrow enters.
+const PITCH = 16;
+const rise = springEase(SPRINGS.fastSpatial);
+const fillEase = springEase(SPRINGS.defaultSpatial);
 
 /** The fill's circle: it opens from the middle of the cloud's floor. */
 const FILL = { x: 12, y: 20, radius: 17 };
 
-/** How far into the flight out the arrow comes back, as a fraction of that move's duration. The
- *  arrow is out of the cloud by a quarter of it, so the return does not wait out the spring's tail. */
-const FOLLOW_OVERLAP = 0.6;
-
 /** The arrow's transform for a travel and a size. */
 function arrowPose(offset: number, scale: number) {
   return `translate(0 ${offset.toFixed(3)}) translate(${ARROW_PIVOT.x} ${ARROW_PIVOT.y}) scale(${scale.toFixed(4)}) translate(${-ARROW_PIVOT.x} ${-ARROW_PIVOT.y})`;
-}
-
-/** What the fill has not reached, as an even-odd path: the whole box minus the fill's circle. */
-function hollowPath(radius: number) {
-  const r = radius.toFixed(3);
-  const span = (radius * 2).toFixed(3);
-  return `M0 0h24v24H0zM${(FILL.x - radius).toFixed(3)} ${FILL.y}a${r} ${r} 0 1 0 ${span} 0a${r} ${r} 0 1 0 -${span} 0z`;
 }
 
 /**
@@ -60,157 +50,87 @@ function hollowPath(radius: number) {
  * takes its row's style as it is.
  */
 export function UploadGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
-  const ink = useRef<SVGPathElement>(null);
-  const hole = useRef<SVGPathElement>(null);
+  const arrow = useRef<SVGPathElement>(null);
   const fill = useRef<SVGCircleElement>(null);
   const hollow = useRef<SVGPathElement>(null);
-  const outlined = useRef<SVGGElement>(null);
-  const solidLayer = useRef<SVGGElement>(null);
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const filling = useRef(false);
+  const arrowId = `upload-path-${id}`;
   const strikeRef = useRef<() => void>(() => {});
-  const { solid, solidNow, wanted, begin, markSolid, settle } = useSolidStyle(
+  const { outlined, solidLayer, solid, solidNow, begin, markSolid, settle } = useSolidStyle(
     filled,
-    outlined,
-    solidLayer,
-    (open) => hollow.current?.setAttribute('d', hollowPath(open ? 0 : FILL.radius)),
+    () => fill.current?.setAttribute('r', '0'),
+    (open) => hollow.current?.setAttribute('d', outsideCircle(FILL, open ? 0 : FILL.radius)),
     /* The arrow is drawn larger in the filled glyph, so it comes back down with the fade rather
        than snapping when the markup takes the outline's pose. */
     (amount) => {
       const pose = arrowPose(0, 1 + (FILLED_SCALE - 1) * amount);
-      ink.current?.setAttribute('transform', pose);
-      hole.current?.setAttribute('transform', pose);
+      arrow.current?.setAttribute('transform', pose);
     },
   );
-  useGlyphTrigger(strikeRef, ink);
+  useGlyphTrigger(strikeRef, arrow);
 
   useEffect(() => {
-    const inkNode = ink.current;
-    const holeNode = hole.current;
+    const arrowNode = arrow.current;
     const fillNode = fill.current;
     const hollowNode = hollow.current;
-    if (!inkNode || !holeNode || !fillNode || !hollowNode) return;
+    if (!arrowNode || !fillNode || !hollowNode) return;
 
+    const clock = createGlyphClock();
     let frame = 0;
-    let struckAt = 0;
-    let flyMs = 0;
-    let backAt = 0;
-    let backMs = 0;
-    let fly: (progress: number) => number = (progress) => progress;
-    let back: (progress: number) => number = (progress) => progress;
-    /* What the markup is showing: a solid cloud carries the larger arrow and a full spread. */
-    const solidDom = Number(fillNode.getAttribute('r')) > 0;
-    /* Where the arrow is and how large, and where this gesture started from. */
     let offset = 0;
+    let scale = 1;
+    let spread = 0;
     let from = 0;
-    let scale = solidDom ? FILLED_SCALE : 1;
-    let scaleFrom = scale;
-    /* How far the fill has spread, and where this gesture started. */
-    let spread = solidDom ? 1 : 0;
+    let to = PITCH;
+    let scaleFrom = 1;
     let spreadFrom = 0;
-    let fillAt = 0;
-    let fillMs = 0;
-    let fillEase: (progress: number) => number = (progress) => progress;
-    /* Whether this gesture ends on the solid glyph — it fills in, or it was solid already — which
-       is the size the arrow is drawn at once its return leg is over. */
-    let growing = solidDom;
-
-    const write = () => {
-      const pose = arrowPose(offset, scale);
-      inkNode.setAttribute('transform', pose);
-      holeNode.setAttribute('transform', pose);
-      fillNode.setAttribute('r', (FILL.radius * spread).toFixed(3));
-      hollowNode.setAttribute('d', hollowPath(FILL.radius * spread));
-    };
 
     const tick = (now: number) => {
-      frame = 0;
-      const elapsed = now - struckAt;
-      let running = false;
-      if (elapsed < backAt) {
-        /* Out through the cloud's top. */
-        const lead = fly(clamp01(elapsed / flyMs));
-        offset = from + (-FLY_OUT - from) * lead;
-        running = true;
-      } else if (elapsed < backAt + backMs) {
-        /* Back in under its floor, growing into the filled glyph's arrow. */
-        const follow = back(clamp01((elapsed - backAt) / backMs));
-        offset = FLY_BACK * (1 - follow);
-        scale = scaleFrom + (FILLED_SCALE - scaleFrom) * follow;
-        running = true;
-      } else {
-        offset = 0;
-        scale = growing || wanted.current ? FILLED_SCALE : 1;
-      }
-      if (filling.current) {
-        const progress = clamp01((now - fillAt) / fillMs);
-        spread = spreadFrom + (1 - spreadFrom) * fillEase(progress);
-        if (progress < 1) {
-          running = true;
-        } else {
-          filling.current = false;
-          markSolid();
-        }
-      }
-      if (running) {
-        write();
+      const elapsed = clock.read(now);
+      const travel = rise(elapsed / SPRING_MS.fastSpatial);
+      const fill = fillEase((elapsed - HANDOFF_MS) / SPRING_MS.defaultSpatial);
+      offset = (from + (to - from) * travel) % PITCH;
+      scale = scaleFrom + (FILLED_SCALE - scaleFrom) * fill;
+      spread = spreadFrom + (1 - spreadFrom) * fill;
+      arrowNode.setAttribute('transform', arrowPose(-offset, scale));
+      fillNode.setAttribute('r', (FILL.radius * spread).toFixed(3));
+      hollowNode.setAttribute('d', outsideCircle(FILL, FILL.radius * spread));
+      if (elapsed < HANDOFF_MS + SPRING_MS.defaultSpatial) {
         frame = requestAnimationFrame(tick);
         return;
       }
-      /* Everything is over: the glyph goes back to the pose its markup draws — the filled one where
-         the fill arrived — and the row's state, which may have changed while the gesture ran,
-         decides whether it stays: a solid the row has left fades out rather than cutting. */
-      offset = 0;
-      scale = growing || wanted.current ? FILLED_SCALE : 1;
-      spread = wanted.current || growing ? 1 : 0;
-      write();
+      frame = 0;
+      markSolid();
       settle();
     };
 
-    const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      begin();
-      fly = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
-      back = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
-      flyMs = scaledMs(SPRING_MS.fastSpatial, 'feedback');
-      backAt = flyMs * FOLLOW_OVERLAP;
-      backMs = scaledMs(SPRING_MS.fastSpatial, 'feedback');
-      /* An idle glyph is whatever its markup shows — the row may have changed style since the last
-         gesture — so the cached pose is only trusted while a gesture is still running. */
-      if (!frame) {
-        const solidDom = Number(fillNode.getAttribute('r')) > 0;
-        offset = 0;
-        scale = solidDom ? FILLED_SCALE : 1;
-        spread = solidDom ? 1 : 0;
-      }
-      from = offset;
-      scaleFrom = scale;
-      growing = spread < 1 || solidNow.current;
-      struckAt = performance.now();
-      /* The fill opens with the arrow's return, on `defaultSpatial`: quick enough to keep the
-         gesture short, slow enough to read as a spread. */
-      if (spread < 1) {
-        spreadFrom = spread;
-        fillEase = springEase(SHAPE_SPEC[shapeFor('defaultSpatial', 'feedback')]);
-        fillMs = scaledMs(SPRING_MS.defaultSpatial, 'feedback');
-        fillAt = struckAt + backAt;
-        filling.current = true;
-      }
+    strikeRef.current = () => {
+      if (!begin()) return;
+      from = frame ? offset : 0;
+      to = from >= PITCH * 0.75 ? 2 * PITCH : PITCH;
+      spreadFrom = frame ? spread : Number(solidNow.current);
+      scaleFrom = frame ? scale : solidNow.current ? FILLED_SCALE : 1;
+      clock.start(Boolean(frame));
       if (!frame) frame = requestAnimationFrame(tick);
     };
-
-    strikeRef.current = strike;
     return () => {
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [begin, markSolid, settle, solidNow, wanted]);
+  }, [begin, markSolid, settle, solidNow]);
 
-  const pose = solid ? arrowPose(0, FILLED_SCALE) : undefined;
+  // Scale the arrow itself, never the distance between copies. Both the ink and the
+  // cutout must wrap at exactly PITCH, even as the filled arrow grows by 25%.
+  const reel = (
+    <>
+      <use href={`#${arrowId}`} />
+      <use href={`#${arrowId}`} y={PITCH} />
+    </>
+  );
 
   return (
     <SvgIcon {...props}>
       <defs>
+        <path ref={arrow} id={arrowId} d={ARROW} transform={solid ? arrowPose(0, FILLED_SCALE) : undefined} />
         {/* The cloud itself: what the arrow may not leave. */}
         <clipPath id={`upload-glyph-cloud-${id}`}>
           <path d={CLOUD} />
@@ -219,19 +139,17 @@ export function UploadGlyph({ filled = false, ...props }: IconProps & { filled?:
           <circle ref={fill} cx={FILL.x} cy={FILL.y} r={solid ? FILL.radius : 0} />
         </clipPath>
         <clipPath id={`upload-glyph-hollow-${id}`}>
-          <path ref={hollow} clipRule="evenodd" d={hollowPath(solid ? FILL.radius : 0)} />
+          <path ref={hollow} clipRule="evenodd" d={outsideCircle(FILL, solid ? FILL.radius : 0)} />
         </clipPath>
         <mask id={`upload-glyph-arrow-${id}`} maskUnits="userSpaceOnUse" x={0} y={0} width={24} height={24}>
           <rect width={24} height={24} fill="#fff" />
-          <path ref={hole} d={ARROW} fill="#000" transform={pose} />
+          <g fill="#000">{reel}</g>
         </mask>
       </defs>
       <g ref={outlined}>
         <path d={CLOUD + HOLLOW} />
         <g clipPath={`url(#upload-glyph-cloud-${id})`}>
-          <g clipPath={`url(#upload-glyph-hollow-${id})`}>
-            <path ref={ink} d={ARROW} transform={pose} />
-          </g>
+          <g clipPath={`url(#upload-glyph-hollow-${id})`}>{reel}</g>
         </g>
       </g>
       <g ref={solidLayer}>

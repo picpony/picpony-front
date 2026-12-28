@@ -8,8 +8,7 @@ import { loadLottiePlayer } from '@/lib/lottieAssets';
 interface LogoProps {
   className?: string;
   /**
-   * Draws a white line, three device pixels thick, around the animated mark, the same width
-   * in every direction.
+   * Draws a uniform white line around the animated mark, one step thinner at 1080p and below.
    *
    * For the brand bar only: the colour wordmark's own hues sit close to the pink
    * fill and the letterforms lose their edges without it. Elsewhere the mark
@@ -108,7 +107,7 @@ export function warmIntro() {
  * between the three filters they build. */
 type KeylineRadii = Record<'1x' | '2x' | '3x', number>;
 
-/** The app bar's: three device pixels, so 3 / 1.5 / 1 CSS px at 1x, 2x and 3x alike. */
+/** The app bar defaults to three device pixels. The thin keyline uses the next smaller radius. */
 const KEYLINE_RADII: KeylineRadii = { '1x': 3, '2x': 1.5, '3x': 1 };
 
 /** The /about plate's: three CSS px at every density, so the three filters are one shape. That mark
@@ -140,8 +139,7 @@ export function logoKeylineStyle(id: string): CSSProperties {
  * chained on one another each would also copy the copy before it, and the sums of neighbouring
  * offsets reach far past the radius.
  *
- * Two marks use it and differ only in the two values it is built from: the app bar's three
- * device pixels of white, and the /about plate's `PLATE_KEYLINE_RADII` in the glass's body.
+ * The app bar uses white; the /about plate uses `PLATE_KEYLINE_RADII` in the glass's body.
  *
  * The `<svg>` is zero-sized and positioned, not `display: none` — a filter defined in a hidden
  * element is not found. It is rendered once per keyline, so its id comes from `useId` and is
@@ -348,6 +346,11 @@ export default function Logo({
     /* Standard only. The trace needs a ~40KB Brotli player and 27KB artwork with six layers of
        trim paths rasterised per frame — loaded strictly on hover/focus intent. */
     if (!interactive || motionTier('ambient') !== 'standard') return;
+    if (keyline) {
+      // Check the current display on entry, not the window size: a small window can still be on a 4K screen.
+      const shortEdge = Math.min(window.screen.width, window.screen.height);
+      hostRef.current?.toggleAttribute('data-thin-keyline', Math.round(shortEdge * window.devicePixelRatio) <= 1080);
+    }
     wantedRef.current = true;
     const loaded = animationRef.current;
     if (loaded?.kind === 'hover') {
@@ -371,7 +374,7 @@ export default function Logo({
       .catch(() => {
         hostRef.current?.removeAttribute('data-shown');
       });
-  }, [ensure, interactive]);
+  }, [ensure, interactive, keyline]);
 
   const onLeave = useCallback(() => {
     wantedRef.current = false;

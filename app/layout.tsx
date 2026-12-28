@@ -14,7 +14,13 @@ import SettingsSync from '@/components/SettingsSync';
 import TagSubscriptionSync from '@/components/subscriptions/TagSubscriptionSync';
 import VisitorTracker from '@/components/VisitorTracker';
 import { COOKIE_KEYS } from '@/lib/constants';
-import { parseDetailImageSize, parseDetailVideoSize, parseGalleryImageSize } from '@/lib/mediaSize';
+import {
+  parseDetailImageSize,
+  parseDetailVideoSize,
+  parseGalleryImageSize,
+  parseSlideshowImageSize,
+} from '@/lib/mediaSize';
+import { mediaOrigin, parseMediaMethod } from '@/lib/mediaRoute';
 import { parseSidebarMode } from '@/lib/sidebarMode';
 import {
   MOTION_SPEEDS,
@@ -297,9 +303,16 @@ export default async function RootLayout({
           .filter((tag) => tag.length > 0 && tag.length <= 64)
           .slice(0, 64);
 
+  const accelerated =
+    routePolicy.forceMediaAcceleration || cookieStore.get(COOKIE_KEYS.mediaAcceleration)?.value === 'true';
+  const mediaMethod =
+    routePolicy.forceMediaAcceleration && routePolicy.forcedMediaMethod
+      ? routePolicy.forcedMediaMethod
+      : parseMediaMethod(cookieStore.get(COOKIE_KEYS.mediaMethod)?.value);
   const mediaSizes = {
     gallery: parseGalleryImageSize(cookieStore.get(COOKIE_KEYS.galleryImageSize)?.value),
     detail: parseDetailImageSize(cookieStore.get(COOKIE_KEYS.detailImageSize)?.value),
+    slideshow: parseSlideshowImageSize(cookieStore.get(COOKIE_KEYS.slideshowImageSize)?.value),
     detailVideo: parseDetailVideoSize(cookieStore.get(COOKIE_KEYS.detailVideoSize)?.value),
   };
   const motion = MOTION_TIERS.includes(motionCookie ?? '') ? motionCookie! : 'standard';
@@ -394,28 +407,18 @@ export default async function RootLayout({
                 : builtIn[effectiveDarkMode ? 'dark' : 'light'].primary
           }
         />
-        {/* Warm the Derpibooru CDN host while the HTML parses. **No `crossOrigin`**: every
-            picture here is a plain no-cors `<img>`, a credentialed request, and a connection
-            opened in anonymous mode is a different pool that such a request cannot reuse — the
-            attribute made the preconnect a socket nothing used. (The optimizer's own fetches are
-            the server's, which no browser hint can warm.)
-
-            No font host — `next/font/google` downloads faces at build time and serves them
-            from this origin, so neither `fonts.googleapis.com` nor `fonts.gstatic.com` is
-            ever contacted; a preconnect to either would open a socket to an unused host. */}
-        <link rel="preconnect" href="https://derpicdn.net" />
+        {/* Previews and fallback share the direct connection. Hong Kong is already same-origin. */}
+        <link rel="preconnect" href={mediaOrigin(false)} />
+        {accelerated && mediaMethod !== 'relay' && <link rel="preconnect" href={mediaOrigin(true, mediaMethod)} />}
         {/* The no-JS floor for the motion preference: with scripting off the OS query is all
             there is. Keys on `data-motion='standard'` (not the attribute's absence) — the
             layout renders the attribute unconditionally, defaulting to `standard`, so a
             `:not([data-motion])` rule could never match. "The OS asks for less and nothing
             asks for even less than that." One blunt rule rather than a copy of the tier
             block: without JS there is no hero flight, shared axis or theme wipe to degrade,
-            so what is left to stop is the CSS. And no splash or held footer: there is no
-            mark to write on and no hold controller without a script, so holding the page or
-            footer back would hold it for nothing (also covers engines without `@media
-            (scripting: none)` such as Chrome 109–119). */}
+            so what is left to stop is the CSS. Without a script the splash cannot dismiss itself. */}
         <noscript>
-          <style>{`@media (prefers-reduced-motion: reduce){html[data-motion='standard'] *,html[data-motion='standard'] *::before,html[data-motion='standard'] *::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important;transition-delay:0ms!important}}.app-splash{display:none!important}.page-chrome[data-page-held]{opacity:1!important;visibility:visible!important}`}</style>
+          <style>{`@media (prefers-reduced-motion: reduce){html[data-motion='standard'] *,html[data-motion='standard'] *::before,html[data-motion='standard'] *::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important;transition-delay:0ms!important}}.app-splash{display:none!important}`}</style>
         </noscript>
         {/* `type` spelled out on both: something in the document (Next's SSR stream or, more
             likely, a script-management extension) hands the server HTML a
@@ -440,7 +443,7 @@ export default async function RootLayout({
           it to enter. */}
       <body className="h-full flex flex-col overflow-hidden">
         {entrance !== 'off' && entranceTier === 'standard' && !maintenanceLocked && <SplashScreen />}
-        <MediaSizeProvider value={mediaSizes}>
+        <MediaSizeProvider value={mediaSizes} accelerated={accelerated} method={mediaMethod}>
           <SpoilerTagsProvider value={spoilerTags}>
             <AuthProvider>
               {maintenanceLocked ? (

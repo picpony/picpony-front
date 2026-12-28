@@ -181,7 +181,9 @@ export default function ContactList({
         axis="y"
         enabled={rail}
         className="flex min-h-0 flex-1 flex-col"
-        viewportClassName={cn(rail && 'popover-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-2')}
+        viewportClassName={
+          rail ? 'popover-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-2' : 'min-h-48'
+        }
       >
         {rows}
       </ScrollArea>

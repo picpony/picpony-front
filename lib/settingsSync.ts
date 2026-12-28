@@ -314,9 +314,13 @@ export function spoilersBlockedBy(account: AccountRecord | null): 'signed-out' |
  * `SPOILERS_MIN_AGE`, and the developer filter needs a signed-in account with active developer
  * access, so a flag left behind by an earlier session can never let a signed-out visitor keep it.
  */
-function gatedContentFilter(value: string, account: AccountRecord | null): string {
+export function gatedContentFilter(
+  value: string,
+  account: AccountRecord | null,
+  developer = developerModeEnabled(),
+): string {
   if (value === 'spoilers' && spoilersBlockedBy(account) !== null) return 'safe';
-  if (value === 'developer' && (!account || !developerModeEnabled())) return 'safe';
+  if (value === 'developer' && (!account || !developer)) return 'safe';
   return value;
 }
 

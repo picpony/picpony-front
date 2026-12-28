@@ -43,8 +43,9 @@ export default function ModelCatalogField({
 
   const box = useCombobox({
     options,
-    open: open && !readOnly,
-    onOpenChange: (next) => setOpen(next && !readOnly),
+    disabled: readOnly,
+    open,
+    onOpenChange: setOpen,
     onSelect: (model) => {
       if (onPick) onPick(model);
       else onChange(model);
@@ -64,14 +65,15 @@ export default function ModelCatalogField({
   const trimmed = value.trim();
   const helper =
     catalog.length > 0
-      ? `已从供应商「${providerName}」加载 ${catalog.length} 个候选模型，可点选或直接输入`
+      ? `可从 ${catalog.length} 个候选模型中选择，也可直接输入`
       : providerName
-        ? `供应商「${providerName}」尚未拉取模型目录，可直接输入模型名称`
+        ? '暂无候选模型，请直接输入模型名称'
         : '请先选择所属供应商';
 
   return (
-    <div ref={anchorRef}>
+    <>
       <Input
+        shellRef={anchorRef}
         label="模型名称"
         value={value}
         readOnly={readOnly}
@@ -96,6 +98,7 @@ export default function ModelCatalogField({
         open={box.isOpen}
         onClose={() => setOpen(false)}
         anchorRef={anchorRef}
+        variant="field"
         maxHeight={288}
         estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
         {...box.listboxProps}
@@ -105,7 +108,7 @@ export default function ModelCatalogField({
           const isCurrent = trimmed === model;
           return (
             <div key={model} {...box.getOptionProps(index)} className={cn(ROW.className, box.optionClassName(index))}>
-              <span className="min-w-0 flex-1 truncate font-mono text-label-l text-on-surface">{model}</span>
+              <span className="min-w-0 flex-1 wrap-anywhere font-mono text-label-l text-on-surface">{model}</span>
               <span className="grid size-5 shrink-0 place-items-center" aria-hidden="true">
                 <CheckGlyph
                   weight="light"
@@ -116,6 +119,6 @@ export default function ModelCatalogField({
           );
         })}
       </Popover>
-    </div>
+    </>
   );
 }

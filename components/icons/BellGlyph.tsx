@@ -1,15 +1,8 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import { glyphMotion, motionScale, scaledMs } from '@/lib/appearance';
-import {
-  BELL_SPRING,
-  COMPONENT_SPRING_MS,
-  PROGRESS_SPRING,
-  springDuration,
-  springEase,
-  type SpringSpec,
-} from '@/lib/spring';
+import { createGlyphClock } from './glyphClock';
+import { BELL_SPRING, COMPONENT_SPRING_MS, PROGRESS_SPRING, springDuration, springEase } from '@/lib/spring';
 import { clamp01, cn } from '@/lib/utils';
 import { SvgIcon, type IconProps } from './SvgIcon';
 import { strikeSpeed, swingAt } from './impulseSpring';
@@ -65,15 +58,15 @@ const FILL = { x: 12, y: 9, radius: 15 };
 export function BellGlyph({ filled = true, className, ...props }: IconProps & { filled?: boolean }) {
   const bell = useRef<SVGGElement>(null);
   const clapper = useRef<SVGGElement>(null);
-  const outlined = useRef<SVGGElement>(null);
-  const solidLayer = useRef<SVGGElement>(null);
   const fill = useRef<SVGCircleElement>(null);
   /* Two of these can be on the page at once — the app bar's and the drawer's — so the clip takes
      an id of its own. */
   const clip = `bell-glyph-fill-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const filling = useRef(false);
   const strikeRef = useRef<() => void>(() => {});
-  const { solid, begin, markSolid, settle } = useSolidStyle(filled, outlined, solidLayer);
+  const { outlined, solidLayer, solid, begin, markSolid, settle } = useSolidStyle(filled, () =>
+    fill.current?.setAttribute('r', '0'),
+  );
   useGlyphTrigger(strikeRef, bell);
 
   useEffect(() => {
@@ -84,10 +77,9 @@ export function BellGlyph({ filled = true, className, ...props }: IconProps & { 
 
     /* One clock and one spring for both parts: they are struck together and differ only in how
        far they travel. */
-    let spec: SpringSpec = BELL_SPRING;
+    const spec = BELL_SPRING;
     let ring = 0;
-    let scale = 1;
-    let struckAt = 0;
+    const gesture = createGlyphClock();
     let frame = 0;
     const from = { bell: 0, clapper: 0 };
     const launch = { bell: 0, clapper: 0 };
@@ -95,7 +87,6 @@ export function BellGlyph({ filled = true, className, ...props }: IconProps & { 
     const pose = { bell: 0, clapper: 0 };
     /* The fill has a move of its own: it starts with the strike and is over long before the
        ring-down is. */
-    let fillAt = 0;
     let fillMs = 0;
     let fillFrom = 0;
     let fillEase: (progress: number) => number = (progress) => progress;
@@ -110,7 +101,8 @@ export function BellGlyph({ filled = true, className, ...props }: IconProps & { 
     const tick = (now: number) => {
       frame = 0;
       let running = false;
-      const seconds = (now - struckAt) / (1000 * scale);
+      const elapsed = gesture.read(now);
+      const seconds = elapsed / 1000;
       if (seconds < ring) {
         write(seconds);
         running = true;
@@ -122,7 +114,7 @@ export function BellGlyph({ filled = true, className, ...props }: IconProps & { 
         pose.clapper = 0;
       }
       if (filling.current) {
-        const progress = clamp01((now - fillAt) / fillMs);
+        const progress = clamp01(elapsed / fillMs);
         fillNode.setAttribute('r', (fillFrom + (FILL.radius - fillFrom) * fillEase(progress)).toFixed(3));
         if (progress < 1) {
           running = true;
@@ -141,17 +133,15 @@ export function BellGlyph({ filled = true, className, ...props }: IconProps & { 
     };
 
     const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      begin();
-      spec = BELL_SPRING;
+      if (!begin()) return;
       ring = springDuration(spec);
-      scale = motionScale('feedback');
       from.bell = pose.bell;
       from.clapper = pose.clapper;
-      launch.bell = strikeSpeed(spec, SWING.bell);
-      launch.clapper = strikeSpeed(spec, SWING.clapper);
-      struckAt = performance.now();
+      // Strike across the pivot if the bell is already out on its first swing.
+      const direction = pose.bell > SWING.bell / 2 ? -1 : 1;
+      launch.bell = direction * strikeSpeed(spec, SWING.bell);
+      launch.clapper = direction * strikeSpeed(spec, SWING.clapper);
+      gesture.start(Boolean(frame));
       /* An outlined bell fills as it rings; a solid one has nothing left to fill. The radius is a
          determinate value, and the spatial roles cross the silhouette in under 200ms — too fast to
          read as a spread — so the fill takes the spring that moves a meter. */
@@ -159,8 +149,7 @@ export function BellGlyph({ filled = true, className, ...props }: IconProps & { 
       if (radius < FILL.radius) {
         fillFrom = radius;
         fillEase = springEase(PROGRESS_SPRING);
-        fillMs = scaledMs(COMPONENT_SPRING_MS.progress, 'feedback');
-        fillAt = struckAt;
+        fillMs = COMPONENT_SPRING_MS.progress;
         filling.current = true;
       }
       if (!frame) frame = requestAnimationFrame(tick);

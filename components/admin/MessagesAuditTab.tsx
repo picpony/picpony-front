@@ -5,7 +5,7 @@ import { MdPublic, MdSearch } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import DataTable, { type Column } from '@/components/DataTable';
-import { Input } from '@/components/Input';
+import SearchInput from '@/components/SearchInput';
 import { formatDateTime } from '@/lib/format';
 import { readToken } from '@/lib/hooks';
 import { defineResource, SKIP, useResource } from '@/lib/resource';
@@ -99,7 +99,7 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
   });
   const rows = read.data?.rows ?? [];
   if (read.data && !read.isPrevious && !read.error) pages.learn(pages.page, read.data.next);
-  const listKey = useShownListKey(`${pageScope}\n${pages.page}`, read.isPrevious);
+  const shownPage = useShownListKey(String(pages.page), read.isPrevious);
 
   const ask = (userId?: number) => {
     if (readToken() !== token) return;
@@ -120,7 +120,7 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
   const scope = activeQuery ? (activeQuery.userId ? `用户 #${activeQuery.userId} 收发的私信` : '全站私信') : null;
 
   return (
-    <div className="@container space-y-6">
+    <div className="@container space-y-4">
       <SectionHeader
         section="messages"
         onRefresh={activeQuery ? read.refresh : undefined}
@@ -137,21 +137,20 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
           search();
         }}
       >
-        <Input
-          size="sm"
+        <SearchInput
           inputMode="numeric"
           autoComplete="off"
           aria-label="审计用户 ID"
-          placeholder="输入用户 ID，查看该用户收发的私信"
+          placeholder="输入用户 ID"
           value={draft}
           error={draftError ?? undefined}
-          fieldClassName="min-w-0 @lg:flex-1"
-          onChange={(event) => {
-            setDraft(event.target.value);
+          className="min-w-0 @lg:flex-1"
+          onChange={(value) => {
+            setDraft(value);
             setDraftError(null);
           }}
         />
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap justify-end gap-3">
           <Button type="submit" variant="filled" icon={<MdSearch />}>
             检索
           </Button>
@@ -171,15 +170,19 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
       </form>
       <AdminListAnchor>
         {scope && read.data !== undefined && (
-          <p className="text-body-m tabular-nums text-on-surface-variant">{`${scope}：第 ${pages.page} 页`}</p>
+          <p className="text-body-m tabular-nums text-on-surface-variant">{`${scope}：第 ${shownPage} 页`}</p>
         )}
         <DataTable<AuditMessage>
           columns={COLUMNS}
           rows={rows}
-          listKey={listKey}
+          listKey={`${pageScope}\n${shownPage}`}
           rowKey={(message) => message.id}
+          paging={read.isPrevious && read.isLoading}
           loading={activeQuery !== null && read.data === undefined && !read.error}
-          {...tableError('私信记录加载失败', read.error ? apiErrorMessage(read.error) : undefined)}
+          {...tableError(
+            read.isPrevious ? `私信记录第 ${pages.page} 页加载失败` : '私信记录加载失败',
+            read.error ? apiErrorMessage(read.error) : undefined,
+          )}
           onRetry={read.error && isRetryable(read.error) ? read.refresh : undefined}
           empty={activeQuery ? '没有找到相关的私信记录' : '输入用户 ID 检索，或查看全站私信'}
         />

@@ -1,12 +1,10 @@
 'use client';
 import Button from '@/components/Button';
-import Card from '@/components/Card';
+import AdminMetric from '../AdminMetric';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
 import * as api from '@/lib/api/adminCatalogTools';
 import ErrorRetry from '@/components/ErrorRetry';
-import Skeleton from '@/components/Skeleton';
-import { formatCount } from '@/lib/format';
 import type { AdminPanelProps } from '../registry';
 import { retryError, useAdminQuery } from '../queries';
 import { translationQuery } from '../sharedQueries';
@@ -34,7 +32,12 @@ export default function ImportToolsTab({ token }: AdminPanelProps) {
   const { confirmThen, confirmDialog } = useConfirm();
   return (
     <div className="@container space-y-6">
-      <SectionHeader section="data-import" onRefresh={translation.refresh} isLoading={translation.refreshing} />
+      <SectionHeader
+        section="data-import"
+        refreshLabel="刷新队列"
+        onRefresh={translation.refresh}
+        isLoading={translation.refreshing}
+      />
       {translation.error && (
         <ErrorRetry
           size="inline"
@@ -43,14 +46,9 @@ export default function ImportToolsTab({ token }: AdminPanelProps) {
         />
       )}
       {(counts || !translation.error) && (
-        <dl role="status" aria-label="翻译队列状态" className="grid grid-cols-2 gap-3 @md:grid-cols-4">
-          {QUEUE_METRICS.map(({ key, label }, index) => (
-            <Card key={key} variant="filled" padding="sm" className="space-y-1">
-              <dt className="text-body-s text-on-surface-variant">{label}</dt>
-              <dd className="text-title-l tabular-nums text-on-surface">
-                {counts ? formatCount(counts[key]) : <Skeleton className="h-7 w-16" delay={index * 40} />}
-              </dd>
-            </Card>
+        <dl role="status" aria-label="翻译队列状态" className="grid grid-cols-2 gap-3 @xl:grid-cols-4">
+          {QUEUE_METRICS.map(({ key, label }) => (
+            <AdminMetric key={key} label={label} value={counts?.[key]} />
           ))}
         </dl>
       )}

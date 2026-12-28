@@ -12,7 +12,7 @@ const virtual = {
   '@/lib/hero': `exports.isImageHeroTransitionRunning=()=>false;exports.waitForImageHeroTransition=()=>Promise.resolve();`,
   '@/lib/resources': `exports.sessionUser={read:({token})=>window.fixtureUser(token)};`,
   'react-icons/md': `const React=require('react');module.exports=new Proxy({}, {get:()=>props=>React.createElement('svg',props)});`,
-  'next/dynamic': `const React=require('react');module.exports=()=>props=>props.isOpen?React.createElement('button',{onClick:()=>props.onVerify('fixture-captcha')},'Pass captcha'):null;`,
+  'next/dynamic': `const React=require('react');module.exports=()=>props=>props.isOpen?React.createElement('button',{type:'button','data-mode':props.loginAccount?'auto':'slider',onClick:()=>props.onVerify('fixture-captcha')},'Pass captcha'):null;`,
   'next/navigation': `exports.useRouter=()=>({push:(...args)=>window.navigations.push(args)});`,
   './CaptchaModal': `module.exports=()=>null;`,
   './LottieIcon': `const React=require('react');module.exports=()=>{React.useEffect(()=>{window.authArtworkMounts+=1;},[]);return React.createElement('span',{'data-auth-artwork':''});};`,
@@ -37,7 +37,7 @@ import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {AuthProvider,useAuthModal} from '@/components/AuthModal';
-import {Input,Textarea} from '@/components/Input';
+import {Field,Input,Textarea} from '@/components/Input';
 import Select from '@/components/Select';
 import ProgressBar from '@/components/ProgressBar';
 import RichTextEditor from '@/components/RichTextEditor';
@@ -47,7 +47,7 @@ import {useConfirm,usePrompt} from '@/components/ConfirmDialog';
 import {writeUserInfo,clearUserInfo,readToken} from '@/lib/hooks';
 window.requests=[];window.toasts=[];window.editorChanges=[];window.navigations=[];
 window.authConsumerRenders=0;window.authArtworkMounts=0;
-window.fixtureRequest=(name,args)=>new Promise(resolve=>window.requests.push({name,args,resolve}));
+window.fixtureRequest=(name,args)=>new Promise((resolve,reject)=>window.requests.push({name,args,resolve,reject}));
 window.respond=(index,data)=>window.requests[index].resolve(data);
 window.fixtureUser=async()=>({kind:'ok',user:{username:'Fixture'}});
 window.changeSession=(token)=>token?writeUserInfo({token,username:token}):clearUserInfo(readToken());
@@ -68,6 +68,8 @@ function App(){
     <Input label="Fixture field" helper="Required format" aria-describedby="external-hint"/>
     <span id="external-hint">Additional hint</span>
     <Textarea label="Fixture textarea" error="Fixture validation error" count={{value:2,max:3}}/>
+    <Field error="Please choose a model"><Select value="" options={[]} onChange={()=>{}} label="Form selection"/></Field>
+    <Select value="b" label="Duplicate names" options={[{value:'a',label:'A · Daily',shortLabel:'Daily'},{value:'b',label:'B · Daily',shortLabel:'Daily'}]} onChange={()=>{}}/>
     <Select {...selection} onChange={value=>setSelection(prev=>({...prev,value}))} aria-label="Fixture selection"/>
     <ProgressBar value={NaN} label="Unknown progress"/><ProgressBar value={120} label="Bounded progress"/>
     <section id="editor-fixture">{editor.show&&<RichTextEditor key={editor.revision} value={editor.value} disabled={editor.disabled} placeholder="Fixture editor" onChange={value=>{window.editorChanges.push({value,callback:editor.callback});setEditor(prev=>({...prev,value}));}}/>}</section>

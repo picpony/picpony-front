@@ -115,9 +115,10 @@ export default function WealthTab({ token }: AdminPanelProps) {
   ];
 
   const keyword = query.trim();
+  const summary = read.data ? (keyword ? `找到 ${paged.total} 位用户` : `共 ${paged.total} 位用户`) : undefined;
   return (
-    <div className="space-y-6">
-      <SectionHeader section="wealth" onRefresh={read.refresh} isLoading={read.refreshing} />
+    <div className="space-y-4">
+      <SectionHeader section="wealth" subtitle={summary} onRefresh={read.refresh} isLoading={read.refreshing} />
       <SearchInput value={query} onChange={setQuery} placeholder="搜索用户 ID 或用户名…" />
       <AdminListAnchor>
         <DataTable<WealthUser>
@@ -134,7 +135,7 @@ export default function WealthTab({ token }: AdminPanelProps) {
           page={paged.page}
           totalPages={paged.totalPages}
           onPageChange={paged.setPage}
-          summary={read.data ? (keyword ? `找到 ${paged.total} 位用户` : `共 ${paged.total} 位用户`) : undefined}
+          summary={paged.totalPages > 1 ? summary : undefined}
         />
       </AdminListAnchor>
       {editing && (

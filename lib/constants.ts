@@ -78,12 +78,18 @@ export const LS_KEYS = {
   detailMobileSwipeStep: 'picpony_detail_mobile_swipe_step',
   /** 窄屏详情页顶部左右切换按钮: `false` hides narrow-screen step arrows and shifts the detail up; absent or `true` shows them. */
   detailMobileStepButtons: 'picpony_detail_mobile_step_buttons',
-  /** 瀑布流图片大小（仅本设备）: `small` / `medium`（默认） / `large`. */
+  /** 瀑布流图片大小（仅本设备）: `small` / `medium`（默认）. */
   galleryImageSize: 'picpony_gallery_image_size',
-  /** 详情页图片大小（仅本设备）: `medium` / `large`（默认） / `full`. */
+  /** 详情页图片大小（仅本设备）: `medium` / `large`（默认）. */
   detailImageSize: 'picpony_detail_image_size',
+  /** 幻灯片图片大小（仅本设备）: `medium` / `large`（默认）. */
+  slideshowImageSize: 'picpony_slideshow_image_size',
   /** 详情页视频大小（仅本设备）: `follow`（默认，跟随图片规格） / `medium` / `large` / `full`. */
   detailVideoSize: 'picpony_detail_video_size',
+  mediaAcceleration: 'picpony_media_acceleration',
+  mediaMethod: 'picpony_media_method',
+  /** 并行加载（仅本设备）：默认开启，关闭时记录 false。 */
+  parallelMedia: 'picpony_parallel_media',
   showUploads: 'picpony_show_uploads',
   showFaves: 'picpony_show_faves',
   showPosts: 'picpony_show_posts',
@@ -217,12 +223,16 @@ export const COOKIE_KEYS = {
    */
   browsing: 'browsing',
   homeSort: 'homeSort',
-  /** 瀑布流图片大小（仅本设备，SSR 首屏镜像）: `small` / `medium` / `large`. */
+  /** 瀑布流图片大小（仅本设备，SSR 首屏镜像）: `small` / `medium`. */
   galleryImageSize: 'galleryImageSize',
-  /** 详情页图片大小（仅本设备，SSR 首屏镜像）: `medium` / `large` / `full`. */
+  /** 详情页图片大小（仅本设备，SSR 首屏镜像）: `medium` / `large`. */
   detailImageSize: 'detailImageSize',
+  /** 幻灯片图片大小（仅本设备，SSR 首屏镜像）: `medium` / `large`. */
+  slideshowImageSize: 'slideshowImageSize',
   /** 详情页视频大小（仅本设备，SSR 首屏镜像）: `follow` / `medium` / `large` / `full`. */
   detailVideoSize: 'detailVideoSize',
+  mediaAcceleration: 'mediaAcceleration',
+  mediaMethod: 'mediaMethod',
   /**
    * `1` when the backend last said this device's session may use the site during
    * maintenance (`is_admin` on the status document, read with the session's token). The

@@ -336,6 +336,12 @@
     var(--ease-spring-fast-spatial);
 }
 
+/* A zero spring duration alone would jump straight to the lifted or squashed pose.
+   Keep hover ink and the hold countdown, but leave the artwork at rest. */
+:global(html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])) .expanded :is(.pose, .squash) {
+  transform: none;
+}
+
 .art {
   display: block;
   width: 100%;

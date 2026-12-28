@@ -967,6 +967,7 @@ LANDING = """() => { window.__landing = []; window.__landingOn = true; window.__
     window.__landing.push({ at:performance.now(), time:a?.currentTime, duration:a?.effect.getTiming().duration,
       state: document.documentElement.dataset.imageHeroState,
       flyer: rect(document.querySelector('.image-hero-flyer')),
+      canvas: rect(document.querySelector('.image-hero-flyer-image')),
       routed: rect(document.querySelector('[data-image-hero-surface-id] [data-image-hero-role="detail"]')),
       target: rect(document.querySelector('[data-image-hero-stage-target]')) }); };
   const tick = () => {
@@ -1005,6 +1006,155 @@ def wait_detail(page, image_id, timeout=4000):
         f"""() => document.querySelector('{DETAIL}')?.getAttribute('data-image-hero-id') === '{image_id}'
           && document.documentElement.dataset.imageHeroState === 'detail-idle'""", timeout=timeout)
     expect(page).to_have_url(BASE + f'/pic/{image_id}', timeout=timeout)
+
+
+def split_layout(page, label):
+    """Follow an aspect-ratio change with the pointer still on 下一张, including a native scroll jump."""
+    tab = page.context.new_page()
+    viewport = {'width': 1600, 'height': 900}
+    select_split = "document.documentElement.dataset.detailLayout='split'"
+
+    def wait_step(image_id):
+        wait_detail(tab, image_id)
+        tab.wait_for_function("() => !document.querySelector('[data-image-detail-stepping]')")
+
+    def geometry():
+        return tab.locator('.image-detail-shell').evaluate("""shell => {
+          const box = element => {
+            const {x, y, width, height} = element.getBoundingClientRect();
+            return [x, y, width, height];
+          };
+          const get = selector => box(shell.querySelector(selector));
+          const step = document.querySelector('[data-image-detail-step]');
+          return {
+            frame: box(shell), media: get('[data-image-detail-media]'), header: get('.image-detail-header'),
+            meta: get('.image-detail-header-rows'), body: get('.image-detail-body-inner'), step: step && box(step),
+            overflow: shell.scrollWidth - shell.clientWidth, grid: getComputedStyle(shell).display === 'grid'
+          };
+        }""")
+
+    def check_alignment(g):
+        assert g['grid'] and not g['overflow'] and g['step'], g
+        sx, sy, sw, sh = g['step']
+        hx, hy, _, hh = g['header']
+        mx, my, mw, mh = g['meta']
+        body_x, _, body_width, _ = g['body']
+        assert hx < sx and hy <= sy and sy + sh <= hy + hh, g
+        assert abs(sy + sh / 2 - my - mh / 2) < .5, g
+        assert abs(mx - body_x) < .5 and sx - (mx + mw) >= 16 - .5, g
+        assert abs(sx + sw - body_x - body_width) < .5, g
+        left_gap = g['media'][0] - g['frame'][0]
+        right_gap = hx - (g['media'][0] + g['media'][2])
+        assert abs(left_gap - right_gap) < .5, g
+
+    try:
+        tab.set_viewport_size(viewport)
+        fresh_profile(tab)
+        tab.evaluate(select_split)
+        tab.evaluate(LANDING)
+        open_image(tab)
+        flights = [f for f in tab.evaluate('window.__landingOn=false;window.__landing') if f['flyer']]
+        first = geometry()
+        assert flights and within(flights[-1]['flyer'], flights[-1]['target']), flights[-1:]
+        assert within(flights[-1]['target'], first['media']), first
+        next_button = tab.get_by_role('button', name='下一张').bounding_box()
+        pointer = (next_button['x'] + next_button['width'] / 2, next_button['y'] + next_button['height'] / 2)
+        check_alignment(first)
+        widths = [first['header'][2]]
+        for image_id in (3001, 3002, 3003):
+            tab.mouse.click(*pointer)
+            wait_step(image_id)
+            current = geometry()
+            check_alignment(current)
+            assert within(current['step'], first['step']), (first, current)
+            widths.append(current['header'][2])
+        # At a 1288px frame wide pictures hit the floor, square ones fit by height,
+        # and the narrow portrait reaches the upper bound.
+        assert widths[0] == widths[2] == 473 and widths[3] == 595, widths
+        assert widths[0] < widths[1] < widths[3], widths
+        # A late description above the tags must not cause a corrective scroll that
+        # interrupts the wheel stream inherited from the Stage.
+        offsets = tab.get_by_role('heading', name='标签', exact=True).first.evaluate("""async heading => {
+          const scroll = heading.closest('.image-detail-overlay-scroll');
+          const description = document.createElement('div');
+          const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          heading.closest('.image-detail-body-inner').prepend(description);
+          heading.scrollIntoView({block:'start'});
+          await paint();
+          const header = scroll.querySelector('.image-detail-header');
+          const gap = heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+          const before = scroll.scrollTop;
+          description.style.height = '64px';
+          await paint();
+          const after = scroll.scrollTop;
+          description.remove();
+          return {gap, before, after};
+        }""")
+        assert abs(offsets['gap']) <= .5, offsets
+        assert offsets['before'] > 0 and offsets['before'] == offsets['after'], offsets
+        scrolled = geometry()
+        assert scrolled['body'][1] < current['body'][1], scrolled
+        for key in ('media', 'header', 'step'):
+            assert within(scrolled[key], current[key]), (key, current, scrolled)
+        tab.set_viewport_size({'width': 1920, 'height': 900})
+        assert geometry()['header'][2] == 672
+        # At the 56rem threshold the text can slide behind the stationary buttons during
+        # a swipe. Check the actual drag, both the reserved area and the hit target.
+        tab.set_viewport_size({'width': 1208, 'height': 768})
+        narrow = geometry()
+        assert narrow['frame'][2] == 896 and narrow['header'][2] == 424, narrow
+        check_alignment(narrow)
+        x, y, w, h = narrow['media']
+        held = touch_swipe(tab, tab.context.new_cdp_session(tab), x + w / 4, y + h / 2, 180, hold="""() => {
+          const slot = document.querySelector('.os-detail-slot');
+          const {x, y} = document.querySelector('[data-image-detail-step]').getBoundingClientRect();
+          const cover = getComputedStyle(slot, '::after');
+          const left = slot.getBoundingClientRect().right - parseFloat(cover.width);
+          const hit = document.elementFromPoint(x + 20, y + 20).closest('button')?.getAttribute('aria-label');
+          return {x, y, left, hit};
+        }""")
+        assert within([held['x'], held['y']], narrow['step'][:2]) and held['hit'] == '上一张', held
+        assert held['left'] is not None and held['left'] < held['x'], held
+        wait_step(3002)
+        assert within(geometry()['step'], narrow['step']), narrow
+        tab.set_viewport_size({'width': 1207, 'height': 768})
+        assert not geometry()['grid']
+
+        tab.set_viewport_size(viewport)
+        tab.goto(BASE + '/pic/3000', wait_until='networkidle')
+        expect(tab.locator('[data-image-hero-role="detail"]')).to_be_visible()
+        tab.evaluate(select_split)
+        direct = geometry()
+        assert direct['step'] is None and direct['grid'], direct
+        for key in ('header', 'media'):
+            assert within(first[key], direct[key]), (key, first, direct)
+
+        # At 56rem only a list has arrows. Measure the armed Stage before activation
+        # replaces the previous sequence, then compare the routed byline and date.
+        tab.set_viewport_size({'width': 1208, 'height': 768})
+        tab.goto(BASE + '/', wait_until='networkidle')
+        tab.evaluate(select_split)
+        byline = """rows => [rows.clientWidth,
+          getComputedStyle(rows.querySelector('.image-detail-date-full')).display !== 'none']"""
+        for kind in ('card', 'featured'):
+            source = tab.locator(f'[data-image-hero-source-key^="{kind}:"]').first
+            image_id = source.get_attribute('data-image-hero-id')
+            source.hover()
+            tab.wait_for_timeout(350)  # An auto-scroll to the source must settle before arming.
+            tab.mouse.down()
+            try:
+                armed = tab.locator('[data-image-hero-stage] .image-detail-header-rows').evaluate(byline)
+            finally:
+                tab.mouse.up()
+            wait_detail(tab, image_id)
+            settled = tab.locator('[data-image-hero-surface-id] .image-detail-header-rows').evaluate(byline)
+            assert armed == settled and settled[1] == (kind == 'featured'), (kind, armed, settled)
+            tab.keyboard.press('Escape')
+            state(tab, 'gallery-idle')
+
+        return {'infoWidths': widths, 'step': first['step']}
+    finally:
+        tab.close()
 
 
 def prev_next(page, label):
@@ -1101,7 +1251,89 @@ def landing(page, label, resize_tail=False):
     card = card_rect(page, 3000)
     assert closing, 'The close did not fly'
     assert within(closing[-1]['flyer'], card), f"Returned onto {closing[-1]['flyer']} vs card {card}"
-    return {'gutter': gutter, 'openFrames': len(opening), 'closeFrames': len(closing)}
+    canvas = closing[-1]['canvas']
+    assert canvas, 'The last flyer frame lost its image'
+    top = source.locator('img').evaluate('img => getComputedStyle(img).objectPosition') == '50% 0%'
+    expected = card[1] if top else card[1] + (card[3] - canvas[3]) / 2
+    shift = canvas[1] - expected
+    assert abs(shift) <= 0.5, f'Image vertical shift {shift:.2f}px inside a correctly landed card'
+    return {'gutter': gutter, 'openFrames': len(opening), 'closeFrames': len(closing), 'imageShift': round(shift, 3)}
+
+
+def tall_landing(page, label):
+    """Synthetic 17:40 still: a correct outer rectangle can hide a centred instead of top-aligned crop."""
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+
+    row = image_record(3000)
+    row.update(width=1700, height=4000, aspect_ratio=0.425)
+    picture = Image.new('RGB', (340, 800), 'steelblue')
+    ImageDraw.Draw(picture).rectangle((0, 0, 340, 30), fill='gold')
+    data = BytesIO()
+    picture.save(data, 'PNG')
+
+    def serve(route):
+        path = unwrap(route.request.url, BASE).path
+        if path.endswith('/search/images'):
+            GalleryFixtures.json(route, {'total': 1, 'images': [row]})
+        elif path.endswith('/images/3000'):
+            GalleryFixtures.json(route, {'image': row})
+        elif '/3000/' in path and route.request.resource_type == 'image':
+            route.fulfill(content_type='image/png', body=data.getvalue())
+        else:
+            route.fallback()
+
+    tab = page.context.new_page()
+    try:
+        tab.route('**/*', serve)
+        tab.goto(BASE + '/user/1', wait_until='networkidle')
+        card = tab.locator('[data-tab-pane-active] ' + THUMB + '[data-image-hero-id="3000"]')
+        expect(card.locator('img')).to_have_css('object-position', '50% 0%')
+        return landing(tab, label)
+    finally:
+        tab.close()
+
+
+def preview_rows(page, label):
+    """The pressed card can lose one row to density rounding. No final image is involved."""
+    tab = page.context.new_page()
+    try:
+        tab.set_default_timeout(5000)
+        tab.goto(BASE + '/user/1', wait_until='networkidle')
+        card = tab.locator('[data-tab-pane-active] ' + THUMB + '[data-image-hero-id="3000"]')
+        card.scroll_into_view_if_needed()
+        tab.wait_for_timeout(350)  # A press during active scrolling does not arm a flight.
+        # The same 384w candidate as a production card. At 258 CSS px Chromium reports
+        # 258 x 193; reversing the density gives 287 rows for a 288-row bitmap.
+        natural = card.locator('img').evaluate("""async img => {
+          const source = document.createElement('canvas');
+          source.width = 384; source.height = 288;
+          const ctx = source.getContext('2d');
+          for (let y = 0; y < 16; y++) {
+            ctx.fillStyle = `rgb(${16*y},0,0)`;
+            ctx.fillRect(0, 136+y, source.width, 1);
+          }
+          img.sizes = '258px';
+          img.srcset = `${source.toDataURL()} 384w`;
+          await img.decode();
+          return [img.naturalWidth, img.naturalHeight];
+        }""")
+        card.hover()
+        tab.mouse.down()
+        try:
+            # Read the prepared canvas before the opening upgrade can replace the card pixels.
+            rows = tab.locator('.image-hero-flyer-image').evaluate("""canvas => {
+              const ctx = canvas.getContext('2d');
+              const y = Math.floor(canvas.height / 2) - 3;
+              return Array.from(ctx.getImageData(1, y, 1, 7).data).filter((_, i) => i % 4 === 0);
+            }""")
+        finally:
+            tab.mouse.up()
+        steps = [b - a for a, b in zip(rows, rows[1:])]
+        assert all(12 <= step <= 20 for step in steps), (natural, rows, steps)
+        return {'natural': natural, 'rowSteps': steps}
+    finally:
+        tab.close()
 
 
 def reload_collapse(page, label):
@@ -1131,6 +1363,286 @@ def lightbox_back(page, label):
     page.go_back()
     assert_clean(page)
     return {'layers': 'lightbox, then viewer'}
+
+
+def lightbox_toast(page, label):
+    """A failed Save stays actionable and announced in the viewer, including native fullscreen."""
+    tab = page.context.new_page()
+
+    def fail_download(route):
+        if route.request.resource_type == 'fetch' and '/3000/full.png' in urllib.parse.unquote(route.request.url):
+            route.fulfill(status=503, headers={'access-control-allow-origin': '*'})
+        else:
+            route.fallback()
+
+    try:
+        mobile = tab.viewport_size['width'] < 500
+        if mobile:
+            tab.set_viewport_size({'width': 320, 'height': 800})
+        tab.route('**/*', fail_download)
+        fresh_profile(tab)
+        open_image(tab)
+        tab.evaluate('() => { window.__opened = []; window.open = url => window.__opened.push(url); }')
+        tab.locator(DETAIL).click()
+        viewer = tab.locator('.pic-lightbox')
+        save = viewer.get_by_role('button', name='下载原图', exact=True)
+        expect(viewer.locator('.z-toast')).to_have_count(1)
+        native = not mobile and tab.evaluate('!!document.fullscreenEnabled')
+        if native:
+            viewer.get_by_role('button', name='全屏', exact=True).click()
+            tab.wait_for_function("document.fullscreenElement?.contains(document.querySelector('.z-toast'))")
+        save.click()
+        retry = viewer.get_by_role('button', name='在新标签页打开')
+        expect(retry).to_have_accessible_description('原图下载失败')
+        expect(viewer.get_by_role('alert')).to_contain_text('原图下载失败')
+        retry.focus()
+        expect(retry).to_be_focused()
+        assert retry.evaluate("""b => {
+          const stack = b.closest('.z-toast');
+          const bar = b.closest('.pic-lightbox').querySelector('.yarl__toolbar');
+          // Stress the very same row with an unbroken identifier, restoring the original text before input.
+          const text = Array.from(stack.querySelectorAll('span')).find(n => n.textContent === '原图下载失败' && !n.childElementCount).firstChild;
+          const original = text.data;
+          const fits = () => {
+            const bounds = stack.getBoundingClientRect();
+            return stack.scrollWidth <= stack.clientWidth && bounds.left >= 0 && bounds.right <= innerWidth &&
+              bounds.top > bar.getBoundingClientRect().bottom;
+          };
+          if (b.closest('[inert], [aria-hidden="true"]') || !fits()) return false;
+          try { text.data = original + 'A'.repeat(120); return fits(); }
+          finally { text.data = original; }
+        }"""), 'The action is inert, clipped or overlaps the toolbar'
+        retry.click()
+        assert tab.evaluate('window.__opened.length') == 1
+        expect(viewer.locator('.yarl__container')).to_be_focused()
+        if native:
+            viewer.get_by_role('button', name='退出全屏', exact=True).click()
+            tab.wait_for_function('!document.fullscreenElement')
+        viewer.get_by_role('button', name='关闭', exact=True).click()
+        expect(viewer).to_have_count(0)
+        assert tab.locator('.z-toast').evaluate("n => !n.closest('[inert], [aria-hidden=true]')")
+        return {'fullscreen': native, 'action': 'opened-once'}
+    finally:
+        tab.close()
+
+
+def detail_slideshow(page, label):
+    """Start in the middle, change pace, cross a slow page boundary and stop without wrapping."""
+    spoiler_key = 'trixie_active_spoilered_tags'
+    original_spoilers = page.evaluate('key => localStorage.getItem(key)', spoiler_key)
+    tab = page.context.new_page()
+    errors = []
+    tab.on('pageerror', lambda error: errors.append(str(error)))
+
+    def select_size(current, target):
+        tab.goto(BASE + '/settings', wait_until='networkidle')
+        tab.get_by_role('combobox', name='幻灯片图片大小').click()
+        choices = tab.get_by_role('listbox', name='幻灯片图片大小')
+        expect(choices.get_by_role('option')).to_have_count(2)
+        expect(choices.get_by_role('option', name=current)).to_have_attribute('aria-selected', 'true')
+        choices.get_by_role('option', name=target).click()
+        expect(choices).to_have_count(0)
+
+    def uploads(route):
+        target = unwrap(route.request.url, BASE)
+        params = urllib.parse.parse_qs(target.query)
+        if not target.path.endswith('/search/images') or 'uploader_id:' not in params.get('q', [''])[0]:
+            route.fallback()
+            return
+        number = int(params.get('page', ['1'])[0])
+        first = 3000 + (number - 1) * 12
+        images = [image_record(i) for i in range(first, min(first + 12, 3015))]
+        if number == 2:
+            images[1]['tags'].append('fixture spoiler')
+        GalleryFixtures.json(route, {'total': 15, 'images': images})
+
+    try:
+        tab.route('**/*', uploads)
+        if tab.viewport_size['width'] < 500:
+            tab.set_viewport_size({'width': 320, 'height': 800})
+        select_size('高清（1280px）', '标准（800px）')
+        fresh_profile(tab)
+        tab.evaluate("key => localStorage.setItem(key, JSON.stringify(['fixture spoiler']))", spoiler_key)
+        tab.evaluate(HELD_PAGES)
+        _card_link(tab, 3009).click()
+        state(tab, 'detail-idle')
+        tab.keyboard.press('ArrowRight')
+        wait_detail(tab, 3010)
+        expect(tab.locator('[data-image-detail-stepping]')).to_have_count(0)
+        play = tab.locator('[data-image-detail-actions]').get_by_role('button', name='播放幻灯片')
+        expect(play).to_be_enabled()
+        if tab.viewport_size['width'] == 320:
+            pitch = play.evaluate('n => n.getBoundingClientRect().left - n.previousElementSibling.getBoundingClientRect().left')
+            assert pitch >= 48, pitch
+        tab.screenshot(path=str(OUTPUT/(label+'-detail.png')))
+        play.click()
+        viewer = tab.locator('.pic-lightbox')
+        delay = viewer.get_by_role('slider', name='切换间隔')
+        current = viewer.locator('.yarl__slide_current img')
+        previous = viewer.get_by_role('button', name='上一张')
+        following = viewer.get_by_role('button', name='下一张')
+        pause = viewer.get_by_role('button', name='暂停放映')
+        resume = viewer.get_by_role('button', name='开始放映')
+
+        def showing(image_id, timeout=4000):
+            expect(current).to_have_attribute('src', re.compile(f'/{image_id}/medium[.]png$'), timeout=timeout)
+
+        showing(3010)
+        expect(delay).to_have_value('5')
+        expect(pause).to_be_enabled()
+        pause.click()
+        expect(viewer.locator('img[src$="/3011/medium.png"]')).to_have_count(1)
+        delay.press('Home')
+        expect(delay).to_have_attribute('aria-valuetext', '1 秒')
+        delay.press('ArrowRight')
+        expect(delay).to_have_value('2')
+        showing(3010)
+        previous.click()
+        showing(3009)
+        following.click()
+        showing(3010)
+        delay.press('Home')
+        tab.wait_for_timeout(1200)
+        showing(3010)
+        expect(resume).to_be_enabled()
+        counter = viewer.locator('.yarl__counter').bounding_box()
+        toolbar = viewer.locator('.yarl__toolbar').bounding_box()
+        assert counter['x'] + counter['width'] < toolbar['x'], (counter, toolbar)
+        plate = viewer.locator('.yarl__toolbar').evaluate('n=>getComputedStyle(n).backgroundColor')
+        assert plate not in ('transparent', 'rgba(0, 0, 0, 0)'), 'Missing shared media plate'
+        arrows = viewer.locator('.yarl__navigation_prev, .yarl__navigation_next')
+        assert arrows.evaluate_all('ns=>ns.map(n=>getComputedStyle(n).backgroundColor)') == [plate, plate], (
+            'Both navigation arrows need the media plate over the picture', plate)
+        tab.screenshot(path=str(OUTPUT/(label+'-viewer.png')))
+        delay.press('End')
+        resume.click()
+        delay.press('Home')
+        showing(3011)
+        tab.wait_for_function('window.__pageReads.length === 1')
+        expect(following).to_be_disabled()
+        tab.evaluate('window.__releasePages()')
+        showing(3012)
+        showing(3014)  # 3013 is covered by a spoiler tag.
+        expect(following).to_be_disabled()
+        expect(resume).to_be_disabled()
+        assert tab.evaluate('window.__pageReads') == [2]
+        previous.click()
+        showing(3012)
+        expect(resume).to_be_enabled()
+        tab.go_back()
+        expect(viewer).to_have_count(0)
+        wait_detail(tab, 3010)
+        tab.locator(DETAIL).click()
+        expect(current).to_have_attribute('src', re.compile('/3010/full[.]png$'))
+        expect(delay).to_have_count(0)
+        expect(following).to_have_count(0)
+        tab.keyboard.press('Escape')
+        expect(viewer).to_have_count(0)
+        select_size('标准（800px）', '高清（1280px）')
+        assert not errors, errors
+        return {'start': 3010, 'last': 3014, 'pages': 2}
+    finally:
+        tab.close()
+        # The following HD cases share this context, even when a check above fails before the UI reset.
+        page.evaluate("""([key, value]) => {
+          if (value === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, value);
+          localStorage.removeItem('picpony_slideshow_image_size');
+          document.cookie = 'slideshowImageSize=;path=/;max-age=0';
+        }""", [spoiler_key, original_spoilers])
+
+
+def slideshow_preload(page, fixtures, label):
+    """Hold the next HD image past the interval; autoplay must wait, but manual steps must not."""
+    tab = page.context.new_page()
+    reads = []
+    held = {}
+
+    def rendition(route):
+        image_id = int(route.request.url.split('/')[-2])
+        reads.append(image_id)
+        if image_id in (3005, 3007):
+            held[image_id] = route
+        else:
+            route.fallback()
+
+    try:
+        fresh_profile(tab)
+        _card_link(tab, 3004).click()
+        state(tab, 'detail-idle')
+        tab.route('**/large.png', rendition)
+        show = tab.get_by_role('button', name='播放幻灯片')
+        show.click()
+        viewer = tab.locator('.pic-lightbox')
+        current = viewer.locator('.yarl__slide_current img')
+        tab.wait_for_function("""() => document.querySelector('.pic-lightbox img[src$="/3006/large.png"]')?.naturalWidth > 0""")
+        expect(current).to_have_attribute('src', re.compile('/3004/large[.]png$'))
+        # The opening slide can reuse the HD image already displayed by the detail.
+        assert sorted(i for i in reads if i != 3004) == [3003, 3005, 3006], reads
+        viewer.get_by_role('slider', name='切换间隔').press('Home')
+        tab.wait_for_timeout(1300)
+        expect(current).to_have_attribute('src', re.compile('/3004/large[.]png$'))
+        fixtures(held.pop(3005))
+        tab.wait_for_function("""() => { const img = document.querySelector('.yarl__slide_current img');
+          return img?.src.endsWith('/3005/large.png') && img.naturalWidth > 0; }""", timeout=2000)
+        expect(current).to_have_attribute('src', re.compile('/3006/large[.]png$'))
+        tab.wait_for_timeout(1300)
+        expect(current).to_have_attribute('src', re.compile('/3006/large[.]png$'))
+        viewer.get_by_role('button', name='暂停放映').click()
+        viewer.get_by_role('button', name='下一张').click()
+        expect(current).to_have_attribute('src', re.compile('/3007/large[.]png$'))
+        fixtures(held.pop(3007))
+        tab.wait_for_function("() => document.querySelector('.yarl__slide_current img')?.naturalWidth > 0")
+        tab.wait_for_timeout(1100)
+        expect(current).to_have_attribute('src', re.compile('/3007/large[.]png$'))
+        assert len(reads) == len(set(reads)), reads
+        tab.keyboard.press('Escape')
+        expect(viewer).to_have_count(0)
+
+        tab.unroute('**/large.png', rendition)
+        tab.evaluate("Object.defineProperty(navigator, 'connection', {value: {saveData: true}})")
+        show.click()
+        expect(viewer.locator('img')).to_have_count(3)
+        expect(viewer.locator('img[src$="/3006/large.png"]')).to_have_count(0)
+        tab.wait_for_load_state('networkidle')
+        return {'lookahead': 2, 'saveData': 1, 'heldUntilReady': True}
+    finally:
+        tab.close()
+
+
+def history_slideshow(page, label):
+    """A deleted history entry has no preview and must not end the show in either direction."""
+    tab = page.context.new_page()
+
+    def missing_image(route):
+        if unwrap(route.request.url, BASE).path.endswith('/images/4007'):
+            GalleryFixtures.json(route, {'error': 'Not Found'}, status=404)
+        else:
+            route.fallback()
+
+    try:
+        tab.route('**/*', missing_image)
+        tab.goto(BASE + '/history', wait_until='networkidle')
+        tab.locator('[data-detail-origin="4005"] a').click()
+        tab.get_by_role('button', name='播放幻灯片').click()
+        viewer = tab.locator('.pic-lightbox')
+        current = viewer.locator('.yarl__slide_current img')
+        expect(current).to_have_attribute('src', re.compile('/4005/large[.]png$'))
+        viewer.get_by_role('slider', name='切换间隔').press('Home')
+        # Sample every frame: a backoff poll can leave too little of this one-second slide to press Pause.
+        tab.wait_for_function("() => document.querySelector('.yarl__slide_current img')?.src.endsWith('/4008/large.png')",
+                              timeout=5000)
+        viewer.get_by_role('button', name='暂停放映').click()
+        expect(viewer.get_by_role('button', name='开始放映')).to_be_enabled()
+        expect(current).to_have_attribute('src', re.compile('/4008/large[.]png$'))
+        viewer.get_by_role('button', name='上一张').click()
+        expect(current).to_have_attribute('src', re.compile('/4006/large[.]png$'))
+        tab.keyboard.press('Escape')
+        expect(viewer).to_have_count(0)
+        expect(tab).to_have_url(BASE + '/pic/4005')
+        return {'skipped': 4007}
+    finally:
+        tab.close()
 
 
 def lightbox_depth(page, label):
@@ -1196,9 +1708,9 @@ def lightbox_depth(page, label):
                 assert max(abs(y) for y in moving)<.5, moving[:5]
                 assert all(abs(frame['shellOpacity']-1)<.001 for frame in frames), 'Off tier dimmed the shell'
             assert portal.evaluate('n=>n.contains(document.activeElement)'), 'Viewer lost focus'
-            buttons = portal.locator('.yarl__button')
+            buttons = portal.locator('.yarl__toolbar .yarl__button')
             backgrounds = buttons.evaluate_all('ns=>ns.map(n=>getComputedStyle(n).backgroundColor)')
-            assert backgrounds and all(bg in ('transparent','rgba(0, 0, 0, 0)') for bg in backgrounds), 'Viewer buttons have separate media plates'
+            assert backgrounds and all(bg in ('transparent','rgba(0, 0, 0, 0)') for bg in backgrounds), 'Toolbar buttons have separate media plates'
             toolbar = portal.locator('.yarl__toolbar')
             plate = toolbar.evaluate('n=>getComputedStyle(n).backgroundColor')
             assert plate not in ('transparent','rgba(0, 0, 0, 0)'), 'Toolbar has no shared media plate'
@@ -1692,6 +2204,7 @@ SYNTHETIC_SWIPE = """() => {
     cancelable: true, pointerId, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y }));
   window.__swipe = { start(x0) { id += 1; fire(media, 'pointerdown', x0, id); this.x0 = x0; this.id = id; },
     move(dx) { fire(media, 'pointermove', this.x0 + dx, this.id); },
+    cancel() { fire(media, 'pointercancel', this.x0, this.id); },
     end(dx) { fire(media, 'pointerup', this.x0 + dx, this.id); } };
 }"""
 
@@ -1975,9 +2488,20 @@ def swipe_page_end(page, cdp, label):
         page.keyboard.press('ArrowRight')
         page.wait_for_timeout(300)
         assert page.locator(DETAIL).get_attribute('data-image-hero-id') == '5049', 'It stepped before the page landed'
+        # Hold another swipe through the response, then cancel it during the outgoing animation.
+        # A return from that old finger must not cancel the exit before it swaps the picture.
+        page.evaluate(SYNTHETIC_SWIPE)
+        page.evaluate('dx => { const s = window.__swipe; s.start(-dx); s.move(dx); }', dx)
+        page.wait_for_function("selector => !!document.querySelector(selector).style.transform", arg=STEP_CONTENT, timeout=4000)
         page.evaluate('window.__releasePages()')
+        page.wait_for_function("""selector => {
+          const content = document.querySelector(selector);
+          if (!content.getAnimations().some(a => a.effect.getTiming().fill === 'forwards')) return false;
+          window.__swipe.cancel();
+          return true;
+        }""", arg=STEP_CONTENT, timeout=4000)
         wait_detail(page, 5050, timeout=8000)
-        page.wait_for_timeout(800)
+        expect(page.locator('[data-image-detail-stepping]')).to_have_count(0)
         assert dx < held < -2, f'A swipe during the page read was refused: the content moved {held}px'
         assert page.locator(DETAIL).get_attribute('data-image-hero-id') == '5050', \
             'Asked for three times while the page was on its way, the viewer stepped more than once'
@@ -2261,6 +2785,9 @@ def direct_back(page, label):
     try:
         tab.goto(BASE + '/pic/3000', wait_until='networkidle')
         expect(tab.locator('[data-image-hero-role="detail"]')).to_be_visible()
+        # Server HTML can show the disabled button before hydration installs the Escape handler.
+        state(tab, 'detail-idle')
+        expect(tab.get_by_role('button', name='播放幻灯片')).to_be_disabled()
         assert len(tab.evaluate(NAV)['entries']) == 1
         tab.keyboard.press('Escape')
         expect(tab).to_have_url(BASE + '/', timeout=6000)
@@ -2664,6 +3191,8 @@ def run(browser, name, width, only=None):
         if width >= 500:
             cases += [('wheel-before', lambda label: wheel_return(page,label,0,True)),
                       ('stale-wheel-takeover', lambda label: stale_wheel_takeover(page,label)),
+                      ('preview-rows', lambda label: preview_rows(page,label)),
+                      ('split-layout', lambda label: split_layout(page,label)),
                       ('opening-native-wheel', lambda label: opening_native_wheel(page,cdp,fixtures,label)),
                       ('opening-native-wheel-close', lambda label: opening_native_wheel(page,cdp,fixtures,label,True))]
         else:
@@ -2689,11 +3218,16 @@ def run(browser, name, width, only=None):
         cases += [(f'loading-escape-scroll-{delay}', lambda label,delay=delay:
                    loading_escape_scroll(page,fixtures,label,delay)) for delay in [40,170,260,450]]
         cases += [('landing', lambda label: landing(page,label)),
+                  ('tall-landing', lambda label: tall_landing(page,label)),
                   ('landing-content-resize', lambda label: landing(page,label,True)),
                   ('prev-next', lambda label: prev_next(page,label)),
                   ('step-back', lambda label: step_back(page,label)),
                   ('forward-replay', lambda label: forward_replay(page,label)),
                   ('lightbox-back', lambda label: lightbox_back(page,label)),
+                  ('lightbox-toast', lambda label: lightbox_toast(page,label)),
+                  ('detail-slideshow', lambda label: detail_slideshow(page,label)),
+                  ('slideshow-preload', lambda label: slideshow_preload(page,fixtures,label)),
+                  ('history-slideshow', lambda label: history_slideshow(page,label)),
                   ('lightbox-depth', lambda label: lightbox_depth(page,label)),
                   ('dialog-back', lambda label: dialog_back(page,label)),
                   ('reopen-during-close', lambda label: reopen_during_close(page,label)),
@@ -2775,7 +3309,7 @@ def main():
                     run(browser, *profile)
             # The wide desktop: four columns and a centred well, where both legs have the longest reach.
             if not REQUESTED_PROFILES or 'wide' in REQUESTED_PROFILES:
-                run(browser, 'wide', 1920, only={'landing', 'landing-content-resize', 'step-back', 'lightbox-back', 'lightbox-depth'})
+                run(browser, 'wide', 1920, only={'landing', 'tall-landing', 'landing-content-resize', 'step-back', 'lightbox-back', 'lightbox-depth'})
     for missing in sorted(REQUESTED_CASES - MATCHED_CASES):
         FAILURES.append({'case': missing, 'error': 'Unknown hero test case'})
     for missing in sorted(REQUESTED_PROFILES - {'desktop', 'mobile', 'wide'}):

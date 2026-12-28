@@ -577,6 +577,29 @@ function find(tree, predicate) {
 const byType = (tree, type) => find(tree, (node) => node.type === type);
 const byLabel = (tree, label) => find(tree, (node) => node.props?.label === label);
 
+test('the reply quote retains its last target through collapse and accepts a replacement immediately', () => {
+  const hooks = createReactHarness();
+  const { default: ReplyQuote } = loadTsModule('components/ReplyQuote.tsx', {
+    fallbackProxy: true,
+    overrides: { ...hooks.dependencies, '@/components/Collapse': { default: 'Collapse' } },
+  });
+  const render = (target, open) => hooks.render(() => ReplyQuote({ target, open, excerpt: (line) => line.content }));
+  const first = { username: 'user', content: '原回复' };
+  assert.equal(render(first).props.open, true);
+  const closing = render(null);
+  assert.equal(closing.type, 'Collapse');
+  assert.equal(closing.props.open, false);
+  assert.ok(find(closing, (node) => node.props?.children === first.content));
+  assert.equal(render(null, true).props.open, true, 'a closing composer may hold the quote open');
+  const next = render({ username: 'other', content: '新回复' });
+  assert.ok(find(next, (node) => node.props?.children === '新回复'));
+  assert.equal(
+    find(next, (node) => node.props?.children === first.content),
+    undefined,
+  );
+  hooks.dispose();
+});
+
 test('the post form checks every field, blocks on an upload, sends once and keeps the draft until it lands', async () => {
   const hooks = createReactHarness();
   const created = [];
@@ -1838,7 +1861,7 @@ test('useHashEntityId keeps the active pathname hash across async popstate until
   assert.equal(storeNotifies, 0, 'cross-route popstate does not re-render outgoing thread before unmount');
   assert.equal(hooks.useHashEntityId('reply-', '/forum/42'), 301);
 
-  // Same-route hash clearing (e.g. pagination replacePage) still clears immediately.
+  // Same-route hash clearing on an explicit page turn still clears immediately.
   fakeWindow.location.pathname = '/forum/42';
   fakeWindow.location.hash = '';
   fakeWindow.dispatch('hashchange');

@@ -15,16 +15,13 @@ export default function RefreshButton({ onClick, label = '刷新列表', loading
        swaps the icon for a real `Spinner` and blocks interaction, which is
        what every other busy button in the console does.
 
-       `no-motion:` guards the hover *end state* only: the off tier's globals
-       block re-declares the transition property with `!important`, so a
-       transition-suppressing utility beside it never won; what that rule
-       cannot reach is the rotation the hover leaves behind. The
-       one-attribute form is shared with the dismiss icon button and
-       `Pagination`. */
+       Reserve the outer 4dp of the 48dp touch target when the label folds away.
+       Hover rotates the glyph only with standard control feedback. */
     <Button
       type="button"
-      variant="accent"
-      className="group"
+      variant="surface"
+      responsiveLabel
+      className="group max-sm:pointer-coarse:mr-1"
       onClick={onClick}
       loading={loading}
       icon={
@@ -32,7 +29,7 @@ export default function RefreshButton({ onClick, label = '刷新列表', loading
           /* No `size`: `Button` sizes its own icon slot (20dp at this step).
              Passing the 18dp chip/metadata size here was one glyph, two
              opinions. */
-          className="transition-[rotate] spring-fast-spatial group-hover:rotate-180 no-motion:group-hover:rotate-0"
+          className="glyph-motion:transition-[rotate] glyph-motion:spring-fast-spatial glyph-motion:group-hover:rotate-180"
         />
       }
     >

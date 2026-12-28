@@ -3,7 +3,10 @@
 import { useId, type ReactNode } from 'react';
 import Chip from '@/components/Chip';
 import EmptyState from '@/components/EmptyState';
+import FollowHeight from '@/components/FollowHeight';
 import SectionHeading from '@/components/SectionHeading';
+import { tagChipColors } from '@/lib/tagCategories';
+import { useChipRemovalFocus } from '@/lib/useChipRemovalFocus';
 import { cn } from '@/lib/utils';
 
 interface TagWellProps {
@@ -11,9 +14,12 @@ interface TagWellProps {
   /** A glyph before the title, at the dense size. */
   icon?: ReactNode;
   tags: readonly string[];
+  categories: Record<string, string>;
   /** The list's cap, shown as `n / max`; without one the heading shows the count alone. */
   max?: number;
   onRemove: (tag: string) => void;
+  /** Return to the tag field when the last chip is dismissed with the keyboard. */
+  fallbackFocus: () => void;
   /** The sentence for an empty list. */
   empty: string;
   /** The list's own complaint (nothing in it yet, over its cap) — under the well, as a field's. */
@@ -41,8 +47,10 @@ export default function TagWell({
   title,
   icon,
   tags,
+  categories,
   max,
   onRemove,
+  fallbackFocus,
   empty,
   error,
   disabled = false,
@@ -51,6 +59,7 @@ export default function TagWell({
 }: TagWellProps) {
   const headingId = useId();
   const errorId = useId();
+  const removalFocus = useChipRemovalFocus(fallbackFocus);
   const over = max !== undefined && tags.length > max;
   return (
     <section aria-labelledby={headingId} className={className}>
@@ -68,23 +77,32 @@ export default function TagWell({
       >
         {title}
       </SectionHeading>
-      <div
-        role={tags.length > 0 ? 'list' : undefined}
-        aria-describedby={error ? errorId : undefined}
-        className="flex min-h-14 flex-wrap content-start items-center gap-2 rounded-md bg-surface-container-highest p-3 forced-boundary"
-      >
-        {tags.length === 0 ? (
-          <EmptyState size="inline" className="py-0" title={empty} />
-        ) : (
-          tags.map((tag) => (
-            <span role="listitem" key={tag} className="flex max-w-full">
-              <Chip variant="input" onRemove={() => onRemove(tag)} disabled={disabled} title={tag}>
-                {tag}
-              </Chip>
-            </span>
-          ))
-        )}
-      </div>
+      <FollowHeight watch={tags.length}>
+        <div
+          {...removalFocus}
+          role={tags.length > 0 ? 'list' : undefined}
+          aria-describedby={error ? errorId : undefined}
+          className="flex min-h-14 flex-wrap content-start items-center gap-2 rounded-md bg-surface-container-highest p-3 forced-boundary"
+        >
+          {tags.length === 0 ? (
+            <EmptyState size="inline" className="py-0" title={empty} />
+          ) : (
+            tags.map((tag) => (
+              <span role="listitem" key={tag} className="flex max-w-full">
+                <Chip
+                  variant="input"
+                  colors={tagChipColors(tag, categories[tag])}
+                  onRemove={() => onRemove(tag)}
+                  disabled={disabled}
+                  title={tag}
+                >
+                  {tag}
+                </Chip>
+              </span>
+            ))
+          )}
+        </div>
+      </FollowHeight>
       {error && (
         <p id={errorId} role="alert" className="mt-1 text-body-s text-error">
           {error}

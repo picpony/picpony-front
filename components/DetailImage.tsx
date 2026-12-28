@@ -34,7 +34,7 @@ type DetailImageProps = {
   width: number;
   height: number;
   style: CSSProperties;
-  /** Preview stays on top until swap (heroActive true). */
+  /** Keep the card bitmap authoritative while the opening transition owns the surface. */
   heroActive: boolean;
   surfaceId?: string;
   onTargetChange?: DetailMediaTargetCallback;
@@ -65,10 +65,7 @@ interface FinalLadder {
   generation: number;
 }
 
-/**
- * The final layer's first attempt is the canonical URL it was handed (unoptimized), and a failure
- * walks the direct retry ladder in `lib/imageLoader.ts` with exponential backoff.
- */
+/** An unoptimized final can switch once from the Worker to the same file on the CDN. */
 function freshLadder(src: string, generation = 0): FinalLadder {
   const attempt = createInitialAttempt(src, { optimize: false });
   return { src, attempt, shown: attempt, generation };
@@ -175,14 +172,17 @@ export default function DetailImage({
      the original through them. Going back, it is there at once, under the fade out. The timer
      bounds the fade at the slowest speed (the wall-clock rule). */
   const [coveredBy, setCoveredBy] = useState<string | null>(null);
+  // Switching back retains the decoded translation URL. Its next fade must start over
+  // the original too, even when reopening the very same translation.
+  if (!translationVisible && coveredBy !== null) setCoveredBy(null);
   useEffect(() => {
-    if (!translationVisible || !translationSrc) return;
+    if (!translationVisible || !translationSrc || coveredBy === translationSrc) return;
     const timer = window.setTimeout(
       () => setCoveredBy(translationSrc),
       SPRING_MS.defaultEffects * MOTION_SPEED_SCALE.slow,
     );
     return () => window.clearTimeout(timer);
-  }, [translationSrc, translationVisible]);
+  }, [coveredBy, translationSrc, translationVisible]);
   const originalCovered = translationVisible && coveredBy === translationSrc;
 
   /* The preview layer needs no resolution ladder of its own. It paints the bitmap
@@ -251,13 +251,14 @@ export default function DetailImage({
     return () => window.removeEventListener('online', onOnline);
   }, [finalGivenUp, heldOffline, resetFinalFailed]);
 
+  const shown = current.shown;
   const handleFinalError = useCallback(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setHeldOfflineSrc(finalSrc);
       return;
     }
     setLadder((state) => {
-      if (state.src !== finalSrc || state.attempt !== state.shown || state.attempt.giveUp) return state;
+      if (state.src !== finalSrc || state.shown !== shown || state.attempt !== shown || shown.giveUp) return state;
       const next = resolveNextAttempt(state.src, state.attempt);
       return {
         ...state,
@@ -265,7 +266,13 @@ export default function DetailImage({
         shown: next.delayMs > 0 && !next.giveUp ? state.shown : next,
       };
     });
-  }, [finalSrc]);
+  }, [finalSrc, shown]);
+
+  // Next reassigns src when given onError. Inspect missed SSR errors without repeating the request.
+  useLayoutEffect(() => {
+    const img = finalImgRef.current;
+    if (img?.complete && !img.naturalWidth) handleFinalError();
+  }, [handleFinalError, current.generation]);
 
   const retryFinal = useCallback(() => {
     resetFinalFailed();
@@ -332,9 +339,6 @@ export default function DetailImage({
   );
 
   const failedWithNothing = finalGivenUp && !isPainted;
-  /* The shown attempt, keyed so a retry is a fresh element: `next/image` re-fires a lost error on
-     its own element, but a new URL on the same element keeps the old one's load state. */
-  const shown = current.shown;
 
   return (
     <div
@@ -379,17 +383,10 @@ export default function DetailImage({
           fetchPriority="high"
           unoptimized
           onLoad={markFinalDecoded}
-          /* `next/image` re-assigns `src` to itself so a lost error re-fires; this is what
-             walks the direct retry ladder with backoff. */
-          onError={handleFinalError}
+          onErrorCapture={handleFinalError}
           data-image-detail-layer={translationVisible ? 'original' : 'final'}
-          style={originalCovered ? { opacity: 0 } : undefined}
-          className={cn(
-            'image-detail-final pointer-events-none absolute inset-0 z-0 block h-full w-full object-contain',
-            /* With nothing under it but the placeholder, the final fades in; over a preview it
-               appears at once and the preview fades out above it, so no frame shows neither. */
-            !previewSrc && 'transition-opacity spring-default-effects',
-          )}
+          style={originalCovered || heldOffline || current.attempt !== shown ? { opacity: 0 } : undefined}
+          className="image-detail-final pointer-events-none absolute inset-0 z-10 block h-full w-full object-contain"
         />
       )}
       {previewSrc && (
@@ -407,8 +404,8 @@ export default function DetailImage({
           onError={markPreviewFailed}
           data-image-detail-layer="preview"
           style={originalCovered ? { opacity: 0 } : undefined}
-          // Absolute so preloading final never shifts the box.
-          className="image-detail-preview-native pointer-events-none absolute inset-0 z-10 block h-full w-full object-contain transition-opacity spring-fast-effects"
+          // Undecoded parts of a still can retain the lower-resolution preview underneath.
+          className="image-detail-preview-native pointer-events-none absolute inset-0 z-0 block h-full w-full object-contain"
         />
       )}
       {translationSrc && (
@@ -423,13 +420,16 @@ export default function DetailImage({
           decoding="async"
           onLoad={markTranslationDecoded}
           onError={onTranslationError}
+          onTransitionEnd={(event) => {
+            if (event.propertyName === 'opacity' && translationVisible) setCoveredBy(translationSrc);
+          }}
           data-image-detail-layer={translationVisible ? 'final' : 'translation'}
           className="pointer-events-none absolute inset-0 z-10 block h-full w-full object-contain transition-opacity spring-default-effects"
           style={{ opacity: translationVisible ? 1 : 0 }}
         />
       )}
       {failedWithNothing && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-auto p-2">
+        <div className="absolute inset-0 z-20 scrollbar-hide flex flex-col overflow-auto [&>*]:my-auto [&>*]:shrink-0 p-2">
           <ErrorRetry size="inline" title="图片加载失败" onRetry={retryFinal} />
         </div>
       )}

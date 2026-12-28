@@ -7,11 +7,13 @@ import {
   createInitialAttempt,
   isResilientImageUrl,
   LOAD_TIMEOUT_MS,
+  OPTIMIZER_ACTIVE,
   resolveNextAttempt,
   type LoadAttempt,
 } from '@/lib/imageLoader';
 import { forgetLoadedImageSrc, getLoadedImageSrc, loadedImageKey, rememberLoadedImageSrc } from '@/lib/loadedImages';
 import { IMAGE_QUALITY } from '@/lib/mediaSize';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
 import {
   MediaLoadingPlaceholder,
   type LoadingIndicatorSize,
@@ -29,12 +31,16 @@ import { cn } from '@/lib/utils';
  * each cost the browser an intersection pass apiece on every frame the page moves (R12-010).
  * A picture is watched until it first comes near, then forgotten.
  */
-const nearWatchers = new Map<Element | null, { observer: IntersectionObserver; waiting: Map<Element, () => void> }>();
+type NearWatcher = { observer: IntersectionObserver; waiting: Map<Element, () => void> };
+const nearWatchers = new Map<Element | null, NearWatcher>();
+const galleryWatchers = new Map<Element | null, NearWatcher>();
 
-function whenNear(target: Element, root: Element | null, onNear: () => void): () => void {
-  let watcher = nearWatchers.get(root);
+function whenNear(target: Element, root: Element | null, lookAhead: boolean, onNear: () => void): () => void {
+  const watchers = lookAhead ? galleryWatchers : nearWatchers;
+  let watcher = watchers.get(root);
   if (!watcher) {
     const waiting = new Map<Element, () => void>();
+    const ahead = lookAhead ? root?.clientHeight || window.innerHeight : 600;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -45,25 +51,29 @@ function whenNear(target: Element, root: Element | null, onNear: () => void): ()
           callback?.();
         }
       },
-      { root, rootMargin: '600px 0px' },
+      { root, rootMargin: `600px 0px ${ahead}px 0px` },
     );
     watcher = { observer, waiting };
-    nearWatchers.set(root, watcher);
+    watchers.set(root, watcher);
   }
   const current = watcher;
   current.waiting.set(target, onNear);
   current.observer.observe(target);
   return () => {
     if (current.waiting.delete(target)) current.observer.unobserve(target);
-    if (current.waiting.size === 0 && nearWatchers.get(root) === current) {
+    if (current.waiting.size === 0 && watchers.get(root) === current) {
       current.observer.disconnect();
-      nearWatchers.delete(root);
+      watchers.delete(root);
     }
   };
 }
 
 interface FadeInImageProps extends ImageProps {
   eager?: boolean;
+  /** Start gallery previews within one scroller height below the visible area. */
+  lookAhead?: boolean;
+  /** A missing optional video poster should never start an image retry ladder. */
+  singleAttempt?: boolean;
   /**
    * Draw the loading placeholder underneath while the image decodes. On by default; turn it
    * off where the parent already paints something meaningful behind the image
@@ -73,6 +83,8 @@ interface FadeInImageProps extends ImageProps {
    * blur/empty modes, and shadowing it makes the interface unassignable.
    */
   shimmer?: boolean;
+  /** Only for large surfaces. Thumbnail slots sometimes alias full files. */
+  accelerate?: boolean;
   /** Override the inner M3E indicator style (e.g. `contained` on focal banners). */
   placeholderVariant?: LoadingIndicatorVariant;
   /** Override the inner M3E indicator size (omit for 2D `@container` responsive sizing). */
@@ -86,16 +98,8 @@ interface FadeInImageProps extends ImageProps {
 }
 
 /**
- * The one image reveal.
- *
- * The shimmer continues *under* the real card until its own image is ready, so the
- * placeholder never stops mid-sentence. The `complete` check runs in
- * `useLayoutEffect` (before paint), so a cached image is simply there instead of
- * fading in over a frame it already had. The fade is the utility standard, 200ms.
- *
- * The card-level entrance cascade animates the tile, not the picture — the two
- * fading independently would multiply their opacities.
- *
+ * Gallery images paint as the browser decodes them. Completion dismisses the placeholder and
+ * records a cache hit; other surfaces keep their normal arrival transition.
  * **Every image has a way to fail.** A Derpibooru picture walks the ladder in
  * `lib/imageLoader.ts`; any other URL gets the optimizer and then one browser-direct try of the
  * same URL (so an optimizer outage cannot blank avatars and covers either). Each retry waits its
@@ -107,11 +111,21 @@ interface FadeInImageProps extends ImageProps {
  * The outer component keys the inner on the source and delivery flag (`unoptimized`),
  * so a new picture or delivery mode starts a fresh ladder and cache lookup.
  */
-export default function FadeInImage(props: FadeInImageProps) {
+export default function FadeInImage({ accelerate = false, ...props }: FadeInImageProps) {
   const src = typeof props.src === 'string' ? props.src : '';
-  const useLayers = Boolean(src) && isResilientImageUrl(src);
+  const useLayers = isResilientImageUrl(src);
+  const unoptimized = props.unoptimized || (useLayers && /\.gif(?:[?#]|$)/i.test(src));
+  const mediaUrl = useMediaUrl();
+  // Preview slots may reference full files. Only an explicitly large surface opts in.
+  const directSrc = accelerate && unoptimized ? mediaUrl(src) : src;
   return (
-    <FadeInImageInner key={`${src || 'static'}:${props.unoptimized ? 'd' : 'o'}`} useLayers={useLayers} {...props} />
+    <FadeInImageInner
+      key={`${directSrc || 'static'}:${unoptimized ? 'd' : 'o'}`}
+      useLayers={useLayers}
+      directSrc={directSrc}
+      {...props}
+      unoptimized={unoptimized}
+    />
   );
 }
 
@@ -133,15 +147,18 @@ function FadeInImageInner({
   className,
   onLoad,
   eager = false,
+  lookAhead = false,
+  singleAttempt = false,
   shimmer = true,
   placeholderVariant = 'default',
   placeholderSize,
   useLayers,
+  directSrc,
   onGiveUp,
   unoptimized,
   quality = IMAGE_QUALITY,
   ...props
-}: FadeInImageProps & { useLayers: boolean }) {
+}: FadeInImageProps & { useLayers: boolean; directSrc: string }) {
   /* **A picture the server rendered is shown as it decodes, not after hydration.** The fade
      keys on `isLoaded`, which only JS can set, so every server-rendered `<img>` sat at zero
      opacity until the page had hydrated — seconds on a slow phone, with fifty blank cards
@@ -152,12 +169,13 @@ function FadeInImageInner({
      replaced attempt goes back to the ordinary fade, so a broken image is never shown. */
   const mounted = useMounted();
   const [serverFrame, setServerFrame] = useState(!mounted);
+  const frameRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const src = typeof props.src === 'string' ? props.src : '';
   const isStatic = typeof props.src !== 'string';
   const cacheKey = isStatic
     ? ''
-    : loadedImageKey(src, !unoptimized, {
+    : loadedImageKey(directSrc, !unoptimized, {
         quality,
         sizes: props.sizes,
         width: props.width,
@@ -168,12 +186,19 @@ function FadeInImageInner({
   const [cachedSrc, setCachedSrc] = useState<string | undefined>(() =>
     mounted && cacheKey ? getLoadedImageSrc(cacheKey) : undefined,
   );
-  const [load, setLoad] = useState<LoadState>(() => initialState(src, !unoptimized));
+  // The optimizer only sees the canonical URL.
+  const firstSrc = !unoptimized && OPTIMIZER_ACTIVE ? src : directSrc;
+  const [load, setLoad] = useState<LoadState>(() => initialState(firstSrc, !unoptimized));
   const timerRef = useRef(0);
   const { attempt, shown, generation } = load;
   const displaySrc = isStatic ? props.src : (cachedSrc ?? shown.url);
   const displayUnoptimized = Boolean(unoptimized || cachedSrc || !shown.optimized);
-  const sameAsInitial = Boolean(cachedSrc && cachedSrc === shown.url && (unoptimized || !shown.optimized));
+  // currentSrc is absolute, but the same-origin relay is a relative URL in the ladder.
+  const sameAsInitial = Boolean(
+    cachedSrc &&
+    (unoptimized || !shown.optimized) &&
+    (cachedSrc === shown.url || (shown.url.startsWith('/') && cachedSrc === window.location.origin + shown.url)),
+  );
   const displayKey =
     cachedSrc && !sameAsInitial ? `c:${cachedSrc}` : `${generation}:${shown.optimized ? 'o' : 'd'}:${shown.url}`;
   const [isLoaded, setIsLoaded] = useState(() => Boolean(eager || cachedSrc));
@@ -190,23 +215,23 @@ function FadeInImageInner({
   const [heldOffline, setHeldOffline] = useState(false);
   const isFirstAttempt = displayKey === serverKey && attempt === shown && !heldOffline;
   const paintAsServed = serverFrame && displayKey === serverKey;
-  /* An eager initial attempt (LCP banner, seeded folder cover) paints as it decodes rather than
-     starting transparent, dropping back to opacity-0 if the attempt fails. */
-  const paintImmediate = eager && isFirstAttempt;
+  // Never gate a partially decoded gallery image on the final load event. Hide failed attempts.
+  const paintImmediate = (useLayers && attempt === shown && !heldOffline) || (eager && isFirstAttempt);
   const givenUp = attempt.giveUp;
 
   /** Decide the next attempt after the shown one failed. */
   const advance = () => {
     setServerFrame(false);
     setLoad((state) => {
-      if (state.attempt !== state.shown || state.attempt.giveUp) return state;
-      const next: LoadAttempt = isStatic
-        ? { ...state.attempt, giveUp: true }
-        : useLayers
-          ? resolveNextAttempt(src, state.attempt)
-          : state.attempt.optimized
-            ? { ...state.attempt, optimized: false }
-            : { ...state.attempt, giveUp: true };
+      if (state.shown !== shown || state.attempt !== shown || state.attempt.giveUp) return state;
+      const next: LoadAttempt =
+        isStatic || singleAttempt
+          ? { ...state.attempt, giveUp: true }
+          : useLayers
+            ? resolveNextAttempt(directSrc, state.attempt)
+            : state.attempt.optimized
+              ? { ...state.attempt, optimized: false }
+              : { ...state.attempt, giveUp: true };
       return {
         ...state,
         attempt: next,
@@ -230,30 +255,30 @@ function FadeInImageInner({
     }
     if (cachedSrc) {
       setCachedSrc(undefined);
-      if (sameAsInitial) advance();
+      // A cached optimizer candidate already spent the one optimizer attempt.
+      if (sameAsInitial || (shown.optimized && new URL(cachedSrc, window.location.origin).pathname === '/_next/image'))
+        advance();
       return;
     }
     advance();
   };
 
-  /* **The load timeout runs only for a picture the browser is fetching.** A lazy image far below
-     the fold is not requested at all, and a timer started at mount used to "time it out" every
-     15 seconds and walk it down the ladder while nobody could see it — a gallery left open at
-     its top for two minutes came back to give-up plates. So the timer arms once the image is
-     within reach of the viewport (well inside any engine's lazy-load distance) and stays armed. */
+  // Native lazy loading may fetch several screens ahead. Observe the fixed-size frame instead,
+  // preserving the first images already included in the server HTML.
   const [armed, setArmed] = useState(() => Boolean(eager || cachedSrc || props.loading === 'eager'));
+  const showImage = !lookAhead || armed || serverFrame;
   useEffect(() => {
     if (armed || givenUp) return;
-    const img = imgRef.current;
-    if (!img || typeof IntersectionObserver === 'undefined') {
+    const frame = frameRef.current;
+    if (!frame || typeof IntersectionObserver === 'undefined') {
       queueMicrotask(() => setArmed(true));
       return;
     }
     const root =
-      img.closest<HTMLElement>('[data-app-scroll-container]') ??
+      frame.closest<HTMLElement>('[data-app-scroll-container]') ??
       document.querySelector<HTMLElement>('[data-image-hero-gallery-scroll]');
-    return whenNear(img, root?.contains(img) ? root : null, () => startTransition(() => setArmed(true)));
-  }, [armed, givenUp, displayKey]);
+    return whenNear(frame, root?.contains(frame) ? root : null, lookAhead, () => startTransition(() => setArmed(true)));
+  }, [armed, givenUp, displayKey, lookAhead]);
 
   // 单次加载超时保护：超时未 onload 视同失败，走降级链
   /* What the timeout does when it fires is an effect event: reading the element and walking the
@@ -288,7 +313,7 @@ function FadeInImageInner({
       setLoad((state) =>
         state.attempt.giveUp
           ? {
-              ...initialState(src, !unoptimized),
+              ...initialState(firstSrc, !unoptimized),
               generation: state.generation + 1,
             }
           : { ...state, generation: state.generation + 1 },
@@ -296,7 +321,7 @@ function FadeInImageInner({
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [heldOffline, givenUp, src, unoptimized]);
+  }, [heldOffline, givenUp, firstSrc, unoptimized]);
 
   const reportedRef = useRef(false);
   useEffect(() => {
@@ -341,7 +366,7 @@ function FadeInImageInner({
     /* Mirror `loaded` directly: a cached picture skips mounting the placeholder altogether
        instead of holding a hidden one for a full fade, while a new attempt restores it. */
     setPlaceholderGone(loaded);
-  }, [displayKey, cacheKey, cachedSrc]);
+  }, [displayKey, cacheKey, cachedSrc, showImage]);
 
   /* **The cosmetic updates are transitions** — a picture's fade starting, its placeholder leaving,
      its timeout arming. They arrive from outside any user event (a `load`, a timer, an observer),
@@ -367,15 +392,12 @@ function FadeInImageInner({
   }
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden contain-paint">
+    <div
+      ref={frameRef}
+      className="relative flex h-full w-full items-center justify-center overflow-hidden contain-paint"
+    >
       {shimmer && !placeholderGone && (
-        /* Quiet surface well with a centred M3E morphing indicator instead of a scanning
-           shimmer beam. Kept as `img`'s immediate `aria-hidden="true"` sibling so route
-           snapshots (`lib/pageSnapshot.ts`) hide it immediately on decoded clones.
-
-           It **cross-fades with the image rather than unmounting on `isLoaded`** — unmounting
-           it in the same commit that flips the image to full opacity left the fade starting
-           from 0 with nothing behind it, so the first frames of an arriving image were blank. */
+        /* Keep the placeholder beneath incoming pixels. Snapshots rely on this sibling order. */
         <MediaLoadingPlaceholder
           variant={placeholderVariant}
           size={placeholderSize}
@@ -386,20 +408,23 @@ function FadeInImageInner({
           className={`transition-opacity spring-default-effects ${isLoaded ? 'opacity-0' : 'opacity-100'}`}
         />
       )}
-      <Image
-        {...props}
-        quality={quality}
-        key={displayKey}
-        src={displaySrc}
-        unoptimized={displayUnoptimized}
-        alt={props.alt || ''}
-        ref={imgRef}
-        className={`${className || ''} ${isLoaded || paintAsServed || paintImmediate ? 'opacity-100' : 'opacity-0'} relative${cachedSrc ? '' : ' transition-opacity spring-default-effects'}`}
-        onLoad={handleLoad}
-        onError={fail}
-        loading={props.loading ?? (eager || cachedSrc ? 'eager' : 'lazy')}
-        decoding={props.decoding ?? (cachedSrc ? 'sync' : 'async')}
-      />
+      {showImage && (
+        <Image
+          {...props}
+          quality={quality}
+          key={displayKey}
+          src={displaySrc}
+          unoptimized={displayUnoptimized}
+          alt={props.alt || ''}
+          ref={imgRef}
+          className={`${className || ''} ${isLoaded || paintAsServed || paintImmediate ? 'opacity-100' : 'opacity-0'} relative${cachedSrc ? '' : ' transition-opacity spring-default-effects'}`}
+          onLoad={handleLoad}
+          onError={singleAttempt ? undefined : fail}
+          onErrorCapture={singleAttempt ? fail : undefined}
+          loading={props.loading ?? (eager || cachedSrc || (lookAhead && armed) ? 'eager' : 'lazy')}
+          decoding={props.decoding ?? (cachedSrc ? 'sync' : 'async')}
+        />
+      )}
     </div>
   );
 }

@@ -16,7 +16,7 @@ import ProgressBar from '@/components/ProgressBar';
 import Radio from '@/components/Radio';
 import SignInRequired from '@/components/SignInRequired';
 import { MediaLoadingPlaceholder, PageLoadingIndicator } from '@/components/LoadingIndicator';
-import TagComboField, { type TagComboFieldHandle } from '@/components/groups/TagComboField';
+import TagComboField, { type TagComboFieldHandle, usePickedTagCategories } from '@/components/groups/TagComboField';
 import TagWell from '@/components/groups/TagWell';
 import { settingsHref } from '@/app/settings/tabs';
 import {
@@ -25,6 +25,7 @@ import {
   UPLOAD_ACCEPT,
   UPLOAD_MAX_BYTES,
   UPLOAD_TYPES,
+  isUploadRating,
   type RatingTag,
 } from '@/lib/api/upload';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
@@ -35,6 +36,7 @@ import { scrollAppToTop } from '@/lib/scrollTo';
 import { UPLOAD_MAX_TAG_INPUT, uploadDescriptionProblem, uploadSourceUrl, uploadTagInput } from '@/lib/uploadLimits';
 import { cn } from '@/lib/utils';
 import SizeSwap from './SizeSwap';
+import UploadAutoTags from './UploadAutoTags';
 import UploadQuickTags from './UploadQuickTags';
 import {
   attachUploadScreen,
@@ -49,7 +51,6 @@ import {
   type UploadOutcome,
 } from './uploadStore';
 
-const RATINGS = new Set<string>(RATING_TAGS.map((rating) => rating.tag));
 const DERPI_RULES = 'https://derpibooru.org/pages/rules';
 /** Derpibooru's own search for the signed-in account's uploads. */
 const DERPI_MY_UPLOADS = 'https://derpibooru.org/search?q=my%3Auploads';
@@ -359,7 +360,12 @@ function ProgressRow({ job, onCancel }: { job: UploadJob; onCancel: () => void }
  * the top in a frame.
  */
 export default function UploadPage() {
-  const { user, token, ready } = useSession();
+  const session = useSession();
+  /* Local input, validation and the measured preview belong to the same owner as the store. */
+  return <UploadScreen key={session.token} {...session} />;
+}
+
+function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
   const router = useRouter();
   const { confirm, confirmDialog } = useConfirm();
   const { draft, job } = useUpload(token);
@@ -371,6 +377,7 @@ export default function UploadPage() {
   const zoneRef = useRef<HTMLDivElement>(null);
   const ratingRef = useRef<HTMLFieldSetElement>(null);
   const tagField = useRef<TagComboFieldHandle>(null);
+  const picked = usePickedTagCategories();
   const sourceRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
@@ -380,6 +387,14 @@ export default function UploadPage() {
 
   const outcome = job?.outcome ?? null;
   const busy = job?.phase === 'staging' || job?.phase === 'submitting';
+  const tagging = draft.autoTags?.phase === 'pending';
+  /* Applying or undoing suggestions edits the same fields as the manual controls. */
+  const applied = draft.autoTags?.phase === 'applied';
+  const [hadSuggestions, setHadSuggestions] = useState(applied);
+  if (hadSuggestions !== applied) {
+    setHadSuggestions(applied);
+    setErrors((previous) => ({ ...previous, rating: draft.rating ? undefined : previous.rating, tags: undefined }));
+  }
   /* A refusal's per-field complaints land on their fields, once per outcome; editing a field
      clears its own. During render, the documented pattern for state that follows a value. */
   if (outcome !== seenOutcome) {
@@ -509,7 +524,7 @@ export default function UploadPage() {
     [formDraft.tags, formDraft.rating],
   );
 
-  const edit = (patch: Partial<UploadDraft>, fields: (keyof Errors)[]) => {
+  const edit = (patch: Partial<Omit<UploadDraft, 'autoTags'>>, fields: (keyof Errors)[]) => {
     if (!token) return;
     updateDraft(token, patch);
     clearOutcome(token);
@@ -533,22 +548,24 @@ export default function UploadPage() {
 
   /** Tags typed or picked: a rating goes to the rating choice, the rest to the list. */
   const addTags = (incoming: string[]) => {
-    let rating = draft.rating;
+    let rating: RatingTag | undefined;
     const list = [...draft.tags];
     for (const tag of incoming) {
-      if (RATINGS.has(tag)) rating = tag as RatingTag;
+      if (isUploadRating(tag)) rating = tag;
       else if (!list.includes(tag)) list.push(tag);
     }
-    edit({ rating, tags: list }, rating !== draft.rating ? ['tags', 'rating'] : ['tags']);
+    if (rating) edit({ rating, tags: list }, ['tags', 'rating']);
+    else edit({ tags: list }, ['tags']);
   };
 
-  const toggleTag = (tag: string) => {
+  const toggleTag = (tag: string, category: string) => {
+    picked.remember(tag, category);
     if (draft.tags.includes(tag)) edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags']);
     else addTags([tag]);
   };
 
   const submit = async () => {
-    if (!token || !apiKey || busy || landing) return;
+    if (!token || !apiKey || busy || landing || tagging) return;
     const found = validate(draft);
     setErrors(found);
     if (found.file) {
@@ -692,6 +709,12 @@ export default function UploadPage() {
               {errors.file}
             </p>
           )}
+          <UploadAutoTags
+            token={token}
+            file={preview?.file === formDraft.file ? formDraft.file : null}
+            result={formDraft.autoTags}
+            disabled={showBusy}
+          />
         </div>
 
         <form
@@ -733,6 +756,7 @@ export default function UploadPage() {
           <div className="space-y-4">
             <TagComboField
               ref={tagField}
+              onPickCategory={picked.remember}
               label="添加标签"
               placeholder="搜索或输入标签，回车添加"
               chosen={chosen}
@@ -745,7 +769,9 @@ export default function UploadPage() {
               level={2}
               title="已添加的标签"
               tags={formDraft.tags}
+              categories={picked.categories}
               onRemove={(tag) => edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags'])}
+              fallbackFocus={() => tagField.current?.focus()}
               empty="暂无标签"
               disabled={showBusy}
             />
@@ -771,7 +797,7 @@ export default function UploadPage() {
             disabled={showBusy}
             error={errors.description}
             helper="选填"
-            rows={3}
+            rows={4}
             placeholder="介绍此作品"
             onChange={(event) => edit({ description: event.target.value }, ['description'])}
           />
@@ -823,6 +849,7 @@ export default function UploadPage() {
               variant="filled"
               size="lg"
               fullWidth
+              disabled={tagging}
               loading={showBusy}
               icon={<MdCloudUpload />}
               className="mt-6"

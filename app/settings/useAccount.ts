@@ -49,7 +49,7 @@ export function saveAccountFields(token: string, fields: Partial<AccountRecord>)
   const current = readUserInfo();
   if (!current || current.token !== token) return false;
   const cached = sessionUser.peek({ token }).data;
-  if (cached?.kind === 'ok') sessionUser.write({ token }, { kind: 'ok', user: { ...cached.user, ...fields } });
+  if (cached?.kind === 'ok') sessionUser.write({ token }, { ...cached, user: { ...cached.user, ...fields } });
   return updateUserInfo(token, fields);
 }
 

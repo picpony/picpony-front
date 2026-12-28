@@ -5,8 +5,8 @@
  * JSZip: the pictures are already compressed, so a store-only archive (`lib/zip.ts`) holds them as
  * they are.
  *
- * - **Direct from `derpicdn.net`**: canonical original URLs.
- * - **One picture at a time**, so a slow transfer holds one connection, and the caller can stop between
+ * - Route each transfer like the viewer; keep canonical URLs for archive names.
+ * - **One picture at a time**, at most two active ranges, and the caller can stop between
  *   any two. A transfer that stalls fails (no bytes for 20 s), and so does one that crawls: past
  *   45 s, one averaging under 128 KiB/s (review P4-F6 — a flat 45 s failed every original over
  *   ~30MB on a 5 Mbit/s line however steadily it arrived).
@@ -20,20 +20,16 @@
  *   made safe and de-duplicated, `pony_<id>.png` when nothing is left.
  */
 
+import { fileBytes, readDownload, saveBlob } from '@/lib/download';
+import type { OriginalProof } from '@/lib/mediaParts';
 import { FAVE_PAGE_SIZE } from '@/lib/favorites';
 import { originalMediaSource } from '@/lib/mediaSize';
 import type { PonyImage } from '@/lib/types/image';
 import { ZipWriter, uniqueEntryName } from '@/lib/zip';
 
-const STALL_MS = 20_000;
 const TRANSFER_MS = 45_000;
 /** The slowest average a transfer may keep once past `TRANSFER_MS`: each byte buys this much time. */
 const MIN_RATE_BYTES_PER_MS = (128 * 1024) / 1000;
-
-function isMedia(response: Response): boolean {
-  const type = (response.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
-  return type.startsWith('image/') || type.startsWith('video/') || type === 'application/octet-stream';
-}
 
 /**
  * How long a transfer that has received `bytes` may have taken in all: `TRANSFER_MS`, plus the time
@@ -43,52 +39,11 @@ export function transferBudgetMs(bytes: number): number {
   return TRANSFER_MS + bytes / MIN_RATE_BYTES_PER_MS;
 }
 
-/** The body as bytes, failing if no bytes arrive for `STALL_MS` or it falls behind `transferBudgetMs`. */
-async function readBytes(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+/** Only a complete transfer is copied into the ZIP. */
+async function readBytes(raw: string, proof: OriginalProof, signal?: AbortSignal): Promise<Uint8Array> {
+  const file = await readDownload(raw, signal, transferBudgetMs, proof);
   signal?.throwIfAborted();
-  const controller = new AbortController();
-  const forward = () => controller.abort(signal?.reason);
-  signal?.addEventListener('abort', forward, { once: true });
-  const started = Date.now();
-  const timeout = () => controller.abort(new DOMException('timeout', 'TimeoutError'));
-  let overall = setTimeout(timeout, transferBudgetMs(0));
-  let stall = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
-  try {
-    const response = await fetch(url, {
-      mode: 'cors',
-      credentials: 'omit',
-      signal: controller.signal,
-    });
-    if (!response.ok || !isMedia(response)) {
-      void response.body?.cancel().catch(() => {});
-      throw new Error(`HTTP ${response.status}`);
-    }
-    const reader = response.body?.getReader();
-    if (!reader) return new Uint8Array(await response.arrayBuffer());
-    const chunks: Uint8Array[] = [];
-    let length = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      clearTimeout(stall);
-      if (done) break;
-      chunks.push(value);
-      length += value.length;
-      clearTimeout(overall);
-      overall = setTimeout(timeout, Math.max(0, started + transferBudgetMs(length) - Date.now()));
-      stall = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
-    }
-    const bytes = new Uint8Array(length);
-    let at = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, at);
-      at += chunk.length;
-    }
-    return bytes;
-  } finally {
-    clearTimeout(overall);
-    clearTimeout(stall);
-    signal?.removeEventListener('abort', forward);
-  }
+  return fileBytes(file);
 }
 
 export interface ZipOutcome {
@@ -105,7 +60,7 @@ export interface ZipOutcome {
  * with what was packed; a cancel keeps what had arrived (the caller decides whether to save it).
  */
 export async function packFavourites(
-  images: readonly Pick<PonyImage, 'id' | 'view_url' | 'representations'>[],
+  images: readonly Packable[],
   {
     signal,
     onProgress,
@@ -126,12 +81,12 @@ export async function packFavourites(
     let bytes: Uint8Array | null = null;
     if (raw) {
       try {
-        bytes = await readBytes(raw, signal);
+        bytes = await readBytes(raw, image, signal);
       } catch {
         /* Counted as failed below unless cancelled. */
       }
     }
-    if (bytes && bytes.length > 0) zip.add(uniqueEntryName(raw, `pony_${image.id}.png`, taken), bytes);
+    if (bytes) zip.add(uniqueEntryName(raw, `pony_${image.id}.png`, taken), bytes);
     else if (!signal?.aborted) failed += 1;
     done += 1;
     onProgress?.(done, failed, images.length);
@@ -153,7 +108,7 @@ export const ARCHIVE_LIMIT = FAVE_PAGE_SIZE;
 export const ARCHIVE_BYTES = 300 * 1024 * 1024;
 const UNKNOWN_SIZE = 5 * 1024 * 1024;
 
-type Packable = Pick<PonyImage, 'id' | 'view_url' | 'representations'> & { size?: unknown };
+type Packable = Pick<PonyImage, 'id' | 'view_url' | 'representations'> & OriginalProof;
 
 /** `images` cut into archives: at most `ARCHIVE_LIMIT` pictures and `ARCHIVE_BYTES` each. */
 export function planArchives<T extends Packable>(images: readonly T[]): T[][] {
@@ -236,16 +191,7 @@ export function archiveName(stamp: number, part = 1, parts = 1): string {
 
 /** Hand the archive to the browser's own download, under the original front end's name. */
 export function saveArchive(archive: Blob, name = archiveName(Date.now())) {
-  const href = URL.createObjectURL(archive);
-  const anchor = document.createElement('a');
-  anchor.href = href;
-  anchor.download = name;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  /* Revoked a beat later: revoking in the same task cancels the download in some engines. */
-  setTimeout(() => URL.revokeObjectURL(href), 30_000);
+  saveBlob(archive, name, 30_000);
 }
 
 /** 已打包 3 张，失败 1 张 — and, for a batch saved in several archives, how many: 分为 3 个压缩包. */

@@ -48,6 +48,133 @@ def only(method, handler):
     return lambda route: handler(route) if route.request.method == method else route.fallback()
 
 
+def paging_actions(context, base):
+    """One Back per explicit turn, including skipped numbers and same-address screen state."""
+    page = context.new_page()
+    page.set_default_timeout(10000)
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.set_viewport_size({'width': 600, 'height': 900})
+    pager = page.locator('main [data-pagination]:not([data-tab-pane]:not([data-tab-pane-active]) *)')
+    current = pager.locator('[aria-current=page]')
+
+    def turn(number):
+        pager.get_by_role('button', name=f'第 {number} 页', exact=True).click()
+        expect(current).to_have_text(str(number))
+
+    try:
+        page.goto(base + '/', wait_until='networkidle')
+        home = page.locator('[data-tab-pane=home-feed]')
+        first = home.locator('a[href="/pic/2000"]')
+        expect(first).to_be_visible()
+        # Playwright may scroll again to make the button clickable. Compare against the
+        # actual offset when the page turn starts, before Pagination moves the scroller.
+        pager.evaluate("""nav => nav.addEventListener('click', () => {
+            nav.dataset.departure = document.querySelector('main').scrollTop;
+        }, {capture: true, once: true})""")
+        turn(2)
+        start = float(pager.get_attribute('data-departure'))
+        assert start > 0
+        expect(page).to_have_url(base + '/?page=2')
+        expect(home.locator('a[href="/pic/3000"]')).to_be_visible()
+        page.go_back()
+        expect(page).to_have_url(base + '/')
+        expect(current).to_have_text('1')
+        expect(first).to_be_visible()
+        page.wait_for_function("y => Math.abs(document.querySelector('main').scrollTop - y) < 3", arg=start)
+        page.go_forward()
+        expect(current).to_have_text('2')
+
+        # The forum's page must not overwrite the gallery's ?page=2 underneath it.
+        page.locator('[data-tab=forum]').click()
+        expect(page.locator('[data-tab-pane=forum]')).to_have_attribute('data-tab-pane-active', '')
+        expect(page).to_have_url(base + '/?page=2&tab=forum')
+        forum = page.url
+        turn(3)
+        turn(2)
+        page.go_back()
+        expect(current).to_have_text('3')
+        expect(page).to_have_url(forum)
+        page.go_back()
+        expect(current).to_have_text('1')
+        page.go_forward()
+        expect(current).to_have_text('3')
+        page.locator('[data-tab=gallery]').click()
+        expect(page).to_have_url(base + '/?page=2')
+        expect(current).to_have_text('2')
+        page.go_back()
+        expect(page).to_have_url(base + '/')
+        expect(current).to_have_text('1')
+
+        search = base + '/search?q=pony&sort=score&dir=asc'
+        page.goto(search, wait_until='networkidle')
+        turn(3)
+        expect(page).to_have_url(search + '&page=3')
+        expect(page.locator('main a[href="/pic/4000"]')).to_be_visible()
+        page.go_back()
+        expect(page).to_have_url(search)
+        expect(current).to_have_text('1')
+        page.go_forward()
+        expect(current).to_have_text('3')
+
+        # An auto-selected pane has no ?tab= on its first entry. After a switch in place,
+        # Back must restore both that pane and its page, without rewriting the bare address.
+        def announcements(route):
+            older = 'before' in urllib.parse.parse_qs(urllib.parse.urlparse(route.request.url).query)
+            row = {
+                'id': 1 if older else 2, 'version': '1.0', 'title': 'Older release' if older else 'Latest release',
+                'content': 'Fixture release notes', 'created_at': STAMP,
+            }
+            fulfill_json(route, {'announcements': [row], 'next_cursor': None if older else 2})
+
+        page.route(api_route('/announcements'), announcements)
+        page.goto(base + '/messages', wait_until='networkidle')
+        notices = page.get_by_role('tab', name='公告', exact=True)
+        system = page.get_by_role('tab', name='系统', exact=True)
+        expect(notices).to_have_attribute('aria-selected', 'true')
+        turn(2)
+        expect(page.get_by_role('heading', name='Older release')).to_be_visible()
+        expect(page).to_have_url(base + '/messages')
+        system.click()
+        expect(page).to_have_url(base + '/messages?tab=notification')
+        expect(system).to_have_attribute('aria-selected', 'true')
+        page.go_back()
+        expect(notices).to_have_attribute('aria-selected', 'true')
+        expect(current).to_have_text('1')
+        expect(page.get_by_role('heading', name='Latest release')).to_be_visible()
+        expect(page).to_have_url(base + '/messages')
+        page.go_forward()
+        expect(system).to_have_attribute('aria-selected', 'true')
+        expect(page).to_have_url(base + '/messages?tab=notification')
+        expect(page.get_by_text('Fixture notification body', exact=True)).to_be_visible()
+        # Applying the explicit tab on Forward must not overwrite the prior bare entry.
+        page.go_back()
+        expect(notices).to_have_attribute('aria-selected', 'true')
+        expect(current).to_have_text('1')
+        expect(page).to_have_url(base + '/messages')
+
+        # A manual turn leaves the targeted reply behind but Back restores the original hash.
+        def comments(route):
+            n = int(urllib.parse.parse_qs(urllib.parse.urlparse(route.request.url).query)['page'][0])
+            row = {
+                'id': n, 'post_id': 1, 'user_id': 1, 'content': f'Reply {n}', 'created_at': STAMP,
+                'author': {**ADMIN_USER, 'equipped_badges': []},
+            }
+            fulfill_json(route, {'comments': [row], 'total': 21, 'total_pages': 2})
+
+        page.route(api_route('/forum/posts/1/comments'), comments)
+        page.goto(base + '/forum/1#reply-1', wait_until='networkidle')
+        turn(2)
+        expect(page).to_have_url(base + '/forum/1?page=2')
+        page.go_back()
+        expect(page).to_have_url(base + '/forum/1#reply-1')
+        expect(current).to_have_text('1')
+        expect(page.locator('#reply-1')).to_be_visible()
+        assert not errors, errors
+    finally:
+        page.close()
+
+
 def admin_actions(context, base):
     """Exercise real event handlers with delayed, denied and out-of-order local responses."""
 
@@ -56,6 +183,40 @@ def admin_actions(context, base):
         while len(pending) < count and time.monotonic() < deadline:
             page.wait_for_timeout(20)
         assert len(pending) == count, f'Expected {count} requests, got {len(pending)}'
+
+    # Keyboard focus must not load a sub-pane. A narrow section jump keeps the same
+    # panel instances, so the user's search survives the round trip.
+    page = context.new_page()
+    banner_reads = []
+    page.on('request', lambda req: banner_reads.append(req.url) if '/admin/banner-announcements' in req.url else None)
+    try:
+        page.set_viewport_size({'width': 390, 'height': 844})
+        page.goto(base + '/admin?tab=users', wait_until='networkidle')
+        search = page.get_by_role('tabpanel', name='用户管理').get_by_role('searchbox')
+        search.fill('Review')
+        page.get_by_role('button', name='全部分区', exact=True).click()
+        picker = page.get_by_role('dialog', name='全部分区', exact=True)
+        picker.get_by_role('button', name='公告管理', exact=True).click()
+        expect(picker).to_be_hidden()
+        expect(page).to_have_url(base + '/admin?tab=announcement')
+        expect(page.locator('[data-tab-pane=users]')).to_have_attribute('inert', '')
+        notice = page.get_by_role('tab', name='公告', exact=True)
+        notice.press('ArrowRight')
+        banner = page.get_by_role('tab', name='横幅公告', exact=True)
+        expect(banner).to_be_focused()
+        expect(notice).to_have_attribute('aria-selected', 'true')
+        assert not banner_reads, 'Arrowing past a tab must not start a read'
+        banner.press('Enter')
+        expect(page.get_by_role('heading', name='添加横幅公告')).to_be_visible()
+        expect(page.get_by_text('暂无横幅公告', exact=True)).to_be_visible()
+        assert len(banner_reads) == 1
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        rail = page.get_by_role('tablist', name='管理面板分区')
+        expect(rail).to_have_attribute('aria-orientation', 'vertical')
+        rail.get_by_role('tab', name='用户管理', exact=True).click()
+        expect(search).to_have_value('Review')
+    finally:
+        page.close()
 
     page = context.new_page()
     audit_reads = []
@@ -143,6 +304,46 @@ def admin_actions(context, base):
 
     page = context.new_page()
     pending = []
+    # The second cursor is the last known page immediately, before its rows arrive.
+    def sent_notice(number):
+        return {'id': number, 'recipient_id': None, 'username': None, 'kind': 'system',
+                'title': f'Sent notice {number}', 'content': 'Body', 'important': False, 'created_at': STAMP}
+
+    def notification_history(route):
+        if 'before' in urllib.parse.parse_qs(urllib.parse.urlparse(route.request.url).query):
+            pending.append(route)
+        else:
+            fulfill_json(route, {'notifications': [sent_notice(2)], 'next_cursor': 2})
+
+    page.route(api_route('/admin/notifications'), only('GET', notification_history))
+    try:
+        page.goto(base + '/admin?tab=notifications', wait_until='networkidle')
+        pager = page.locator('main [data-pagination]')
+        forward = pager.get_by_role('button', name='下一页', exact=True)
+        previous = pager.get_by_role('button', name='上一页', exact=True)
+        assert previous.evaluate('button => button.disabled')
+        forward.press('Enter')
+        wait_requests(page, pending, 1)
+        expect(pager).to_have_attribute('aria-busy', 'true')
+        expect(forward).to_be_focused()
+        expect(forward).to_have_attribute('aria-disabled', 'true')
+        expect(page.locator('main [inert].paging-dim').get_by_text('Sent notice 2', exact=True)).to_have_count(1)
+        page.keyboard.press('Enter')
+        previous.press('Enter')
+        expect(pager.locator('[aria-current=page]')).to_have_text('2')
+        assert len(pending) == 1
+        fulfill_json(pending[0], {'notifications': [sent_notice(1)], 'next_cursor': None})
+        expect(page.get_by_text('Sent notice 1', exact=True)).to_be_visible()
+        expect(previous).to_be_focused()
+        assert forward.evaluate('button => button.disabled')
+        page.keyboard.press('Enter')
+        expect(pager.locator('[aria-current=page]')).to_have_text('1')
+        expect(previous).to_be_focused()
+    finally:
+        page.close()
+
+    page = context.new_page()
+    pending = []
     page.route(api_route('/admin/notifications'), only('POST', pending.append))
     try:
         page.goto(base + '/admin?tab=notifications', wait_until='networkidle')
@@ -208,8 +409,16 @@ def admin_actions(context, base):
     try:
         page.goto(base + '/admin?tab=shop', wait_until='networkidle')
         add_form = page.get_by_role('form', name='添加商品', exact=True)
+        create_item = page.get_by_role('button', name='添加商品', exact=True)
+        expect(create_item).to_have_attribute('aria-expanded', 'false')
+        expect(add_form).to_have_count(0)
+        create_item.click()
         field = add_form.get_by_label('商品名称', exact=False)
         field.fill('New fixture item')
+        page.get_by_role('button', name='收起表单', exact=True).click()
+        expect(add_form).to_have_count(0)
+        create_item.click()
+        expect(field).to_have_value('New fixture item')
         add = add_form.get_by_role('button', name='添加商品', exact=True)
         add.evaluate('(button) => {button.click(); button.click()}')
         wait_requests(page, pending, 1)
@@ -251,6 +460,11 @@ def admin_actions(context, base):
         expect(editor.get_by_label('商品名称', exact=False)).to_have_value('Edited fixture item')
         expect(save).not_to_have_attribute('aria-busy', 'true')
         editor.get_by_role('button', name='取消', exact=True).click()
+        discard = page.get_by_role('alertdialog', name='确认放弃修改', exact=True)
+        discard.get_by_role('button', name='取消', exact=True).click()
+        expect(editor.get_by_label('商品名称', exact=False)).to_have_value('Edited fixture item')
+        edit.click()
+        discard.get_by_role('button', name='放弃修改', exact=True).click()
         expect(editor).not_to_be_visible()
         expect(edit).to_be_focused()
         expect(field).to_have_value('New fixture item')
@@ -277,7 +491,15 @@ def inspect_route(page, base, output, name, route_path, results, failures):
             expect(page.get_by_role('tab', name=labels[requested], exact=True)).to_have_count(0)
             expect(page).to_have_url(re.compile(r'/messages\?tab=notification$'))
         elif 'to' in query and page.viewport_size['width'] < 500:
-            expect(page.get_by_role('dialog', name=re.compile(r'^与 .+ 的私信$'))).to_be_visible()
+            chat = page.get_by_role('dialog', name=re.compile(r'^与 .+ 的私信$'))
+            expect(chat).to_be_visible()
+            assert chat.get_attribute('aria-modal') != 'true'
+            assert page.locator('main#app-main').evaluate('el => Boolean(el.closest("[inert]"))')
+            menu = page.locator('[data-app-bar] button').first
+            menu.focus()
+            expect(menu).to_be_focused()
+            page.get_by_role('link', name='跳到主要内容').press('Enter')
+            expect(chat).to_be_focused()
         else:
             page.get_by_role('tab', name=labels[requested], exact=True).click()
             expect(page.get_by_role('tab', name=labels[requested], exact=True)).to_have_attribute(
@@ -338,6 +560,10 @@ def inspect_route(page, base, output, name, route_path, results, failures):
         pass
 
     report = run_axe_audit(page)
+    if route_path.startswith('/messages?tab=chat&to=') and name == 'mobile-admin':
+        page.keyboard.press('Escape')
+        expect(page.locator('[data-conversation-screen]')).to_have_count(0)
+        assert page.locator('main#app-main').evaluate('el => !el.closest("[inert]")')
     report.update({'profile': name, 'route': route_path, 'status': response.status, 'pageErrors': errors})
     results.append(report)
     bad = report['violations'] or errors or report['invalidNestedControls'] or report['textLength'] == 0
@@ -414,6 +640,14 @@ def main():
                         finally:
                             page.close()
                     if name == 'desktop-admin':
+                        try:
+                            paging_actions(context, base)
+                            results.append({'profile': name, 'route': 'paging history', 'passed': True})
+                        except Exception as error:
+                            entry = {'profile': name, 'route': 'paging history', 'error': str(error)}
+                            failures.append(entry)
+                            results.append(entry)
+                            print(f'FAIL paging history: {error}', flush=True)
                         try:
                             admin_actions(context, base)
                             results.append({'profile': name, 'route': 'admin behaviors', 'passed': True})

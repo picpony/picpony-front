@@ -30,7 +30,7 @@ interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'chi
    * busy state with a motion of its own passes it here — `LoadMoreButton`'s dots.
    */
   busyIcon?: ReactNode;
-  /** Hide the label below `sm`, keeping a square icon-only button. */
+  /** In a compact column keep just the icon, its name and a tooltip. */
   responsiveLabel?: boolean;
   fullWidth?: boolean;
   children?: ReactNode;
@@ -73,12 +73,12 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   // A busy action retains its own ink and container; only its glyph changes.
   const spinner = busyIcon ?? <Spinner size={size === 'lg' ? 'md' : 'sm'} tone="inherit" />;
 
-  /* Below `sm`, `responsiveLabel` puts the label behind `display: none`, which
+  /* In a compact column, `responsiveLabel` puts the label behind `display: none`, which
      removes it from the accessibility tree as well as from layout — so derive an
      accessible name from a string label when the call site gave none. An explicit
      `aria-label` still wins. */
-  const derivedLabel =
-    responsiveLabel && typeof children === 'string' && !rest['aria-label'] ? children : rest['aria-label'];
+  const collapse = responsiveLabel && Boolean(icon || trailingIcon);
+  const derivedLabel = collapse && typeof children === 'string' && !rest['aria-label'] ? children : rest['aria-label'];
 
   return (
     <button
@@ -105,7 +105,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
       className={buttonClasses({
         variant,
         size,
-        responsiveLabel,
+        responsiveLabel: collapse,
         fullWidth,
         disabled: disabled || loading,
         loading,
@@ -120,7 +120,8 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
       <ButtonContent
         icon={icon}
         trailingIcon={trailingIcon}
-        responsiveLabel={responsiveLabel}
+        responsiveLabel={collapse}
+        collapsedHint={disabled || loading ? undefined : derivedLabel}
         loading={loading}
         busyIcon={spinner}
       >

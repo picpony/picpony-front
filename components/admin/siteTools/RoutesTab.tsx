@@ -1,24 +1,65 @@
 'use client';
 
-import { applySavedRoutePolicy } from '@/lib/route';
+import { useId, useState } from 'react';
+import Button from '@/components/Button';
+import Collapse from '@/components/Collapse';
+import { MdExpandMore } from '@/components/icons/common';
+import { applySavedRoutePolicy, refreshRoutePolicy } from '@/lib/route';
+import { isApiError } from '@/lib/api/errors';
+import { readToken } from '@/lib/hooks';
 import * as api from '@/lib/api/adminSiteTools';
-import { apiRouteFields, routePayload } from '@/lib/adminSiteTools/model';
+import { galleryRouteFields, mediaControlPatch, routePayload } from '@/lib/adminSiteTools/model';
 import type { SiteStatusResponse } from '@/lib/types/site';
 import SectionHeading from '@/components/SectionHeading';
 import { AdminNote } from '../AdminForm';
 import SectionHeader from '../SectionHeader';
 import { useAdminQuery } from '../queries';
 import type { AdminPanelProps } from '../registry';
-import { ConfigEditor, ReadState, protectedPanel } from './common';
+import { ConfigEditor, ReadState, protectedPanel, SettingsFields, type EditorFields } from './common';
+import MediaFields, { describeMedia } from './MediaControl';
 import { routesQuery } from './queries';
 
-const POLICY_LABELS = Object.fromEntries((apiRouteFields[0].options ?? []).map((o) => [o.value, o.label]));
+const POLICY_LABELS = Object.fromEntries((galleryRouteFields[0].options ?? []).map((o) => [o.value, o.label]));
 /** How many of the latest automatic switches the panel lists. */
 const HISTORY_SHOWN = 5;
 
+const PRIMARY_FIELDS = galleryRouteFields.slice(0, 1);
+const BACKUP_FIELDS = galleryRouteFields.slice(1);
+
+function BackupFields(editor: EditorFields) {
+  const panel = useId();
+  const [editing, setEditing] = useState(false);
+  const required = editor.values.policy === 'third_party' || !!editor.errors.third_party_urls;
+  const open = required || editing;
+  return (
+    <div>
+      {!required && (
+        <Button
+          size="xs"
+          variant="text"
+          aria-expanded={open}
+          aria-controls={panel}
+          disabled={editor.busy}
+          trailingIcon={
+            <MdExpandMore className={`transition-[rotate] spring-fast-spatial ${open ? 'rotate-180' : 'rotate-0'}`} />
+          }
+          onClick={() => setEditing(!editing)}
+        >
+          第三方备用线路
+        </Button>
+      )}
+      <Collapse id={panel} open={open}>
+        <div className={required ? undefined : 'pt-3'}>
+          <SettingsFields fields={BACKUP_FIELDS} {...editor} />
+        </div>
+      </Collapse>
+    </div>
+  );
+}
+
 /**
- * 全站线路: the stored API line every browser applies (`GET /routing-policy`), which the relay's
- * origin alert also switches to a third-party candidate and back (`GET /admin/api-route-policy`).
+ * 全站线路: the stored API line and the independent media override. The relay's origin alert
+ * switches only the API line to a third-party candidate and back.
  * A save is applied to this browser at once from the answer (its `global_*` keys are the patch
  * `applySavedRoutePolicy` takes).
  */
@@ -32,10 +73,12 @@ function RoutesTab({ token }: AdminPanelProps) {
   const data = routes.data;
   return (
     <div className="space-y-6">
-      <SectionHeader section="routes" onRefresh={routes.refresh} isLoading={routes.refreshing} />
-      <AdminNote>
-        所有访客与用户按此线路访问图库 API；原站异常时将自动切换至可用的第三方候选地址，恢复后切回原线路。
-      </AdminNote>
+      <SectionHeader
+        section="routes"
+        onRefresh={routes.refresh}
+        isLoading={routes.refreshing}
+        refreshLabel="刷新用量"
+      />
       <ReadState
         title="全站线路加载失败"
         loading={routes.loading}
@@ -45,15 +88,44 @@ function RoutesTab({ token }: AdminPanelProps) {
         {data && (
           <>
             <ConfigEditor
-              title="API 线路"
+              key={`${data.revision}:${data.media?.version}:${data.media?.untilMs}`}
+              title="线路设置"
               token={token}
               initial={data.api}
-              fields={apiRouteFields}
-              validate={routePayload}
-              save={(v) => api.saveApiRoute(token, v)}
+              fields={PRIMARY_FIELDS}
+              extraFields={(editor) => (
+                <>
+                  <BackupFields {...editor} />
+                  <MediaFields {...editor} media={data.media} />
+                </>
+              )}
+              validate={(v) => {
+                routePayload(v);
+                if (data.media) mediaControlPatch(data.media, v);
+              }}
+              save={async (v) => {
+                try {
+                  return await api.saveApiRoute(token, v, data.media);
+                } catch (error) {
+                  // A receipt may already have changed the public policy or the local pin.
+                  // Reconcile both reads without replaying the write or changing accounts.
+                  if (
+                    isApiError(error) &&
+                    error.status === 409 &&
+                    error.code?.startsWith('MEDIA_') &&
+                    readToken() === token
+                  ) {
+                    void refreshRoutePolicy();
+                    routesQuery.invalidate(token);
+                  }
+                  throw error;
+                }
+              }}
               refresh={applied}
               confirmation={(v) =>
-                `确定要修改全站 API 线路吗？所有访客与用户都会受此规则影响。${v.third_party_pass_api_key ? '用户的 API Key 将会传给所配置的第三方服务。' : ''}`
+                `图库 API：${POLICY_LABELS[String(v.policy)]}。` +
+                describeMedia(v, data.media) +
+                (v.third_party_pass_api_key ? '用户的 API Key 将会传给所配置的第三方服务。' : '')
               }
             >
               {(data.currentUrl || data.previousPolicy) && (

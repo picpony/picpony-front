@@ -1,7 +1,10 @@
-import { DERPIBOORU_API_BASE } from '@/lib/constants';
-import type { DetailSeed, PonyImage } from '@/lib/types/image';
+import { readBlockFilters } from '@/lib/blockFilters.server';
+import { DERPI_SEED_TIMEOUT_MS, fetchDerpiSeed } from '@/lib/derpi.server';
+import { detailRequirement, isWithheldBy } from '@/lib/imageFilters';
+import { parseBrowsingFingerprint, UNMIRRORABLE_FINGERPRINT } from '@/lib/searchQuery';
+import type { DetailSeed, PonyImage, RestrictedDetail } from '@/lib/types/image';
 import { createServerMemo } from '@/lib/serverMemo';
-import { tagTranslationKey } from '@/lib/tagTranslations';
+import { tagTranslationKey, type TagGlossary } from '@/lib/tagTranslations';
 import { upstreamOrigin } from '@/lib/upstream.server';
 
 /**
@@ -29,9 +32,6 @@ import { upstreamOrigin } from '@/lib/upstream.server';
 /** Matches `lib/detail.ts`'s own TTL, so both sides of the handoff share a clock. */
 const TTL_MS = 2 * 60 * 1000;
 
-/** The content, not a hint: the home feed's bound. The document streams meanwhile. */
-const TIMEOUT_MS = 2500;
-
 /**
  * The glossary's names get what is left of the read's budget, up to this. Worth waiting for: a
  * name that misses the first paint cannot be swapped in while the tag list is on screen (it would
@@ -45,26 +45,6 @@ const MAX_SLOTS = 64;
 /** Derpibooru's ids are positive integers well inside this. */
 const MAX_ID = 2 ** 31 - 1;
 
-/**
- * After a rate limit or an outage the server leaves Derpibooru alone for a while: every SSR read
- * comes from one address, so a 429 is the whole site's (`lib/feed.server.ts` keeps its own pause
- * for the same reason). `Retry-After` is honoured up to the cap.
- */
-const BACKOFF_DEFAULT_MS = 15_000;
-const BACKOFF_MAX_MS = 60_000;
-let backoffUntil = 0;
-
-function backoffFrom(response: Response): number {
-  const header = response.headers.get('retry-after');
-  if (header) {
-    const seconds = Number(header);
-    const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
-    if (Number.isFinite(ms) && ms > 0) return Math.min(ms, BACKOFF_MAX_MS);
-  }
-  return BACKOFF_DEFAULT_MS;
-}
-
-const DERPI_UPSTREAM = process.env.PICPONY_DERPI_ORIGIN || DERPIBOORU_API_BASE;
 /** The absolute origin of PicPony's backend (`/api/v1`): Node's `fetch` rejects a relative URL. */
 const PICPONY_UPSTREAM = upstreamOrigin();
 
@@ -110,9 +90,9 @@ function trimRecord(image: PonyImage): PonyImage {
   return row as unknown as PonyImage;
 }
 
-async function readTranslations(tags: string[], deadline: number): Promise<Record<string, string | null> | null> {
+async function readGlossary(tags: string[], deadline: number): Promise<TagGlossary | null> {
   const keys = [...new Set(tags.map(tagTranslationKey).filter(Boolean))].slice(0, 500);
-  if (keys.length === 0) return {};
+  if (keys.length === 0) return { translations: {}, categories: {} };
   const budget = Math.min(TRANSLATION_BUDGET_MS, deadline - Date.now());
   if (budget <= 50) return null;
   try {
@@ -128,8 +108,13 @@ async function readTranslations(tags: string[], deadline: number): Promise<Recor
       return null;
     }
     /* An untranslated tag is absent from `translations` (`dictionary::translations`). */
-    const { translations } = (await res.json()) as { translations: Record<string, string> };
-    return Object.fromEntries(keys.map((key) => [key, translations[key] || null]));
+    const { translations, categories } = (await res.json()) as TagGlossary;
+    return {
+      translations: Object.fromEntries(
+        keys.map((key) => [key, typeof translations[key] === 'string' ? translations[key] : null]),
+      ),
+      categories: categories ?? {},
+    };
   } catch {
     return null;
   }
@@ -140,30 +125,17 @@ const read = createServerMemo<[number], DetailSeed>({
   max: MAX_SLOTS,
   keyOf: (id) => String(id),
   load: async (id: number): Promise<DetailSeed | null> => {
-    if (Date.now() < backoffUntil) return null;
-    const deadline = Date.now() + TIMEOUT_MS;
+    const deadline = Date.now() + DERPI_SEED_TIMEOUT_MS;
     try {
-      const res = await fetch(`${DERPI_UPSTREAM}/images/${id}`, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        /* A server may name itself (Derpibooru asks API clients to); only a browser must not. */
-        headers: { 'User-Agent': 'PicPony/1.0' },
-      });
-      if (res.status === 404) {
-        void res.body?.cancel().catch(() => {});
-        return { id, image: null, translations: null, generatedAt: Date.now() };
-      }
-      if (!res.ok) {
-        if (res.status === 429 || res.status >= 500) backoffUntil = Date.now() + backoffFrom(res);
-        void res.body?.cancel().catch(() => {});
-        return null;
-      }
+      const res = await fetchDerpiSeed(`/images/${id}`);
+      if (res?.status === 404) return { id, image: null, glossary: null, generatedAt: Date.now() };
+      if (!res?.ok) return null;
       const body = (await res.json()) as { image?: unknown };
       const image = body?.image as PonyImage | undefined;
       if (!image || typeof image !== 'object' || image.id !== id) return null;
       const tags = Array.isArray(image.tags) ? image.tags.filter((tag): tag is string => typeof tag === 'string') : [];
-      const translations = await readTranslations(tags, deadline);
-      return { id, image: trimRecord(image), translations, generatedAt: Date.now() };
+      const glossary = await readGlossary(tags, deadline);
+      return { id, image: trimRecord(image), glossary, generatedAt: Date.now() };
     } catch {
       /* A timeout, an offline upstream, an HTML error page: no seed, and the page reads the
          record in the browser as it always could. Not logged — it would log on every miss. */
@@ -172,9 +144,19 @@ const read = createServerMemo<[number], DetailSeed>({
   },
 });
 
-/** The seed for `/pic/<id>`, or `null` when the id is not one or the read did not land in time. */
-export async function readImageDetailSeed(rawId: string | number): Promise<DetailSeed | null> {
+/** The memo holds anonymous records, never a visitor’s verdict. Check outside it on every request. */
+export async function readImageDetailSeed(
+  rawId: string | number,
+  fingerprint?: string,
+): Promise<DetailSeed | RestrictedDetail | null> {
   const id = typeof rawId === 'number' ? rawId : Number(rawId);
   if (!Number.isSafeInteger(id) || id <= 0 || id > MAX_ID || String(id) !== String(rawId).trim()) return null;
-  return read(id);
+  const seed = await read(id);
+  if (!seed?.image) return seed;
+  const filters = await readBlockFilters();
+  const requiredFilter = detailRequirement(seed.image.tags, filters);
+  // The browsing cookie can withhold more, never authorize more. RSC props are public too.
+  if (requiredFilter) return { id, requiredFilter };
+  if (fingerprint === UNMIRRORABLE_FINGERPRINT) return null;
+  return isWithheldBy(seed.image.tags, parseBrowsingFingerprint(fingerprint), filters) ? null : seed;
 }

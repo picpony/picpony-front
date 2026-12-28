@@ -3,9 +3,9 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MdDashboard, MdHome } from 'react-icons/md';
 import Tabs from '@/components/Tabs';
+import SectionPicker from '@/components/admin/SectionPicker';
 import TabPanes, { TabPane } from '@/components/TabPanes';
 import EmptyState from '@/components/EmptyState';
-import FollowHeight from '@/components/FollowHeight';
 import ScrollArea from '@/components/ScrollArea';
 import SignInRequired from '@/components/SignInRequired';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
@@ -34,8 +34,7 @@ import { dropQueuedAdminAddress, replaceAdminAddress } from './address';
  *
  * The rail is one `Tabs` (`variant="rail"`, `activation="manual"` — R9-004: arrows move focus only,
  * so arrowing through the sections starts no reads) and the panes are `TabPanes` without `lean`
- * (decision 25: a work tool). A panel stays mounted once visited, so returning to a section keeps
- * its half-filled form and its place; a never-visited panel is not mounted at all.
+ * (decision 25: a work tool). Visited panels retain their drafts; unopened panels do not mount.
  *
  * The section is named in the address with `replaceState` (decision 18, the /settings pattern): a
  * reload or a shared link opens it, and Back leaves the console rather than walking the sections.
@@ -111,8 +110,8 @@ function AdminGate() {
   return <AdminConsole key={token} token={token} role={role} viewerId={Number(user?.id) || 0} />;
 }
 
-/** 12rem of rail, 3rem of panel insets and 33rem for the panel itself. */
-const SPLIT_MIN_REM = 48;
+/** Do not open the rail if it would push a wide data table back into its card layout. */
+const SPLIT_MIN_REM = 13 + 1.5 + 42; // rail, gap, @2xl/table
 
 function AdminConsole({ token, role, viewerId }: { token: string; role: Role; viewerId: number }) {
   const offered = adminTabsFor(role);
@@ -190,11 +189,12 @@ function AdminConsole({ token, role, viewerId }: { token: string; role: Role; vi
       orientation={wide ? 'vertical' : 'horizontal'}
       activation="manual"
       label="管理面板分区"
-      className="p-2"
+      className="min-w-0 flex-1 p-2"
       value={shown}
       onChange={select}
-      tabs={offered.map((item) => ({
+      tabs={offered.map((item, index) => ({
         value: item.id,
+        groupLabel: offered.length > 2 && index > 0 && item.group !== offered[index - 1].group ? item.group : undefined,
         label: item.label,
         icon: item.icon,
         activeIcon: item.activeIcon,
@@ -204,52 +204,36 @@ function AdminConsole({ token, role, viewerId }: { token: string; role: Role; vi
 
   return (
     <ConsoleColumn ref={columnRef}>
-      {/* `surface-container-low`, not `surface`: the app scroller behind this is itself
-          `bg-surface`, so a panel of the same tone was a card the colour of the page it sits on.
-          Nothing inside needs clipping at rest — the horizontal rail scrolls its own row, and
-          wide, the vertical rail sticks inside the viewport so 25 sections never stretch a short
-          panel into blank space or scroll away while working down a long table. */}
-      <div className={`bg-surface-container-low rounded-md flex ${wide ? 'flex-row' : 'flex-col'}`}>
-        <div
-          className={wide ? 'w-48 shrink-0 border-r border-outline-variant' : 'min-w-0 border-b border-outline-variant'}
-        >
-          {wide ? (
-            <div data-follow-height-floor="" className="sticky top-4 sm:top-6">
-              <ScrollArea
-                axis="y"
-                viewportClassName="popover-scrollbar max-h-[calc(100dvh-var(--app-chrome-bottom,4rem)-2rem)] overflow-y-auto overscroll-contain sm:max-h-[calc(100dvh-var(--app-chrome-bottom,4rem)-3rem)]"
-              >
-                {railTabs}
-              </ScrollArea>
-            </div>
-          ) : (
-            railTabs
-          )}
-        </div>
-        {/* The window a section switch slides past (`data-tab-window`): the panel's own region,
-            not the scroller — sliding the scroller's width swept the panes across the rail and out
-            past the card. The sections' own sub-tabs slide past it too. `data-tab-window-smooth-top`
-            glides top-level section switches smoothly back to `scrollTop = 0` on both wide and
-            narrow layouts (never snapping the card/rail instantaneously or restoring stale scroll
-            offsets, while nested sub-tabs inside a pane keep their offset), and `FollowHeight track`
-            (floored by the sibling rail's `data-follow-height-floor` and the visible viewport reach)
-            smoothly follows height changes without mid-card clipping or end-of-run snaps. */}
-        <div
-          data-tab-window=""
-          data-tab-window-smooth-top=""
-          className={`min-w-0 flex-1 p-4 sm:p-6 ${wide ? 'min-h-150' : 'min-h-96'}`}
-        >
-          <FollowHeight track>
-            <TabPanes value={shown}>
-              {offered.map(({ id, component: Panel }) =>
-                visited.has(id) ? (
-                  <TabPane key={id} value={id}>
-                    <Panel token={token} role={role} viewerId={viewerId} openTab={select} />
-                  </TabPane>
-                ) : null,
-              )}
-            </TabPanes>
-          </FollowHeight>
+      {/* The rail sizes the row alongside the active pane. Only the viewport caps its height;
+          at either scroll boundary the browser passes the wheel on to the page. */}
+      <div className={wide ? 'flex gap-6' : 'flex flex-col gap-4'}>
+        {wide ? (
+          <ScrollArea
+            className="sticky top-(--page-gutter) w-52 shrink-0 self-start rounded-md bg-surface-container-low"
+            viewportClassName="popover-scrollbar min-h-16 max-h-[calc(100dvh-var(--app-chrome-bottom)-2*var(--page-frame)-2*var(--page-gutter))] overflow-y-auto"
+          >
+            {railTabs}
+          </ScrollArea>
+        ) : (
+          <div className="flex min-w-0 items-center rounded-md bg-surface-container-low">
+            {offered.length > 2 && (
+              <div className="flex shrink-0 border-r border-outline-variant px-2">
+                <SectionPicker tabs={offered} value={shown} onChange={select} />
+              </div>
+            )}
+            {railTabs}
+          </div>
+        )}
+        <div data-tab-window="" data-tab-window-smooth-top="" className="@container/pane min-w-0 flex-1">
+          <TabPanes value={shown}>
+            {offered.map(({ id, component: Panel }) =>
+              visited.has(id) ? (
+                <TabPane key={id} value={id}>
+                  <Panel active={shown === id} token={token} role={role} viewerId={viewerId} openTab={select} />
+                </TabPane>
+              ) : null,
+            )}
+          </TabPanes>
         </div>
       </div>
     </ConsoleColumn>

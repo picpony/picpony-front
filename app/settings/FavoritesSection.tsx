@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { MdEdit } from '@/components/icons/common';
+import { EditGlyph } from '@/components/icons/adjustGlyphs';
 import { MdStar } from '@/components/icons/settings';
 import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders } from '@/lib/resources';
@@ -10,6 +10,8 @@ import { isRetryable } from '@/lib/api/errors';
 import { useDefaultFaveFolder } from '@/lib/favoritesSettings';
 import { ICON } from '@/lib/icons';
 import { useSession } from '@/lib/hooks';
+import { useExitAnimation } from '@/lib/overlay';
+import { SPRING_MS } from '@/lib/spring';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import { FolderChoiceDialog } from '@/components/favorites/FolderDialogs';
 import { RowButton, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
@@ -31,16 +33,20 @@ import { RowButton, SettingsRow, SettingsSection, SwitchRow } from './SettingsRo
  */
 export default function FavoritesSection() {
   const { token } = useSession();
+  return token ? <AccountFavorites key={token} token={token} /> : null;
+}
+
+function AccountFavorites({ token }: { token: string }) {
   const oneTap = useSyncedSetting('defaultFaveToMain');
   const showPrivacy = useSyncedSetting('showPrivacyFaves');
   const [choosing, setChoosing] = useState(false);
-  /* The list is read when the choice is opened, not with the screen: the row names the stored
-     folder, and /settings costs no request it did not cost before. */
-  const list = useResource(faveFolders, token && choosing ? { token } : SKIP);
+  // The picker owns its onExited. Match both Modal and Sheet’s exit hold so SKIP only
+  // clears the list once it is out of sight; a different account starts with no picker.
+  const visible = useExitAnimation(choosing, SPRING_MS.defaultEffects);
+  const list = useResource(faveFolders, visible ? { token } : SKIP);
   const folders = list.data?.folders;
   const resolved = useDefaultFaveFolder(token, folders);
 
-  if (!token) return null;
   return (
     <SettingsSection title="收藏" icon={<MdStar size={ICON.control} />}>
       <SwitchRow
@@ -53,7 +59,7 @@ export default function FavoritesSection() {
         label="默认收藏夹"
         supporting={`「${resolved.name}」`}
         action={
-          <RowButton label="选择默认收藏夹" icon={<MdEdit />} onClick={() => setChoosing(true)} collapse={false}>
+          <RowButton label="选择默认收藏夹" icon={<EditGlyph />} onClick={() => setChoosing(true)} collapse={false}>
             选择
           </RowButton>
         }

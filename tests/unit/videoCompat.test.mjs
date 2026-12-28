@@ -18,9 +18,11 @@ requireTypeStripping('videoCompat.test');
 const env = installBrowserEnv();
 
 const loader = await import('@/lib/imageLoader.ts');
+const mediaRoute = await import('@/lib/mediaRoute.ts');
 const mediaSize = await import('@/lib/mediaSize.ts');
 const videoFormat = await import('@/lib/videoFormat.ts');
 const detail = await import('@/lib/detail.ts');
+const { lightboxSlide } = await import('@/components/lightboxSlide.ts');
 
 const RAW_WEBM = 'https://derpicdn.net/img/2026/1/1/3940885/medium.webm';
 const RAW_MP4 = 'https://derpicdn.net/img/2026/1/1/3940885/medium.mp4';
@@ -244,7 +246,7 @@ test('mediaFacts exposes poster and MP4 resolution without SSR hydration drift',
   assert.equal(safari16Facts.videoPosterSrc, RAW_THUMB_GIF);
 
   /* Explicit detailVideoSize overrides detailSize independently; follow tracks detailSize. */
-  const mediumVideoFacts = detail.mediaFacts(sample, { detailSize: 'full', detailVideoSize: 'medium' });
+  const mediumVideoFacts = detail.mediaFacts(sample, { detailSize: 'large', detailVideoSize: 'medium' });
   assert.equal(mediumVideoFacts.videoSrc, RAW_WEBM);
   assert.equal(mediumVideoFacts.videoFallbackSrc, RAW_MP4);
 
@@ -263,7 +265,7 @@ test('mediaFacts exposes poster and MP4 resolution without SSR hydration drift',
   assert.equal(followMediumFacts.videoSrc, RAW_WEBM);
 });
 
-test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attaches posterSrc', () => {
+function renderDetailVideo(props) {
   const harness = createReactHarness();
   const globals = {
     window: { setTimeout: () => 1, clearTimeout() {} },
@@ -289,42 +291,52 @@ test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attache
       './detail/useDetailMediaHeroBridge': bridge,
       '@/lib/spring': { SPRING_MS: { defaultEffects: 200 } },
       '@/lib/appearance': { MOTION_SPEED_SCALE: { slow: 1.4 } },
+      '@/lib/mediaRoute': mediaRoute,
+      '@/lib/videoFormat': videoFormat,
       '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     },
     globals,
   });
 
-  const props = {
-    imageId: 3940885,
-    finalSrc: RAW_WEBM,
-    fallbackSrc: RAW_MP4,
-    posterSrc: RAW_THUMB_GIF,
-    alt: 'video',
-    style: {},
-    heroActive: false,
+  const render = () =>
+    harness.render(() =>
+      DetailVideo({
+        imageId: 3940885,
+        alt: 'video',
+        style: {},
+        heroActive: false,
+        ...props,
+      }),
+    );
+  let tree = render();
+  return {
+    get tree() {
+      return tree;
+    },
+    get video() {
+      return tree.props.children.find((node) => node?.props?.['data-image-detail-layer'] === 'final');
+    },
+    fail(code) {
+      const { ref, onError } = this.video.props;
+      const currentTarget = { error: { code }, pause() {} };
+      ref(currentTarget);
+      const fire = () => onError({ currentTarget });
+      fire();
+      ref(null);
+      tree = render();
+      return fire;
+    },
   };
+}
 
-  let tree = harness.render(() => DetailVideo(props));
-  let video = tree.props.children.filter(Boolean).find((node) => node.type === 'video');
-  assert.equal(video.props.src, RAW_WEBM);
-  assert.equal(video.props.poster, RAW_THUMB_GIF);
-
-  /* MEDIA_ERR_SRC_NOT_SUPPORTED (4) switches once to the MP4 fallback without showing failure. */
-  video.props.onError({ currentTarget: { error: { code: 4 } } });
-  tree = harness.render(() => DetailVideo(props));
-  video = tree.props.children.filter(Boolean).find((node) => node.type === 'video');
-  assert.equal(video.props.src, RAW_MP4);
-  assert.equal(
-    tree.props.children
-      .filter(Boolean)
-      .some((node) => node.type === 'div' && node.props?.children?.type === 'ErrorRetry'),
-    false,
-  );
-
-  /* A second codec error after falling back to MP4 gives up and shows ErrorRetry. */
-  video.props.onError({ currentTarget: { error: { code: 4 } } });
-  tree = harness.render(() => DetailVideo(props));
-  const retryBox = tree.props.children
+test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attaches posterSrc', () => {
+  const player = renderDetailVideo({ finalSrc: RAW_WEBM, fallbackSrc: RAW_MP4, posterSrc: RAW_THUMB_GIF });
+  assert.equal(player.video.props.src, RAW_WEBM);
+  assert.equal(player.video.props.poster, RAW_THUMB_GIF);
+  player.fail(4);
+  assert.equal(player.video.props.src, RAW_MP4);
+  player.fail(4);
+  const retryBox = player.tree.props.children
     .filter(Boolean)
     .find((node) => node.type === 'div' && node.props?.children?.type === 'ErrorRetry');
   assert.ok(retryBox, 'second error after MP4 fallback renders ErrorRetry');
@@ -335,8 +347,33 @@ test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attache
   );
 });
 
-test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video steps', () => {
-  const heroMedia = loadTsModule('lib/hero/media.ts', {
+test('Worker video errors retry the same file directly before a direct-only codec fallback', () => {
+  const large = RAW_WEBM.replace('medium', 'large');
+  const mp4 = RAW_MP4.replace('medium', 'large');
+  const finalSrc = mediaRoute.acceleratedMediaUrl(large);
+  assert.notEqual(finalSrc, large);
+  for (const code of [2, 3, 4]) {
+    const player = renderDetailVideo({ finalSrc, fallbackSrc: mediaRoute.acceleratedMediaUrl(mp4) });
+    assert.equal(player.video.props.src, finalSrc);
+    const stale = player.fail(code);
+    assert.equal(player.video.props.src, large);
+    stale();
+    player.fail(3);
+    assert.equal(player.video.props.src, mp4);
+    player.fail(4);
+    assert.equal(player.video, undefined);
+  }
+  const network = renderDetailVideo({ finalSrc, fallbackSrc: mediaRoute.acceleratedMediaUrl(mp4) });
+  network.fail(2);
+  network.fail(2);
+  assert.equal(network.video, undefined, 'direct connection failures do not change codec');
+  const local = renderDetailVideo({ finalSrc: 'blob:video' });
+  local.fail(2);
+  assert.equal(local.video, undefined, 'an unrelated host does not get an identical retry');
+});
+
+function stepMedia(findImageHeroThumbnail = () => null) {
+  return loadTsModule('lib/hero/media.ts', {
     jsx: false,
     resolveImports: false,
     overrides: {
@@ -344,6 +381,7 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
         cancelOtherBackgroundImageDetailPrefetch() {},
         prefetchImageDetail() {},
       },
+      '@/lib/mediaSizeStore': { currentMediaUrl: (src) => src },
       './constants': { HERO_GALLERY_ANCHOR_SELECTOR: 'a' },
       '@/lib/appearance': { motionTier: () => 'standard' },
       '@/lib/mediaSize': mediaSize,
@@ -351,7 +389,7 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
         derpiVideoPosterUrl: (img) => videoFormat.derpiVideoPosterUrl(img),
       },
       './dom': {
-        findImageHeroThumbnail: () => null,
+        findImageHeroThumbnail,
         getHeroRect: () => null,
         getVisualMedia: () => null,
         isAnimatedVisualSource: () => false,
@@ -367,6 +405,19 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
       HTMLVideoElement: class {},
     },
   });
+}
+
+test('a gallery step never inherits the banner layout when the same picture is featured', () => {
+  const image = { id: 42, format: 'png', representations: { medium: 'https://example.test/42.png' } };
+  const banner = { dataset: { imageHeroSourceKey: 'featured:42' } };
+  const card = { dataset: { imageHeroSourceKey: 'card:42' } };
+  const both = stepMedia((id, key) => (key === `card:${id}` ? card : banner));
+  assert.equal(both.prepareImageHeroStep(image).sourceKey, 'card:42');
+  assert.equal(stepMedia(() => banner).prepareImageHeroStep(image).sourceKey, null);
+});
+
+test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video steps', () => {
+  const heroMedia = stepMedia();
 
   const normalStep = heroMedia.prepareImageHeroStep({
     id: 3940885,
@@ -398,6 +449,43 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
   assert.equal(fullOnlyStep.previewSrc, '', 'never hands full.webm or full.gif to offscreen image preview');
 });
 
+test('detail and slideshow videos share originals and codec fallbacks, but only single videos loop', () => {
+  const image = {
+    id: 42,
+    width: 320,
+    height: 240,
+    representations: { full: RAW_WEBM, large: RAW_WEBM.replace('medium', 'large'), thumb: RAW_THUMB_WEBM },
+  };
+  const single = lightboxSlide(image, false);
+  const slide = lightboxSlide(image, 'large');
+  assert.equal(slide.type, 'video');
+  assert.deepEqual(slide.sources, single.sources);
+  assert.deepEqual(new Set(slide.sources.map(({ src }) => src)), new Set([RAW_WEBM, RAW_MP4]));
+  assert.equal(slide.poster, RAW_THUMB_GIF);
+  assert.equal(slide.controls, true);
+  assert.equal(single.muted, true);
+  assert.equal(single.autoPlay, true);
+  assert.equal(single.loop, true);
+  assert.equal(slide.autoPlay, false);
+  assert.equal(slide.loop, false);
+  assert.notEqual(slide.muted, true, 'manually started videos retain their audio');
+});
+
+test('slides select the requested image size without changing single pictures or replacing translations', () => {
+  const full = RAW_PNG.replace('medium', 'full');
+  const large = RAW_PNG.replace('medium', 'large');
+  const still = { id: 43, representations: { full, large, medium: RAW_PNG } };
+  assert.equal(lightboxSlide(still, false).src, full);
+  assert.equal(lightboxSlide(still, 'medium').src, RAW_PNG);
+  assert.equal(lightboxSlide(still, 'large').src, large);
+  const translated = lightboxSlide(still, 'medium', 'blob:translation');
+  assert.equal(translated.src, 'blob:translation');
+  assert.match(translated.alt, /译图/);
+  assert.equal(lightboxSlide({ id: 43, view_url: full }, 'medium').src, full);
+  assert.equal(lightboxSlide({ id: 44 }, 'large'), null);
+  assert.equal(lightboxSlide({ id: 45, representations: { full, medium: 'file:///missing.png' } }, 'medium'), null);
+});
+
 test('component video & IME compatibility contracts are wired at all target call sites', () => {
   const picDetail = readRepoFile('components/PicDetail.tsx');
   assert.match(picDetail, /!isImeEvent\(event\)/, 'P0-3 IME Escape guard');
@@ -406,11 +494,9 @@ test('component video & IME compatibility contracts are wired at all target call
     /heroVideoPreviewSrc \?\? \(facts\.isVideo \? \(facts\.videoPosterSrc \?\? undefined\) : undefined\)/,
     'PicDetail falls back to facts.videoPosterSrc when Hero snapshot has no previewSrc',
   );
-  assert.match(picDetail, /buildVideoSources\(/, 'PicDetail lightbox emits mp4+webm sources');
-  assert.match(picDetail, /muted:\s*true/, 'P2-2 lightbox video autoplay is muted');
-
-  const slideshow = readRepoFile('components/assistant/FolderSlideshow.tsx');
-  assert.match(slideshow, /buildVideoSources\(/, 'FolderSlideshow emits mp4+webm sources');
+  for (const path of ['components/detail/DetailLightbox.tsx', 'components/assistant/FolderSlideshow.tsx']) {
+    assert.match(readRepoFile(path), /lightboxSlide[(]/, `${path} uses the shared media builder`);
+  }
 
   const uploadPage = readRepoFile('app/upload/page.tsx');
   assert.match(uploadPage, /playsInline/, 'P2-2 upload preview video has playsInline');

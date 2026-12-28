@@ -68,6 +68,8 @@ bun run dev
 | `PICPONY_UPSTREAM_ORIGIN` | `https://api.picpony.top` | 后端地址，仅接受裸 HTTP(S) 源 |
 | `PICPONY_DERPI_ORIGIN` | `https://trixiebooru.org/api/v1/json` | Derpibooru 图源 API |
 | `NEXT_PUBLIC_BUILD_ID` | 构建时间戳 | Service Worker 构建标识，CI 可传提交哈希 |
+| `NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN` | `https://api.picponycdn.top:14705` | [台湾中转](docs/request-lines.md#deploy-the-taiwan-relay)的公开 HTTPS 源；构建时设为 `off` 可停用 |
+| `PICPONY_TAIWAN_MEDIA_TOKEN` | 未设置 | 台湾中转流量管理令牌，自动部署时通过同名 Actions Secret 安装；手动部署在网站服务端运行时配置，不得传给浏览器 |
 | `PICPONY_SERVER_MEMO_TTL_MS` | 未设置 | 覆盖服务端缓存时长；测试可设为 `0` |
 
 ## 验证

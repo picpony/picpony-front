@@ -1,3 +1,5 @@
+import type { TagGlossary } from '@/lib/tagTranslations';
+
 export interface ImageRepresentation {
   full: string;
   small: string;
@@ -26,6 +28,8 @@ export interface PonyImage {
   uploader_id?: number | null;
   created_at: string;
   size: number;
+  /** Digest of the published full file, not of its preview or the pre-processed upload. */
+  sha512_hash?: string;
   score: number;
   comment_count: number;
   tags: string[];
@@ -48,12 +52,15 @@ export interface DetailSeed {
   id: number;
   /** `null` when Derpibooru has no such picture (it answered 404) — an answer, not a failure. */
   image: PonyImage | null;
-  /**
-   * The glossary's Chinese names for the picture's tags — keys as `tagTranslationKey` makes
-   * them, `null` for a tag the glossary lacks — or `null` when that read did not land in time.
-   */
-  translations: Record<string, string | null> | null;
+  /** Names and categories keyed by `tagTranslationKey`, or `null` if the read missed the deadline. */
+  glossary: TagGlossary | null;
   generatedAt: number;
+}
+
+/** A direct visit cannot prove who is signed in. Never serialize restricted media into a page. */
+export interface RestrictedDetail {
+  id: number;
+  requiredFilter: 'spoilers' | 'developer' | 'unrated';
 }
 
 export interface FeaturedImage {

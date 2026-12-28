@@ -30,13 +30,21 @@ const glide = stripProgress(STRIP_LAUNCH);
 const running = new WeakMap<HTMLElement, () => void>();
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
-function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
+/** Release just this scroller, including its anchor lease, without changing the offset. */
+export function cancelScroll(scroller: HTMLElement) {
   running.get(scroller)?.();
+}
 
+function runScroll(scroller: HTMLElement, destination: number | 'end', jump: boolean) {
+  cancelScroll(scroller);
+
+  const target = () =>
+    destination === 'end' ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : destination;
   const from = scroller.scrollTop;
-  const distance = Math.abs(from - to);
+  const initial = target();
+  const distance = Math.abs(from - initial);
   if (jump || distance < 4) {
-    if (scroller.scrollTop !== to) scroller.scrollTop = to;
+    if (from !== initial) scroller.scrollTop = initial;
     return;
   }
 
@@ -71,6 +79,7 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
     scroller.removeEventListener('pointerdown', stop);
     slot?.removeEventListener('pointerdown', onSlotPointerDown);
     document.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('popstate', stop);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (!SCROLL_KEYS.has(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -89,6 +98,7 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
   scroller.addEventListener('pointerdown', stop, { passive: true });
   slot?.addEventListener('pointerdown', onSlotPointerDown, { passive: true });
   document.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('popstate', stop);
 
   const start = performance.now();
   const step = (now: number) => {
@@ -97,7 +107,10 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
       return;
     }
     const p = duration <= 0 ? 1 : Math.min(1, (now - start) / duration);
-    scroller.scrollTop = from + (to - from) * glide(p);
+    // A streaming reply or a keyboard resize can move the end during the glide.
+    // A log already pinned by its own observer must not be pulled back up.
+    const next = from + (target() - from) * glide(p);
+    scroller.scrollTop = destination === 'end' ? Math.max(scroller.scrollTop, next) : next;
     if (p < 1) {
       frame = requestAnimationFrame(step);
       return;
@@ -105,6 +118,11 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
     stop();
   };
   frame = requestAnimationFrame(step);
+}
+
+/** Follow the live end of a conversation until arrival or explicit user input. */
+export function scrollToEnd(scroller: HTMLElement) {
+  runScroll(scroller, 'end', motionTier('scroll') === 'off');
 }
 
 /**
@@ -197,7 +215,12 @@ export function scrollAppToElement(
   const scroller = override ?? getAppScroller();
   const jump = !smooth || motionTier('scroll') === 'off';
   const targetRect = target.getBoundingClientRect();
-  const minOffset = offset ?? (align === 'comfortable' ? 88 : 8);
+  // Match native focus scrolling under a sticky header (e.g. split detail replies).
+  const topInset =
+    scroller && align === 'top' && offset === undefined
+      ? Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0
+      : 0;
+  const minOffset = offset ?? (align === 'comfortable' ? 88 : topInset + 8);
 
   if (!scroller) {
     const effective =

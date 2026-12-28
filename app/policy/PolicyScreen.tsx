@@ -9,6 +9,8 @@ import PageHeader from '@/components/PageHeader';
 import PageBack from '@/components/PageBack';
 import { useEscapeBack } from '@/lib/hooks';
 import { useBackOrParent } from '@/lib/backNavigation';
+import { MEDIA_METHOD_LABELS, MEDIA_METHODS } from '@/lib/mediaControl';
+import { TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { cn } from '@/lib/utils';
 import SectionHeading from '@/components/SectionHeading';
@@ -16,11 +18,8 @@ import { dropQueuedPolicyAddress, isPolicyTab, policyHref, replacePolicyAddress,
 
 type PolicyKey = PolicyTab;
 
-/**
- * The documents' revision, printed under each one's title. Copy, not a computed date — the
- * documents name their own month — so it is one constant rather than three literals.
- */
-const REVISED = '2026年6月';
+/** Login security changes affect the cookie and privacy notices, not the service agreement. */
+const SECURITY_REVISED = '2026年12月';
 
 const TABS: TabItem<PolicyKey>[] = [
   { value: 'cookie', label: 'Cookie 政策' },
@@ -49,8 +48,8 @@ function H2({ children }: { children: ReactNode }) {
 }
 
 /** The revision line under each document. */
-function Revised() {
-  return <p className="text-body-s text-on-surface-variant">更新日期：{REVISED}</p>;
+function Revised({ date = '2026年6月' }: { date?: string }) {
+  return <p className="text-body-s text-on-surface-variant">更新日期：{date}</p>;
 }
 
 function UL({ children }: { children: ReactNode }) {
@@ -81,7 +80,7 @@ function OutLink({ href, children }: { href: string; children: ReactNode }) {
 function CookiePolicy() {
   return (
     <div>
-      <Revised />
+      <Revised date={SECURITY_REVISED} />
       <div className="mt-3 space-y-3">
         <P>
           PicPony（中文小马图库）使用必要的会话 Cookie 与浏览器本地存储，以维持登录状态、保存浏览偏好并保障站点安全。
@@ -116,6 +115,11 @@ function CookiePolicy() {
             校验令牌及请求频率限制计数。
           </li>
           <li>
+            <strong>登录设备识别：</strong>普通账号通过密码和滑块验证后，本站会自动在当前浏览器写入
+            <Code>picpony_device</Code>，有效期为 14 天。同一账号再次登录时可自动完成验证，风险较高时仍需拖动滑块。
+            登出不会清除此 Cookie；可通过浏览器清除本站数据，修改密码也会使原记录失效。
+          </li>
+          <li>
             <strong>内容筛选与偏好（本地存储）：</strong>包括「内容分级」设置（如 Safe 或
             Spoilers）、「隐藏类人生物」、「屏蔽敏感或不适内容」、「只看小马（含类马）」开关，以及自定义屏蔽组与标签组。
           </li>
@@ -137,8 +141,12 @@ function CookiePolicy() {
             <strong>轨迹数据完成核验后即刻丢弃，不在服务端持久化保存。</strong>
           </li>
           <li>
-            <strong>PicPony API 中转服务：</strong>在设置中开启「启用 PicPony API」后，站点通过中转节点转发 Derpibooru
+            <strong>PicPony API 中转服务：</strong>使用中转线路时，站点通过中转节点转发 Derpibooru
             数据请求，不会写入追踪 Cookie。
+          </li>
+          <li>
+            <strong>媒体加速：</strong>默认关闭，可在「设置 →
+            性能与加速」中开启。管理员可为全站开启加速或指定线路，解除后恢复本设备的选择。
           </li>
           <li>
             <strong>第三方翻译引擎：</strong>评论翻译通过第三方翻译接口（如 Lingva API 或 MyMemory API）完成，不使用追踪
@@ -311,7 +319,7 @@ function AgreementPolicy({ onOpen }: { onOpen: (tab: PolicyKey) => void }) {
 function PrivacyPolicy() {
   return (
     <div>
-      <Revised />
+      <Revised date={SECURITY_REVISED} />
       <div className="mt-3 space-y-3">
         <P>
           本《隐私政策》说明 PicPony
@@ -326,7 +334,7 @@ function PrivacyPolicy() {
           <li>
             <strong>Derpibooru API Key：</strong>绑定 Derpibooru API Key
             后，本站将在服务端加密存储并在界面中脱敏显示（如 <Code>abc********rst</Code>
-            ），仅用于代表用户与原站同步设置及核验身份，不作其他用途。
+            ），用于核验身份、同步设置以及你主动使用的图库收藏、过滤器导入和图片发布等功能。
           </li>
           <li>
             <strong>安全验证滑动轨迹：</strong>
@@ -344,25 +352,52 @@ function PrivacyPolicy() {
             Key 等敏感信息。
           </li>
           <li>
+            <strong>图片自动打标：</strong>
+            仅在你点击「自动打标」后，本站才会将处理后的图片发送给配置的视觉模型服务（可能由第三方提供）。
+            本站不会为打标保存原图，图片指纹和标签会缓存 30 分钟，用于复用同一文件的识别结果。请在发布前核对标签和分级。
+          </li>
+          <li>
             <strong>以图搜图上传文件：</strong>
             使用「以图搜图」上传本地图片时，图片仅用于即时相似度比对，服务器不保留所上传的图片。
           </li>
           <li>
-            <strong>本地偏好与缓存数据：</strong>内容分级、API 线路开关、屏蔽组、标签组、搜索历史及 API Key 历史等偏好以
-            localStorage 保存在浏览器中，不上传至服务器。登录后设置的会话绑定 Cookie <Code>auth_bind</Code>{' '}
+            <strong>本地偏好与缓存数据：</strong>浏览器在 localStorage 中保存本设备的媒体偏好、搜索历史等数据。
+            登录后，图库 API 线路开关等偏好可随账号同步。会话绑定 Cookie <Code>auth_bind</Code>
             仅用于校验请求来源，登出时清除。
+          </li>
+          <li>
+            <strong>登录设备识别：</strong>普通账号通过滑块验证并登录后，服务端将设备标识的哈希与账号关联，用于在 14
+            天内判断是否需要再次拖动滑块。该标识不会延长登录状态，登出后仍会保留。
           </li>
         </UL>
         <H2>2. 第三方服务与数据交互</H2>
         <P>运行过程中涉及与以下外部或第三方服务的数据交互：</P>
         <UL>
           <li>
-            <strong>Derpibooru / Trixiebooru：</strong>核心图片、标签库与基础评论数据来源于 trixiebooru.org；搜索、API
-            Key 核验及图片上传均直接与原站服务器交互。
+            <strong>Derpibooru / Trixiebooru：</strong>图库图片、标签和评论来自原站。根据线路设置，浏览器通过直连、
+            PicPony 中转或管理员指定的第三方服务获取图库数据。
           </li>
           <li>
-            <strong>PicPony API 中转服务：</strong>开启「启用 PicPony
-            API」时，通过中转节点拉取图库列表与详情数据（图片与视频直连原站 CDN）。
+            <strong>图库 API 中转：</strong>中转服务可接收请求携带的 Derpibooru API
+            Key。仅当管理员允许时，第三方线路才会收到该密钥。第三方线路禁传密钥时，个人收藏和过滤器导入通过 PicPony
+            中转。图片发布先将文件上传至本站，再通过 PicPony 中转提交给原站。
+          </li>
+          <li>
+            <strong>媒体加速：</strong>通过 {MEDIA_METHOD_LABELS.worker}（derpicdn.muyni.dpdns.org）或本站
+            {MEDIA_METHOD_LABELS.relay}
+            {TAIWAN_MEDIA_ORIGIN && `、${MEDIA_METHOD_LABELS.taiwan}（${new URL(TAIWAN_MEDIA_ORIGIN).host}）`}
+            获取公开大图、高清视频和原图，不转发登录凭据。加速失败时直连原站（derpicdn.net）。
+            本站中转不缓存媒体，各线路按月分别统计上下行总流量。
+          </li>
+          <li>
+            <strong>并行加载：</strong>默认开启。开启后，查看或下载符合条件的大原图时，浏览器从原站和选定的加速线路
+            分段读取同一文件；未启用媒体加速时，两路均直连原站。参与传输的服务会接收你的 IP 地址和请求路径。
+          </li>
+          <li>
+            <strong>媒体线路测速：</strong>仅在你点击测速后，浏览器才会通过原站直连、
+            {MEDIA_METHODS.map((method) => MEDIA_METHOD_LABELS[method]).join('、')}
+            依次下载同一张公开样图。各线路会接收 IP 地址和请求路径，不会收到登录凭据。 连接详情可显示协议、IP
+            版本和接入节点，不显示你的 IP 地址。
           </li>
           <li>
             <strong>大语言模型服务：</strong>彩彩 AI
@@ -436,11 +471,11 @@ function Faq() {
     },
     {
       q: '通过本站上传的作品会提交到哪里？',
-      a: '在绑定 API Key 后使用「发布图片」功能，图片与填写的标签、描述将通过 API 直接上传至 Derpibooru（Trixiebooru）。请遵守原站上传规范与版权要求，勿上传未经授权或与 MLP 无关的作品。',
+      a: '绑定 API Key 后，发布的图片会先上传至本站，再由 PicPony 中转将图片地址、标签和描述提交至 Derpibooru（Trixiebooru）。请遵守原站上传规范与版权要求，勿上传未经授权或与 MLP 无关的作品。',
     },
     {
       q: '图片加载很慢怎么办？',
-      a: '由于原站媒体服务器位于海外，可在「设置 → 性能与加速」中将「瀑布流图片大小」「详情页图片大小」或「详情页视频大小」调低为「流畅」或「标准」以加快加载；若列表或详情数据加载缓慢，可开启「启用 PicPony API」。',
+      a: '在「设置 → 性能与加速」中开启「媒体加速」，或调低图片、视频大小。可先测速，再手动选择线路。管理员指定线路时暂不能切换。若列表或详情数据加载缓慢，可开启「启用 PicPony API」。',
     },
     {
       q: '如何举报违规内容？',
@@ -550,7 +585,7 @@ export default function PolicyScreen({ initialTab }: { initialTab: PolicyKey }) 
 
         {/* 板块切换，样式与消息/通知页一致 */}
         <div ref={rowRef}>
-          <Tabs tabs={TABS} value={active} onChange={select} label="声明与政策" className="mb-6" />
+          <Tabs tabs={TABS} value={active} onChange={select} label="声明与政策" className="mb-section" />
         </div>
 
         {/* The card is *inside* each pane, not around all of them: the shared axis

@@ -13,7 +13,7 @@ import { dateValue, fieldsPayload, relayFields } from '@/lib/adminSiteTools/mode
 import * as api from '@/lib/api/adminSiteTools';
 import SectionHeader from '../SectionHeader';
 import { AdminForm, AdminNote, FormGrid } from '../AdminForm';
-import DateInput from '../DateInput';
+import { Input } from '@/components/Input';
 import { AdminListAnchor, AdminPager } from '../paging';
 import { tableError, useAdminQuery } from '../queries';
 import type { AdminPanelProps } from '../registry';
@@ -71,6 +71,7 @@ function RelayStats({ token }: { token: string }) {
   return (
     <div className="space-y-6">
       <AdminForm
+        panel
         aria-label="筛选中转统计"
         onSubmit={() => {
           try {
@@ -113,7 +114,8 @@ function RelayStats({ token }: { token: string }) {
               setArgs({ ...args, sort, order, page: 1 });
             }}
           />
-          <DateInput
+          <Input
+            type="date"
             label="指定日期"
             value={date}
             error={dateError || undefined}
@@ -132,6 +134,7 @@ function RelayStats({ token }: { token: string }) {
           rows={read.data?.rows ?? []}
           listKey={read.listKey}
           rowKey={(r, i) => `${r.ip}:${r.username}:${i}`}
+          paging={read.isPrevious && read.isLoading}
           loading={read.loading}
           {...tableError(read.isPrevious ? `中转统计第 ${args.page} 页加载失败` : '中转统计加载失败', read.message)}
           onRetry={read.retry}
@@ -203,10 +206,11 @@ function RelayErrors({ token }: { token: string }) {
   if (read.data && !read.isPrevious && !read.isLoading && !read.error && args.page > read.data.totalPages)
     setArgs({ ...args, page: read.data.totalPages });
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <Select
           size="sm"
+          shape="pill"
           aria-label="日志日期"
           value={args.date}
           options={[
@@ -223,6 +227,7 @@ function RelayErrors({ token }: { token: string }) {
           rows={read.data?.rows ?? []}
           listKey={read.listKey}
           rowKey={(r) => r.key}
+          paging={read.isPrevious && read.isLoading}
           loading={read.loading}
           {...tableError(read.isPrevious ? `中转日志第 ${args.page} 页加载失败` : '中转日志加载失败', read.message)}
           onRetry={read.retry}
@@ -286,7 +291,7 @@ function RelayTab({ token }: AdminPanelProps) {
   const [active, setActive] = useState('relay-config');
   const [visited, setVisited] = useState(new Set(['relay-config']));
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SectionHeader section="relay" />
       <Tabs
         tabs={tabs}

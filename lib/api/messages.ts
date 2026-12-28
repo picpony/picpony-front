@@ -1,5 +1,7 @@
+import { currentBlockFilters } from '@/lib/blockFilters';
 import { sharedFolderHref } from '@/lib/favorites';
-import { shareImageSource } from '@/lib/mediaSize';
+import { detailRequirement } from '@/lib/imageFilters';
+import { shareImageSource, stillThumbnail } from '@/lib/mediaSize';
 import type {
   Announcement,
   AnnouncementPage,
@@ -10,7 +12,7 @@ import type {
   Notification,
   NotificationPage,
 } from '@/lib/types/message';
-import type { ImageRepresentation } from '@/lib/types/image';
+import type { ImagePreview, ImageRepresentation } from '@/lib/types/image';
 import { api, seg } from './http';
 import { createCursorPager, type CursorPage } from './cursorPages';
 import { sanitizeAnnouncements } from './picpony';
@@ -324,9 +326,15 @@ function safeDecode(value: string): string {
   }
 }
 
-/** The thumbnail a share card carries: the picture's `small` representation as an absolute URL. */
+/** The canonical still or video poster embedded in a share card. */
 export function shareThumbUrl(representations: Partial<ImageRepresentation> | null | undefined): string {
   return absoluteImageUrl(shareImageSource(representations));
+}
+
+/** The recipient may not have the sender’s access. Keep restricted cards link-only. */
+export function imageShareTarget(image: ImagePreview): ShareTarget {
+  const thumbUrl = detailRequirement(image.tags, currentBlockFilters()) ? '' : shareThumbUrl(image.representations);
+  return { kind: 'image', imageId: image.id, thumbUrl };
 }
 
 function absoluteImageUrl(url: string): string {
@@ -366,7 +374,7 @@ export function parseShare(content: string): ShareTarget | null {
     const imageId = idOf(match[1]);
     if (imageId === null) return null;
     const thumb = safeDecode(match[2]);
-    return { kind: 'image', imageId, thumbUrl: /^https?:\/\//i.test(thumb) ? thumb : '' };
+    return { kind: 'image', imageId, thumbUrl: /^https?:\/\//i.test(thumb) ? stillThumbnail(thumb) : '' };
   }
   match = FOLDER_SHARE.exec(value);
   if (match) {

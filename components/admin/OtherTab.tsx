@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { MdBarChart, MdSave, MdTranslate, MdWarning } from 'react-icons/md';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
+import AdminMetric from './AdminMetric';
 import ErrorRetry from '@/components/ErrorRetry';
 import { Textarea } from '@/components/Input';
 import SectionHeading from '@/components/SectionHeading';
@@ -158,14 +159,7 @@ export default function OtherTab({ token }: AdminPanelProps) {
       <SectionHeader section="other" />
 
       <section aria-label="站点开关" aria-busy={!current && !status.error ? true : undefined} className="space-y-4">
-        {status.error && !current ? (
-          <ErrorRetry
-            size="inline"
-            {...retryError('站点状态加载失败', status.error)}
-            onRetry={status.retryable ? status.refresh : undefined}
-          />
-        ) : null}
-        <Card variant="filled" className="space-y-4">
+        <Card variant="elevated" className="space-y-4">
           {current ? (
             <ToggleSwitch
               layout="row"
@@ -178,6 +172,12 @@ export default function OtherTab({ token }: AdminPanelProps) {
                 </span>
               }
               description={MAINTENANCE_COPY}
+            />
+          ) : status.error ? (
+            <ErrorRetry
+              size="inline"
+              {...retryError('站点状态加载失败', status.error)}
+              onRetry={status.retryable ? status.refresh : undefined}
             />
           ) : (
             <RowSkeleton
@@ -216,14 +216,14 @@ export default function OtherTab({ token }: AdminPanelProps) {
             </div>
           ) : !status.error ? (
             <div className="space-y-3" aria-hidden="true">
-              <Skeleton className="h-24 w-full rounded-md" delay={40} />
+              <Skeleton className="h-24 w-full rounded-sm" delay={40} />
               <div className="flex justify-end">
                 <Skeleton className="h-10 w-32 rounded-full" delay={80} />
               </div>
             </div>
           ) : null}
         </Card>
-        <Card variant="filled">
+        <Card variant="elevated">
           {translateEnabled !== null ? (
             <ToggleSwitch
               layout="row"
@@ -285,12 +285,7 @@ export default function OtherTab({ token }: AdminPanelProps) {
           <>
             <dl className="grid grid-cols-1 gap-3 @md:grid-cols-3">
               {STAT_FIELDS.map(({ key, label }) => (
-                <Card key={key} variant="filled" padding="sm" className="space-y-1">
-                  <dt className="text-body-s text-on-surface-variant">{label}</dt>
-                  <dd className="text-title-l tabular-nums text-on-surface">
-                    {stats ? formatCount(stats[key]) : <Skeleton className="h-7 w-24" />}
-                  </dd>
-                </Card>
+                <AdminMetric key={key} label={label} value={stats?.[key]} />
               ))}
             </dl>
             {stats ? (

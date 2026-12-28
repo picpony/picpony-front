@@ -18,7 +18,6 @@ import {
   MdAccountCircle,
   MdAdd,
   MdAddPhotoAlternate,
-  MdArrowDownward,
   MdAutoAwesome,
   MdBuild,
   MdCheck,
@@ -32,13 +31,14 @@ import {
   MdFavoriteBorder,
   MdHistory,
   MdImage,
-  MdOutlineSettings,
   MdRefresh,
   MdSend,
   MdStop,
   MdTaskAlt,
   MdVerifiedUser,
 } from 'react-icons/md';
+import { HistoryGlyph } from '@/components/icons/HistoryGlyph';
+import { SettingsGlyph } from '@/components/icons/SettingsGlyph';
 import SidePanel from '@/components/SidePanel';
 import Sheet from '@/components/Sheet';
 import ScrollArea from '@/components/ScrollArea';
@@ -47,12 +47,13 @@ import IconButton from '@/components/IconButton';
 import Card from '@/components/Card';
 import Collapse from '@/components/Collapse';
 import ChatBubble from '@/components/ChatBubble';
+import ChatJump from '@/components/ChatJump';
 import { Textarea } from '@/components/Input';
 import MarkdownRenderer, { warmMarkdownDocument } from '@/components/MarkdownRenderer';
 import type { PicLightboxSlide } from '@/components/PicLightbox';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
-import { PageLoadingIndicator } from '@/components/LoadingIndicator';
+import { MediaLoadingPlaceholder, PageLoadingIndicator } from '@/components/LoadingIndicator';
 import Spinner from '@/components/Spinner';
 import { useTooltip } from '@/components/Tooltip';
 import { showToast } from '@/components/Toast';
@@ -61,7 +62,6 @@ import { settingsHref, requestSettingsSection } from '@/app/settings/tabs';
 import { useSession, useMediaQuery, readToken, updateUserInfo } from '@/lib/hooks';
 import { MEDIA } from '@/lib/constants';
 import { formatExactCount } from '@/lib/format';
-import { motionTier } from '@/lib/appearance';
 import {
   compactingStatusText,
   createAssistantSession,
@@ -224,6 +224,7 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
       size="sm"
       variant="danger-quiet"
       aria-label={`删除第 ${index + 1} 条消息`}
+      className={own ? 'touch-size' : undefined}
       disabled={busy}
       icon={<MdDeleteOutline />}
       onClick={() => onDelete(message.id)}
@@ -299,7 +300,7 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
         </div>
       </ChatBubble>
       {(formatted || deleteAction) && (
-        <div className="hover-reveal mt-1 flex items-center gap-0.5 transition-opacity spring-fast-effects">
+        <div className="hover-reveal mt-1 flex items-center gap-1 transition-opacity spring-fast-effects pointer-coarse:mt-2 pointer-coarse:gap-4">
           {formatted && <CopyReplyButton text={formatted} />}
           {deleteAction}
         </div>
@@ -449,6 +450,11 @@ export function hasPreviewImages(
   );
 }
 
+// Put opaque pixels behind the isolated button's state layer and wave, not on top of them.
+const THUMBNAIL_BUTTON =
+  'state-layer ripple-on-media text-scrim cursor-pointer overflow-hidden bg-surface-container-highest select-none touch-manipulation forced-boundary focus-visible:outline-hidden focus-visible:ring-2 focus-ring';
+const THUMBNAIL_IMAGE = 'pointer-events-none relative -z-10 block object-cover';
+
 /** Renders attached images inside a user turn: live/R2 preview thumbnails or fallback metadata pill. */
 export function MessageImageGrid({
   images,
@@ -464,6 +470,7 @@ export function MessageImageGrid({
   onImageError?: (src: string) => void;
 }) {
   const [localFailedSrcs, setLocalFailedSrcs] = useState<string[]>([]);
+  const [loadedSrcs, setLoadedSrcs] = useState<string[]>([]);
   const broken = failedSrcs ?? localFailedSrcs;
   const reportError = (src: string) => {
     if (onImageError) {
@@ -484,68 +491,49 @@ export function MessageImageGrid({
       ...(image.width ? { width: image.width } : {}),
       ...(image.height ? { height: image.height } : {}),
     }));
-    if (liveImages.length === 1) {
-      const single = liveImages[0];
+    const single = liveImages.length === 1;
+    const thumbnails = liveImages.map((image, idx) => {
+      const loaded = loadedSrcs.includes(image.src);
+      const markLoaded = () => setLoadedSrcs((prev) => (prev.includes(image.src) ? prev : [...prev, image.src]));
       return (
         <button
+          key={image.id ?? `${image.src}-${idx}`}
           type="button"
-          onClick={() => onPreview(slides, 0)}
-          aria-label="查看大图"
-          data-ripple="inner"
+          onClick={() => onPreview(slides, idx)}
+          aria-label={single ? '查看大图' : `查看第 ${idx + 1} 张图片`}
+          data-ripple=""
           className={cn(
-            'state-layer block max-w-52 overflow-hidden bg-surface-container-highest forced-boundary',
-            insideBubble ? 'rounded-sm' : 'rounded-lg',
-            'cursor-pointer select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+            THUMBNAIL_BUTTON,
+            single ? 'grid max-w-52 place-items-center touch-size' : 'aspect-square',
+            insideBubble ? 'rounded-sm' : single ? 'rounded-lg' : 'rounded-md',
           )}
         >
-          <span data-ripple-host="" aria-hidden="true" />
+          {!loaded && <MediaLoadingPlaceholder className="pointer-events-none -z-20 bg-surface-container-highest" />}
           {/* eslint-disable-next-line @next/next/no-img-element -- ephemeral blob: or R2 custom-domain attachment preview */}
           <img
-            src={single.src}
-            alt="已发送的图片 1"
-            width={single.width}
-            height={single.height}
+            src={image.src}
+            alt={`已发送的图片 ${idx + 1}`}
+            width={image.width}
+            height={image.height}
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => reportError(single.src)}
-            className="block max-h-52 w-auto max-w-full object-cover"
+            ref={(img) => {
+              if (!loaded && img?.complete && img.naturalWidth > 0) markLoaded();
+            }}
+            onLoad={markLoaded}
+            onError={() => reportError(image.src)}
+            className={cn(
+              THUMBNAIL_IMAGE,
+              single ? 'max-h-52 w-auto max-w-full' : 'size-full',
+              'transition-opacity spring-default-effects',
+              loaded ? 'opacity-100' : 'opacity-0',
+            )}
           />
         </button>
       );
-    }
-    return (
-      <div className="grid w-56 max-w-full grid-cols-2 gap-1.5">
-        {liveImages.map((image, idx) => (
-          <button
-            key={image.id ?? `${image.src}-${idx}`}
-            type="button"
-            onClick={() => onPreview(slides, idx)}
-            aria-label={`查看第 ${idx + 1} 张图片`}
-            data-ripple="inner"
-            className={cn(
-              'state-layer aspect-square overflow-hidden bg-surface-container-highest forced-boundary',
-              insideBubble ? 'rounded-sm' : 'rounded-md',
-              'cursor-pointer select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
-            )}
-          >
-            <span data-ripple-host="" aria-hidden="true" />
-            {/* eslint-disable-next-line @next/next/no-img-element -- ephemeral blob: or R2 custom-domain attachment preview */}
-            <img
-              src={image.src}
-              alt={`已发送的图片 ${idx + 1}`}
-              width={image.width}
-              height={image.height}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => reportError(image.src)}
-              className="size-full object-cover"
-            />
-          </button>
-        ))}
-      </div>
-    );
+    });
+    return single ? thumbnails[0] : <div className="grid w-56 max-w-full grid-cols-2 gap-1.5">{thumbnails}</div>;
   }
 
   const single = images.length === 1 ? images[0] : null;
@@ -1112,17 +1100,6 @@ function Conversation({
     if (dropped.length) void addImageFiles(dropped);
   }
 
-  function scrollToBottom() {
-    const node = log.current;
-    if (!node) return;
-    nearEnd.current = true;
-    setShowScrollDown(false);
-    node.scrollTo({
-      top: node.scrollHeight,
-      behavior: motionTier('feedback') === 'off' ? 'auto' : 'smooth',
-    });
-  }
-
   /* Treat `!state.ready` as initial loading too so the opening render before `restore()` never
      flashes the welcome view for one frame. */
   const isThreadLoading =
@@ -1295,7 +1272,7 @@ function Conversation({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <span
             aria-hidden="true"
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-container text-on-primary-container forced-boundary"
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-container text-on-primary-container forced-boundary max-[359px]:hidden"
           >
             <MdAutoAwesome size={ICON.control} />
           </span>
@@ -1313,7 +1290,7 @@ function Conversation({
             ) : null}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1 pointer-coarse:gap-2">
           {showHistoryToggle && (
             <IconButton
               size="md"
@@ -1321,7 +1298,7 @@ function Conversation({
               selected={history}
               aria-label="全部聊天记录"
               tooltip={history ? '已显示全部记录，点击仅看近期' : '查看全部聊天记录'}
-              icon={<MdHistory />}
+              icon={<HistoryGlyph />}
               onClick={() => setHistory((value) => !value)}
             />
           )}
@@ -1336,12 +1313,7 @@ function Conversation({
             />
           )}
           {state.available && (
-            <IconButton
-              size="md"
-              aria-label="彩彩 AI 设置"
-              icon={<MdOutlineSettings />}
-              onClick={openAssistantSettings}
-            />
+            <IconButton size="md" aria-label="彩彩 AI 设置" icon={<SettingsGlyph />} onClick={openAssistantSettings} />
           )}
           <IconButton size="md" dismiss aria-label="关闭" icon={<MdClose />} onClick={close} />
         </div>
@@ -1353,10 +1325,15 @@ function Conversation({
           axis="y"
           className="flex min-h-0 flex-1 flex-col"
           viewportRef={log}
-          viewportClassName={cn(styles.messages, 'popover-scrollbar', desktop ? 'px-5 py-4' : 'px-4 py-3')}
+          viewportClassName={cn(
+            styles.messages,
+            'popover-scrollbar focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset',
+            desktop ? 'px-5 py-4' : 'px-4 py-3',
+          )}
           viewportProps={{
             role: 'log',
             'aria-label': '彩彩 AI 对话记录',
+            tabIndex: 0,
             onWheel: (event) => {
               if (event.deltaY < 0) nearEnd.current = false;
             },
@@ -1453,7 +1430,7 @@ function Conversation({
                         ? '刷新页面后原图片附件已无法重发，请先核对记录，或保留草稿后重新添加图片'
                         : '此条消息的执行状态尚未确认，草稿已保留'}
                     </p>
-                    <div className="flex flex-wrap justify-end gap-1.5">
+                    <div className="flex flex-wrap justify-end gap-1.5 pointer-coarse:gap-4">
                       <Button variant="on-container" size="xs" onClick={() => void session.restore()}>
                         核对记录
                       </Button>
@@ -1592,26 +1569,7 @@ function Conversation({
             )}
           </div>
         </ScrollArea>
-
-        {/* Centered floating return-to-bottom pill matching `/messages/Thread.tsx`, clear of bubbles. */}
-        <div
-          className={cn(
-            'pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center transition-[opacity,translate] spring-fast-effects',
-            showScrollDown ? 'translate-y-0 opacity-100' : 'translate-y-1 opacity-0 no-motion:translate-y-0',
-          )}
-          inert={!showScrollDown}
-          aria-hidden={!showScrollDown}
-        >
-          <Button
-            variant="tonal"
-            size="xs"
-            icon={<MdArrowDownward />}
-            onClick={scrollToBottom}
-            className={cn('shadow-e2', showScrollDown ? 'pointer-events-auto' : 'pointer-events-none')}
-          >
-            {isStreamingTurn ? '查看最新回复' : '回到底部'}
-          </Button>
-        </div>
+        <ChatJump label={showScrollDown ? (isStreamingTurn ? '查看最新回复' : '回到底部') : null} scrollerRef={log} />
       </div>
 
       {/* Composer dock modeled after `/messages` (`Conversation.tsx` + `ChatComposer.tsx`):
@@ -1653,49 +1611,39 @@ function Conversation({
         </Collapse>
 
         <Collapse open={hasAttachmentStrip}>
-          <div className="flex flex-wrap items-center gap-2 pt-2 pr-2 pb-2.5" aria-label="已添加的图片">
+          <ScrollArea
+            axis="x"
+            viewportClassName="popover-scrollbar flex items-center gap-2 overflow-x-auto overscroll-x-contain px-1 py-2"
+            viewportProps={{ role: 'group', 'aria-label': '已添加的图片' }}
+          >
             {state.attachments.map((item, idx) => (
-              <div key={item.id} className="relative size-14 shrink-0">
+              <div key={item.id} className="flex shrink-0 items-center gap-1 rounded-md bg-surface-container p-1">
                 <button
                   type="button"
                   onClick={() => openLightbox(attachmentSlides, idx)}
                   aria-label={`预览图片 ${idx + 1}：${item.name}`}
-                  data-ripple="inner"
-                  className={cn(
-                    'state-layer block size-14 overflow-hidden rounded-sm bg-surface-container-highest forced-boundary',
-                    'cursor-pointer select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
-                  )}
+                  data-ripple=""
+                  className={cn(THUMBNAIL_BUTTON, 'block size-14 rounded-sm')}
                 >
-                  <span data-ripple-host="" aria-hidden="true" />
                   {/* eslint-disable-next-line @next/next/no-img-element -- local ephemeral blob: preview URL */}
-                  <img src={item.previewUrl} alt={item.name} className="size-full object-cover" />
+                  <img src={item.previewUrl} alt={item.name} className={cn(THUMBNAIL_IMAGE, 'size-full')} />
                 </button>
-                <button
-                  type="button"
+                <IconButton
+                  size="sm"
+                  dismiss
+                  className="touch-size"
                   onClick={() => session.removeAttachment(item.id)}
                   onPointerDown={(event) => event.preventDefault()}
                   disabled={state.busy || Boolean(state.pending)}
                   aria-label={`移除图片 ${idx + 1}`}
-                  data-ripple="inner"
-                  className={cn(
-                    'touch-target absolute -top-2 -right-2 z-10 inline-flex size-6 items-center justify-center rounded-full',
-                    'bg-inverse-surface text-inverse-on-surface forced-boundary',
-                    'select-none touch-manipulation transition-[background-color,color] spring-fast-effects',
-                    'focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
-                    state.busy || Boolean(state.pending)
-                      ? 'cursor-not-allowed disabled-content'
-                      : 'state-layer cursor-pointer',
-                  )}
-                >
-                  <span data-ripple-host="" aria-hidden="true" />
-                  <MdClose size={ICON.dense} aria-hidden="true" />
-                </button>
+                  icon={<MdClose />}
+                />
               </div>
             ))}
             {Array.from({ length: compressingCount }).map((_, idx) => (
               <div
                 key={`compressing-${idx}`}
-                className="inline-flex size-14 shrink-0 items-center justify-center rounded-sm bg-surface-container-highest forced-boundary"
+                className="inline-flex h-16 w-25 shrink-0 items-center justify-center rounded-md bg-surface-container pointer-coarse:w-29 forced-boundary"
               >
                 <Spinner size="sm" tone="primary" label="正在压缩图片" />
               </div>
@@ -1718,10 +1666,10 @@ function Conversation({
                 <MdAdd size={ICON.control} aria-hidden="true" />
               </button>
             )}
-            <span className="ml-auto self-end text-label-s tabular-nums text-on-surface-variant">
+            <span className="ml-auto shrink-0 self-end text-label-s tabular-nums text-on-surface-variant">
               {compressingCount > 0 ? '正在压缩…' : `${state.attachments.length} / ${MAX_CHAT_IMAGES}`}
             </span>
-          </div>
+          </ScrollArea>
         </Collapse>
 
         <input

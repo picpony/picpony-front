@@ -31,7 +31,7 @@
  *   echoes third-party bytes; `/api/upload/submit` and `/api/search/*` are dynamic API hops.
  * - **`/s/*` and RSC payloads.** Short-link redirects (`/s/<id>`) and RSC payloads are dynamic
  *   handler / data responses that must go straight to the network.
- * - **Cross-origin Derpibooru media** (`derpicdn.net`). Cross-origin, and the `<img>` tags carry
+ * - **Cross-origin Derpibooru media** (direct or accelerated). The `<img>` tags carry
  *   no `crossorigin`, so the responses are **opaque** — a 500 is indistinguishable from a 200.
  *   Caching one would pin a failed response for the session and defeat `lib/imageLoader.ts`'s
  *   retry backoff. Opaque entries also bill ~7 MB each against the origin quota, and a single

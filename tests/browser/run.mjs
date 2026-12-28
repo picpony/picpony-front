@@ -11,7 +11,8 @@
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { isPicponyApi, stubFor } from '../../scripts/lib/fixtures.mjs';
+import { TAIWAN_MEDIA_ORIGIN } from '../../lib/mediaRoute.ts';
+import { image, isPicponyApi, stubFor } from '../../scripts/lib/fixtures.mjs';
 import { withNextFixtureServer } from '../../scripts/lib/nextServer.mjs';
 import { opOf } from '../../scripts/lib/rustRoutes.mjs';
 import { REPO_ROOT } from '../../scripts/lib/tsResolve.mjs';
@@ -23,6 +24,11 @@ const json = (value) => ({ body: JSON.stringify(value), contentType: 'applicatio
 /** Map of CLI selector flags to repository-relative Python suite / probe entry points. */
 export const SUITES = new Map([
   ['--routes', 'tests/browser/routes.py'],
+  ['--design', 'tests/browser/designConsistency.py'],
+  ['--detail-access', 'tests/browser/detailAccess.py'],
+  ['--admin-editors', 'tests/browser/adminEditors.py'],
+  ['--auto-tags', 'tests/browser/autoTags.py'],
+  ['--pickers', 'tests/browser/pickers.py'],
   ['--favorites', 'tests/browser/favorites.py'],
   ['--auth-loading', 'tests/browser/authLoading.py'],
   ['--profile-gallery', 'tests/browser/profileGallery.py'],
@@ -170,8 +176,14 @@ const overrides = {
 
 function fixture(raw, method = 'GET') {
   const url = new URL(raw);
-  if (url.pathname.startsWith('/api/v1/json')) url.hostname = 'trixiebooru.org';
-  else if (isPicponyApi(url)) {
+  if (url.pathname.startsWith('/api/v1/json')) {
+    // Reserved synthetic single-image reads for detailAccess.py; never injected into a feed.
+    if (url.pathname === '/api/v1/json/images/2000000001')
+      return json({ image: { ...image(2000000001), tags: ['explicit'] } });
+    if (url.pathname === '/api/v1/json/images/2000000002')
+      return json({ image: { ...image(2000000002), tags: ['suggestive'] } });
+    url.hostname = 'trixiebooru.org';
+  } else if (isPicponyApi(url)) {
     const op = opOf(method, url.href);
     if (op && Object.hasOwn(overrides, op)) return json(overrides[op](url.href));
   }
@@ -270,7 +282,10 @@ if (parsed.mode === 'help') {
       },
     },
     async ({ origin, fixtureOrigin }) => {
-      const env = parsed.engine ? { PICPONY_ENGINE: parsed.engine } : {};
+      const env = {
+        ...(parsed.engine && { PICPONY_ENGINE: parsed.engine }),
+        NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: TAIWAN_MEDIA_ORIGIN,
+      };
       const code = await runPythonScript(parsed.scriptPath, [origin, fixtureOrigin, ...parsed.forwarded], { env });
       if (code !== 0) process.exitCode = code;
     },

@@ -57,8 +57,8 @@ function FavoritesSession() {
 }
 
 /**
- * Session hydration gate while login state is unknown: keeps the page heading and footer hold
- * active without flashing a speculative logged-in folder skeleton to signed-out visitors.
+ * Keep the heading during session hydration without flashing a speculative logged-in
+ * folder skeleton to signed-out visitors.
  */
 function FavoritesSkeleton() {
   return (
@@ -136,7 +136,14 @@ function FavoritesScreen({ token }: { token: string }) {
           )
         }
       />
-      <Tabs tabs={favoritesTabs(showPrivacy)} value={shown} onChange={select} label={TAB_ROW_LABEL} className="mb-6" />
+      <Tabs
+        activation="manual"
+        tabs={favoritesTabs(showPrivacy)}
+        value={shown}
+        onChange={select}
+        label={TAB_ROW_LABEL}
+        className="mb-section"
+      />
       <TabPanes value={shown} lean>
         <TabPane value="folders">
           {visited.has('folders') && <FoldersPane token={token} active={shown === 'folders'} />}

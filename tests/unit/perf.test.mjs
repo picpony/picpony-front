@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
+import { createReactHarness, findAllElements, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('perf');
 
@@ -9,6 +10,35 @@ const stats = await import('@/lib/perf/stats.ts');
 const report = await import('@/lib/perf/report.ts');
 
 const frames = (count, interval, start = 0) => Array.from({ length: count }, (_, i) => start + i * interval);
+
+test('the scenario header and details use the same progress value, fill and timing', () => {
+  const hooks = createReactHarness();
+  const overrides = { ...hooks.dependencies, '@/lib/utils': loadTsModule('lib/utils.ts') };
+  const bar = loadTsModule('components/ProgressBar.tsx', { overrides });
+  const { testComponent: ScenarioRow } = loadTsModule('app/perf/PerfReport.tsx', {
+    expose: 'ScenarioRow',
+    fallbackProxy: true,
+    overrides: { ...overrides, '@/components/ProgressBar': bar, '@/lib/perf/stats': stats },
+  });
+  const scenario = { id: 'open', label: '打开图片', summary: { smoothness: 0.875, verdict: 'minor' }, samples: [] };
+  const row = hooks.render(() => ScenarioRow({ scenario, refreshHz: 60 }));
+  const meters = findAllElements(row, (node) => node.type === bar.default);
+  assert.equal(meters.length, 2);
+  for (const [index, meter] of meters.entries()) {
+    const track = bar.default(meter.props);
+    assert.equal(track.type, 'span');
+    assert.match(track.props.className, /\bblock\b/);
+    assert.match(track.props.className, /\bh-1\b/);
+    assert.match(track.props.className, index === 0 ? /\bw-16\b/ : /\bw-full\b/);
+    assert.equal(track.props['data-progress-tone'], 'secondary');
+    const fill = track.props.children;
+    assert.equal(fill.type, 'span');
+    assert.match(fill.props.className, /\bblock\b/);
+    assert.match(fill.props.className, /--motion-base-spring-progress/);
+    assert.equal(fill.props.style.transform, 'translateX(-12.5%)');
+  }
+  hooks.dispose();
+});
 
 test('the refresh interval is the median gap, so one long frame does not change the display', () => {
   const stamps = frames(60, 1000 / 60);

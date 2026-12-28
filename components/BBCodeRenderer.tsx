@@ -7,6 +7,8 @@ import { useRouter } from 'next/navigation';
 import { bbcodeToSafeHtml, type RichImageAttributes } from '@/lib/bbcode';
 import { forgetLoadedImageSrc, getLoadedImage, loadedImageKey, rememberLoadedImageSrc } from '@/lib/loadedImages';
 import { IMAGE_QUALITY, MEDIA_SIZES } from '@/lib/mediaSize';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
+import { directMediaUrl } from '@/lib/mediaRoute';
 import { useMounted } from '@/lib/overlay';
 import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import { inAppHref, isInternalHref, isPlainActivation } from '@/lib/richTextLinks';
@@ -59,12 +61,12 @@ function richImageCacheKey(rawSrc: string): string {
  * reuses its winning URL and intrinsic dimensions (`lib/loadedImages.ts`), painting synchronously
  * without `data-loading` or a placeholder-to-natural size jump.
  */
-function richImage(src: string, mounted: boolean): RichImageAttributes {
+function richImage(src: string, mounted: boolean, mediaUrl: (url: string) => string): RichImageAttributes {
   if (mounted) {
     const cached = getLoadedImage(richImageCacheKey(src));
-    if (cached) return { src: cached.src, loaded: true, width: cached.width, height: cached.height };
+    if (cached) return { src: mediaUrl(cached.src), loaded: true, width: cached.width, height: cached.height };
   }
-  if (!isOptimizableDerpi(src)) return { src };
+  if (!isOptimizableDerpi(src)) return { src: mediaUrl(src) };
   const { props } = getImageProps({
     src,
     alt: '',
@@ -72,7 +74,7 @@ function richImage(src: string, mounted: boolean): RichImageAttributes {
     sizes: MEDIA_SIZES.content,
     quality: IMAGE_QUALITY,
   });
-  return { src: props.src, srcSet: props.srcSet, sizes: props.sizes };
+  return { src: mediaUrl(props.src), srcSet: props.srcSet, sizes: props.sizes };
 }
 
 /** The canonical raw URL matching what `richImage(src)` was called with. */
@@ -81,7 +83,7 @@ function canonicalImageSrc(img: HTMLImageElement): string {
   if (attr.startsWith('/_next/image')) {
     return new URLSearchParams(attr.split('?')[1] ?? '').get('url') ?? attr;
   }
-  return attr;
+  return directMediaUrl(attr);
 }
 
 /** Normalised `currentSrc` for session storage (keeps same-origin URLs path-relative). */
@@ -119,7 +121,12 @@ function settleImage(img: HTMLImageElement, failed: boolean) {
     const original = originalOf(img);
     img.removeAttribute('srcset');
     img.removeAttribute('sizes');
-    img.src = original;
+    img.src = directMediaUrl(original);
+    return;
+  }
+  const direct = directMediaUrl(img.src);
+  if (direct !== img.src) {
+    img.src = direct;
     return;
   }
   img.removeAttribute('data-loading');
@@ -137,15 +144,16 @@ function settleImage(img: HTMLImageElement, failed: boolean) {
  */
 export default function BBCodeRenderer({ content, className, eagerImages }: BBCodeRendererProps) {
   const mounted = useMounted();
+  const mediaUrl = useMediaUrl();
   const html = useMemo(
     () =>
       bbcodeToSafeHtml(content, {
-        image: (src) => richImage(src, mounted),
+        image: (src) => richImage(src, mounted, mediaUrl),
         zoomable: true,
         isInternal: isInternalHref,
         eagerImages,
       }),
-    [content, mounted, eagerImages],
+    [content, mounted, eagerImages, mediaUrl],
   );
   const ref = useRef<HTMLDivElement>(null);
   useRichTextScrollbars(ref, html);

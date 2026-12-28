@@ -251,9 +251,45 @@ test('blocked storage still applies and persists the current session through the
   try {
     appearance.commitMotion('standard', 'custom');
     appearance.commitMotionCustom({ ...model.motionPreset('default'), page: 'slow' });
+    assert.equal(appearance.readMotionSetting(), 'standard');
+    assert.equal(appearance.readMotionSpeed(), 'custom');
     assert.equal(appearance.motionScale('page'), 1.4);
     assert.equal(env.cookies.get(COOKIE_KEYS.motionSpeed), 'custom');
   } finally {
     globalThis.localStorage = env.localStorage;
+    appearance.commitMotion('system', 'default');
   }
+});
+
+test('read-only storage keeps an explicit choice and switching back to system until writes recover', (t) => {
+  appearance.commitMotion('standard', 'fast');
+  let reduced = false;
+  t.mock.method(env.window, 'matchMedia', () => ({ matches: reduced }));
+  const write = t.mock.method(env.localStorage, 'setItem', () => {
+    throw new Error('quota exceeded');
+  });
+
+  appearance.commitMotion('off', 'slow');
+  assert.equal(env.values.get(LS_KEYS.motion), 'standard');
+  assert.equal(appearance.readMotionSetting(), 'off');
+  reduced = true;
+  appearance.refreshSystemMotion();
+  assert.equal(appearance.motionMode(), 'off');
+
+  appearance.commitMotion('system', appearance.motionSpeed());
+  assert.equal(appearance.readMotionSetting(), 'system');
+  assert.equal(appearance.motionMode(), 'reduced');
+  reduced = false;
+  appearance.refreshSystemMotion();
+  assert.equal(appearance.motionMode(), 'standard');
+  assert.equal(appearance.motionSpeed(), 'slow');
+
+  write.mock.restore();
+  appearance.commitMotion('reduced', 'default');
+  assert.equal(env.values.get(LS_KEYS.motion), 'reduced');
+  assert.equal(env.values.get(LS_KEYS.motionSpeed), 'default');
+  assert.equal(appearance.readMotionSetting(), 'reduced');
+  assert.equal(appearance.readMotionSpeed(), 'default');
+  env.localStorage.clear();
+  assert.equal(appearance.readMotionSetting(), 'system', 'a successful save restores storage as the authority');
 });

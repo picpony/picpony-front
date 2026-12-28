@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { FieldSupportContext } from './Field';
 import { cn } from '@/lib/utils';
 
 interface CodeInputProps {
@@ -25,10 +26,8 @@ const clean = (raw: string) => raw.replace(/\D/g, '');
 /**
  * A one-time-code field.
  *
- * M3 has no component for this, so the thing that matters is that it wears the
- * *text field's* vocabulary rather than inventing a second one: the outlined
- * field's 12dp corner, its `outline` boundary, and its focus indicator (the outline
- * thickening to 2dp `primary`, with no ring beside it).
+ * Six filled segments share one name and message. The same indicator as a
+ * form field identifies the active digit without moving its baseline.
  *
  * The parts easy to forget, all handled here:
  *
@@ -54,8 +53,15 @@ export default function CodeInput({
   'aria-label': ariaLabel = '验证码',
   className = '',
 }: CodeInputProps) {
+  const support = useContext(FieldSupportContext);
   const boxes = useRef<(HTMLInputElement | null)[]>([]);
   const digits = Array.from({ length }, (_, i) => value[i] ?? '');
+  // Tab enters at the first empty digit (last when full). While editing, only the focused
+  // digit is in the tab order, so either Tab direction can leave even during a correction.
+  const [focused, setFocused] = useState<number | null>(null);
+  const lastEditable = Math.min(value.length, length - 1);
+  const tabStop = focused ?? lastEditable;
+
   /* True while this component moves focus itself. `focus()` fires the box's `onFocus`
      synchronously, before the parent has re-rendered with the keystroke's value, so that
      handler still sees the value from before it. It took the box just advanced to for one
@@ -77,55 +83,44 @@ export default function CodeInput({
      the value changes would fight the per-keystroke advance below. */
   useEffect(() => {
     if (!autoFocus || disabled) return;
-    focusBox(Math.min(value.length, length - 1));
+    focusBox(lastEditable);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const commit = (next: string) => {
     const trimmed = next.slice(0, length);
+    if (trimmed === value) return;
     onChange(trimmed);
     if (trimmed.length === length) onComplete?.(trimmed);
   };
 
-  /** Replace box `index`, or — with an empty `char` — remove it and close up. */
-  const setAt = (index: number, char: string) => {
-    const arr = value.split('');
-    if (char) arr[index] = char;
-    else arr.splice(index, 1);
-    // `join` renders a gap left by writing past the end as nothing, so the
-    // result is always left-packed without a separate pass.
-    commit(arr.join(''));
-  };
+  const removeAt = (index: number) => commit(value.slice(0, index) + value.slice(index + 1));
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>, index: number) => {
-    if (event.key === 'Backspace') {
-      if (digits[index]) return; // the box has something to delete itself
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Backspace' || event.key === 'Delete') {
       event.preventDefault();
-      if (index === 0) return;
-      focusBox(index - 1);
-      setAt(index - 1, '');
+      const target = event.key === 'Backspace' && !digits[index] ? index - 1 : index;
+      if (!digits[target]) return;
+      if (target !== index) focusBox(target);
+      removeAt(target);
       return;
     }
-    if (event.key === 'ArrowLeft' && index > 0) {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
-      focusBox(index - 1);
-    }
-    if (event.key === 'ArrowRight' && index < length - 1) {
-      event.preventDefault();
-      focusBox(index + 1);
+      const next = index + (event.key === 'ArrowLeft' ? -1 : 1);
+      if (next >= 0 && next <= lastEditable) focusBox(next);
     }
   };
 
-  /** Several digits at once, landing in box `index`: spread them across the row. */
   const fill = (digitsIn: string, index: number) => {
     /* A full-length run fills from the start whichever box it landed in — the user
        gave "the code", not "the code from here on". A partial one inserts where they
        are, never past the first empty box (the value is left-packed). */
     const start = digitsIn.length >= length ? 0 : Math.min(index, value.length);
-    const arr = value.split('');
-    for (let i = 0; i < digitsIn.length && start + i < length; i += 1) arr[start + i] = digitsIn[i];
-    commit(arr.join(''));
-    focusBox(Math.min(start + digitsIn.length, length - 1));
+    const end = start + digitsIn.length;
+    commit(value.slice(0, start) + digitsIn + value.slice(end));
+    focusBox(Math.min(end, length - 1));
   };
 
   const onPaste = (event: ClipboardEvent<HTMLInputElement>, index: number) => {
@@ -138,74 +133,69 @@ export default function CodeInput({
     <div
       role="group"
       aria-label={ariaLabel}
+      aria-describedby={support.id}
       className={cn('flex items-center justify-center gap-2 sm:gap-3', className)}
     >
       {digits.map((digit, i) => (
-        <input
+        <span
           key={i}
-          ref={(el) => {
-            boxes.current[i] = el;
-          }}
-          type="text"
-          inputMode="numeric"
-          /* No `maxLength`. The platform's one-time-code autofill (iOS from Messages
+          className="m3-field-surface relative h-field w-10 min-w-0 sm:w-11"
+          data-invalid={support.invalid ? '' : undefined}
+          data-disabled={disabled ? '' : undefined}
+        >
+          <input
+            aria-invalid={support.invalid || undefined}
+            ref={(el) => {
+              boxes.current[i] = el;
+            }}
+            type="text"
+            inputMode="numeric"
+            /* No `maxLength`. The platform's one-time-code autofill (iOS from Messages
              and Mail, Android from SMS) writes the *whole* code into the focused box,
              and a one-character limit cut it to its first digit. */
-          autoComplete="one-time-code"
-          value={digit}
-          disabled={disabled}
-          aria-label={`${ariaLabel} 第 ${i + 1} 位，共 ${length} 位`}
-          onFocus={(event) => {
-            /* The value is left-packed, so a box past the first empty one has nothing
+            autoComplete="one-time-code"
+            value={digit}
+            disabled={disabled}
+            tabIndex={i === tabStop ? 0 : -1}
+            aria-label={`${ariaLabel} 第 ${i + 1} 位，共 ${length} 位`}
+            onFocus={(event) => {
+              /* The value is left-packed, so a box past the first empty one has nothing
                to edit: typing there wrote into that first empty box while the caret
                stayed where it was. Land on the first empty box instead — for a focus the
                user gave, never for this component's own advance (`steering`). */
-            if (!steering.current && i > value.length) {
-              focusBox(value.length);
-              return;
-            }
-            event.target.select();
-          }}
-          onChange={(event) => {
-            const typed = clean(event.target.value);
-            if (!typed) {
-              setAt(i, '');
-              return;
-            }
-            const own = digits[i];
-            if (typed.length >= length) {
-              /* A whole code: autofill writes it into the focused box, over that box's
-                 digit (selected on focus) or after it. */
-              fill(typed.length > length && own && typed.startsWith(own) ? typed.slice(own.length) : typed, i);
-              return;
-            }
-            /* A key press on a filled box replaces it (`onFocus` selected the
-               contents); an append the caret was not over reads the same. */
-            const appended = own && typed.length > 1 && typed.startsWith(own) ? typed.slice(own.length) : typed;
-            if (appended.length <= 1) {
-              setAt(i, (appended || typed).slice(-1));
-              if (i < length - 1) focusBox(i + 1);
-              return;
-            }
-            // Several digits at once: autofill, a keyboard's suggestion, an IME commit.
-            fill(appended, i);
-          }}
-          onKeyDown={(event) => onKeyDown(event, i)}
-          onPaste={(event) => onPaste(event, i)}
-          /* Outlined field language: 12dp corner (`rounded-md`), 56dp height, an `outline`
-             boundary darkening on hover, and an inset 1px ring + primary-ink border on focus
-             (total 2dp thickness without changing border-width, so the centred digit never shifts). */
-          className={cn(
-            // Native fields have an intrinsic width floor; release it so all
-            // six boxes still fit inside a narrow dialog's content column.
-            'text-title-m-emphasized h-14 w-10 min-w-0 touch-manipulation rounded-md border border-outline text-center tabular-nums sm:w-11',
-            'text-on-surface focus-visible:outline-hidden',
-            'spring-fast-effects transition-[border-color,box-shadow]',
-            'hover:not-focus:not-disabled:border-on-surface',
-            'focus:border-primary-ink focus:inset-ring-1 focus:inset-ring-primary-ink',
-            'disabled:cursor-not-allowed disabled:disabled-content',
-          )}
-        />
+              if (!steering.current && i > lastEditable) {
+                focusBox(lastEditable);
+                return;
+              }
+              setFocused(i);
+              event.currentTarget.select();
+            }}
+            onBlur={() => setFocused(null)}
+            onClick={(event) => {
+              // A pointer can collapse the focus selection before the digit.
+              if (digit) event.currentTarget.select();
+            }}
+            /* React skips onChange when replacing a digit with itself. Still advance,
+             but never submit the unchanged code again. */
+            onInput={(event) => {
+              const raw = event.currentTarget.value;
+              if (!raw) {
+                removeAt(i);
+                return;
+              }
+              // A tap can put the caret on either side of the old digit. Use only the insertion,
+              // falling back to the field value for autofill that supplies no InputEvent.data.
+              const inserted = event.nativeEvent.data;
+              const typed = clean(inserted || raw);
+              const appended = !inserted && digit && typed.length !== length && typed.startsWith(digit);
+              const incoming = appended ? typed.slice(1) : typed;
+              if (incoming) fill(incoming, i);
+            }}
+            onKeyDown={(event) => onKeyDown(event, i)}
+            onPaste={(event) => onPaste(event, i)}
+            className="h-full w-full min-w-0 bg-transparent text-center text-title-m-emphasized text-on-surface tabular-nums touch-manipulation focus-visible:outline-hidden disabled:cursor-not-allowed disabled:disabled-content"
+          />
+        </span>
       ))}
     </div>
   );

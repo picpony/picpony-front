@@ -254,15 +254,15 @@ function useFocusOnMount(
  * `mounted` is a one-way latch: `Modal`'s exit animation needs the element to stay.
  */
 function useCaptchaChallenge(onCaptchaChange: (open: boolean) => void, isCurrentFlow: () => boolean) {
-  const [mounted, setMounted] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<{ open: boolean; loginAccount?: string } | null>(null);
   const [preparing, setPreparing] = useState(false);
   const preparingRef = useRef(false);
   return {
-    mounted,
-    open,
+    mounted: dialog !== null,
+    open: dialog?.open ?? false,
+    loginAccount: dialog?.loginAccount,
     preparing,
-    request() {
+    request(loginAccount?: string) {
       if (preparingRef.current) return;
       preparingRef.current = true;
       setPreparing(true);
@@ -271,8 +271,7 @@ function useCaptchaChallenge(onCaptchaChange: (open: boolean) => void, isCurrent
           preparingRef.current = false;
           setPreparing(false);
           if (!isCurrentFlow()) return;
-          setMounted(true);
-          setOpen(true);
+          setDialog({ open: true, loginAccount });
           onCaptchaChange(true);
         },
         () => {
@@ -284,7 +283,7 @@ function useCaptchaChallenge(onCaptchaChange: (open: boolean) => void, isCurrent
       );
     },
     close() {
-      setOpen(false);
+      setDialog((current) => current && { ...current, open: false });
       onCaptchaChange(false);
     },
   };
@@ -356,7 +355,7 @@ function LoginForm({
     e.preventDefault();
     if (!isCurrentFlow() || operation.busy()) return;
     if (!form.check()) return;
-    captcha.request();
+    captcha.request(username.trim());
   };
 
   const onCaptchaVerify = async (proof: string) => {
@@ -373,7 +372,7 @@ function LoginForm({
     } catch (err) {
       if (!operation.current(pending)) return;
       showToast(failureOf(err, '登录失败，请检查用户名和密码'), 'error');
-      /* The proof was spent or lapsed before the request: the challenge again, nothing else. */
+      // An explicit refusal requires a slider, never another automatic login attempt.
       if (needsNewProof(err)) captcha.request();
     } finally {
       if (operation.finish(pending)) setIsLoading(false);
@@ -439,7 +438,14 @@ function LoginForm({
             忘记密码？
           </Button>
         </div>
-        {captcha.mounted && <CaptchaModal isOpen={captcha.open} onClose={captcha.close} onVerify={onCaptchaVerify} />}
+        {captcha.mounted && (
+          <CaptchaModal
+            loginAccount={captcha.loginAccount === username.trim() ? captcha.loginAccount : undefined}
+            isOpen={captcha.open}
+            onClose={captcha.close}
+            onVerify={onCaptchaVerify}
+          />
+        )}
         <Button type="submit" variant="filled" size="lg" fullWidth loading={isLoading || captcha.preparing}>
           登录
         </Button>
@@ -465,7 +471,7 @@ function RegisterForm(props: ViewProps) {
   };
   const stepProps = { ...props, onPendingChange, focusOnMount: props.focusOnMount || arrived };
   return (
-    <div key={props.pending ? 'verify' : 'details'} className={cn(arrived && 'animate-page-transition')}>
+    <div key={props.pending ? 'verify' : 'details'} className={cn(arrived && 'animate-overlay-swap')}>
       {props.pending ? <VerifyEmail {...stepProps} pending={props.pending} /> : <RegisterDetails {...stepProps} />}
     </div>
   );
@@ -920,7 +926,7 @@ function ResetForm({
   return (
     <div ref={viewRef}>
       <BackToLogin onSwitch={onSwitch} />
-      <div key={step} className={cn(stepChanged && 'animate-page-transition')}>
+      <div key={step} className={cn(stepChanged && 'animate-overlay-swap')}>
         <ViewHeading id={headingId} className={step === 'request' ? 'mb-8' : 'mb-2'}>
           {step === 'request' ? '找回密码' : '重置密码'}
         </ViewHeading>

@@ -3,6 +3,7 @@ import { after, afterEach, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { deferred, installBrowserEnv } from '../helpers/env.mjs';
 import { readZipBlob } from '../helpers/zipVerify.mjs';
+import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('faveRecovery.test');
 
@@ -411,6 +412,111 @@ test('two removals before one paint compose correctly in every cached folder, ev
   assert.deepEqual(faveIds.peek({ token }).data.folders, { 1: [2], 2: [2], 3: [1] });
 });
 
+test('Derpi import checks and confirmations only belong to the current visible page', async () => {
+  const hooks = createReactHarness();
+  const checks = [];
+  const imports = [];
+  const notices = [];
+  let path = '/favorites';
+  let page = 1;
+  let fp = 'safe';
+  const read = { data: { total: 99, images: [picture(1)] }, isPrevious: false };
+  const { default: DerpiPane } = loadTsModule('app/favorites/DerpiPane.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      'next/navigation': { usePathname: () => path },
+      '@/lib/hooks': { readToken: () => token, useSession: () => ({ user: { derpiApiKey: 'key' }, ready: true }) },
+      '@/lib/screenState': { useScreenPage: () => ({ page }) },
+      '@/lib/resource': { useResource: (resource) => (resource === faveFolders ? {} : read) },
+      '@/lib/resources': { faveFolders, derpiFaves: {} },
+      '@/lib/api/favorites': api,
+      '@/lib/api/errors': await import('@/lib/api/errors'),
+      '@/lib/favorites': await import('@/lib/favorites'),
+      '@/lib/settingsSync': { useSyncedSetting: () => ({ id: 1 }) },
+      '@/lib/format': { formatCount: String },
+      '@/lib/imageSequence': { createPagedSequence() {} },
+      '@/lib/listReveal': { useListReveal() {} },
+      '@/lib/favoritesActions': {
+        freshIndex() {
+          const check = deferred();
+          checks.push(check);
+          return check.promise;
+        },
+        async importFavourites(_, ids, folder) {
+          imports.push({ ids: [...ids], folder });
+          return { imported: ids, failed: [] };
+        },
+      },
+      '@/components/Toast': { showToast: (message) => notices.push(message) },
+      '@/components/favorites/FaveGrid': { useDeviceRules: () => ({ fp, withhold: (images) => ({ images }) }) },
+      '@/components/favorites/ProgressDialog': {
+        ...(await import('@/components/favorites/progressState')),
+        useProgressRun: () => ({ begin: () => new AbortController(), end() {} }),
+      },
+    },
+  });
+  const render = async (active = true) => {
+    const draw = () => DerpiPane({ token, active });
+    hooks.render(draw); // Commit render-time state adjustments before reading the controls.
+    const tree = hooks.render(draw);
+    await hooks.effects();
+    return {
+      button: findElement(tree, (node) => node.props?.children === '导入本页到云端').props,
+      dialog: findElement(tree, (node) => node.props?.onConfirm).props,
+    };
+  };
+
+  (await render()).button.onClick();
+  page = 2;
+  read.isPrevious = true;
+  for (const loading of [true, false]) {
+    read.isLoading = loading;
+    read.error = loading ? undefined : new Error('page failed');
+    const { button } = await render();
+    assert.equal(button.disabled, true);
+    button.onClick();
+  }
+  assert.equal(checks.length, 1, 'neither a turn nor a failed turn can import retained rows');
+  read.isPrevious = false;
+  read.error = undefined;
+  read.data.images = [picture(2), picture(3)];
+  (await render()).button.onClick();
+  checks[0].resolve({ ids: [] });
+  await flush();
+  assert.equal((await render()).button.loading, true, 'old result cannot finish a new check');
+  await render(false);
+  (await render()).button.onClick();
+  checks[1].reject(new Error('hidden pane'));
+  checks[2].resolve({ ids: [2] });
+  await flush();
+  const stale = (await render()).dialog;
+  assert.equal(stale.count, 1);
+  fp = 'stricter';
+  assert.equal((await render()).dialog.open, false);
+  stale.onConfirm(9);
+  assert.deepEqual(imports, []);
+  (await render()).button.onClick();
+  path = '/pic/2';
+  await render();
+  path = '/favorites';
+  checks[3].resolve({ ids: [] });
+  await flush();
+  assert.equal((await render()).dialog.open, false);
+  (await render()).button.onClick();
+  checks[4].resolve({ ids: [2] });
+  await flush();
+  (await render()).dialog.onConfirm(7);
+  await flush();
+  assert.deepEqual(imports, [{ ids: [3], folder: 7 }]);
+  assert.deepEqual(notices, ['已导入 1 张']);
+  (await render()).button.onClick();
+  hooks.dispose();
+  checks[5].reject(new Error('unmounted'));
+  await flush();
+  assert.deepEqual(notices, ['已导入 1 张']);
+});
+
 test('import dedupes ids, skips existing favourites and sends the rest as one replayable batch; a refusal fails the batch', async () => {
   answer = (a) => (a === 'GET /me/favorites' ? favesOf([1]) : OK);
   const result = await actions.importFavourites(token, [1, 2, 2, 3, 4], 2);
@@ -545,7 +651,8 @@ test('zero successes never produce a ZIP, empty selection does not fetch, and ca
   );
 });
 
-test('batch downloads resolve canonical originals directly from full or view_url', async () => {
+test('batch downloads apply the selected line to full and view_url without changing the original', async () => {
+  env.values.set(LS_KEYS.mediaAcceleration, 'true');
   const raw = 'https://derpicdn.net/img/view/2024/1/1/1.png';
   const fetched = [];
   answer = (_a, _b, u) => {
@@ -557,7 +664,11 @@ test('batch downloads resolve canonical originals directly from full or view_url
     { id: 2, view_url: '', representations: { full: raw } },
   ]);
   assert.equal(outcome.packed, 2);
-  assert.deepEqual(fetched, [raw, raw]);
+  const edge = raw.replace('derpicdn.net', 'derpicdn.muyni.dpdns.org');
+  assert.deepEqual(fetched, [edge, edge]);
+  env.values.set(LS_KEYS.mediaAcceleration, 'false');
+  await download.packFavourites([{ id: 1, view_url: raw, representations: {} }]);
+  assert.equal(fetched.at(-1), raw);
 });
 
 test('a folder link is the backend’s short link to the owner’s id, made signed in (the share counts there)', async () => {
@@ -771,10 +882,95 @@ test('a finished run says what it did, from its own counts, in place of the runn
   assert.equal(runSummary('已导入', 50, 0), '已导入 50 张');
   assert.equal(runSummary('已移出', 1, 1), '已移出 1 张，1 张失败');
   const running = { title: '正在导入到云端收藏', detail: '正在导入', done: 49, total: 50 };
-  assert.deepEqual(completeProgress('已导入 50 张')(running), {
+  const landed = () => {};
+  assert.deepEqual(completeProgress('已导入 50 张', landed)(running), {
     ...running,
+    title: '导入到云端收藏',
     done: 50,
     summary: '已导入 50 张',
+    onLanded: landed,
   });
-  assert.equal(completeProgress('已导入 50 张')(null), null);
+  assert.equal(completeProgress('已导入 50 张', landed)(null), null);
+});
+
+test('batch completion retires Stop immediately and follows only the final feedback transform', async () => {
+  const hooks = createReactHarness();
+  const { MOTION_SPEED_SCALE } = await import('@/lib/motionPreferences');
+  const { COMPONENT_SPRING_MS } = await import('@/lib/spring');
+  let feedback = 'standard';
+  const timers = new Map();
+  const dialog = loadTsModule('components/favorites/ProgressDialog.tsx', {
+    fallbackProxy: true,
+    globals: {
+      document: { activeElement: {} },
+      setTimeout(fn, ms) {
+        timers.set(fn, ms);
+        return fn;
+      },
+      clearTimeout: (fn) => timers.delete(fn),
+    },
+    overrides: {
+      ...hooks.dependencies,
+      './progressState': await import('@/components/favorites/progressState'),
+      '@/lib/appearance': {
+        MOTION_SPEED_SCALE,
+        motionTier: (category) => (category === 'feedback' ? feedback : 'off'),
+      },
+      '@/lib/spring': { COMPONENT_SPRING_MS },
+    },
+  });
+  const render = () => hooks.render(dialog.useProgressRun);
+  const run = render();
+  await hooks.effects();
+  const begin = () => run.begin('正在移出收藏夹', '正在移出', 2);
+  const showResult = async (animations) => {
+    const { progress } = render();
+    assert.equal(progress.done, 2);
+    assert.equal(dialog.StopButton({ state: progress, onStop: run.stop }).props.onClick, undefined);
+    const meter = hooks.render(() => {
+      dialog.useProgressRun();
+      return dialog.ProgressBody({ state: progress });
+    });
+    meter.props.ref.current = { querySelector: () => ({ getAnimations: () => animations }) };
+    await hooks.effects();
+  };
+
+  const controller = begin();
+  run.step(1, 2);
+  const closing = run.end(controller, '已移出 2 张');
+  run.stop(); // The old button is still mounted until React commits the summary.
+  assert.equal(controller.signal.aborted, false);
+  assert.equal(begin(), null);
+  const fill = deferred();
+  await showResult([
+    { transitionProperty: 'background-color', finished: Promise.resolve() },
+    { transitionProperty: 'transform', finished: fill.promise },
+  ]);
+  assert.equal(render().busy, true, 'overlay off and a finished colour must not cut the fill');
+  assert.deepEqual([...timers.values()], [COMPONENT_SPRING_MS.progress * MOTION_SPEED_SCALE.slow]);
+  fill.resolve();
+  await closing;
+  assert.equal(timers.size, 0);
+  assert.equal(render().progress, null);
+
+  for (const tier of ['off', 'reduced']) {
+    feedback = tier;
+    const completed = run.end(begin(), '已移出 2 张');
+    await showResult(tier === 'off' ? [{ transitionProperty: 'transform', finished: deferred().promise }] : []);
+    assert.equal(render().busy, false, 'no wait for disabled feedback or an already settled meter');
+    await completed;
+  }
+  const stalled = run.end(begin(), '已移出 2 张');
+  await showResult([{ transitionProperty: 'transform', finished: deferred().promise }]);
+  timers.keys().next().value();
+  await stalled;
+  assert.equal(render().busy, false);
+  const stopped = begin();
+  run.stop();
+  assert.ok(stopped.signal.aborted);
+  assert.ok(render().progress.stopping);
+  await run.end(stopped, '已移出 1 张');
+  assert.equal(timers.size, 0);
+  assert.equal(render().progress, null);
+  hooks.dispose();
 });

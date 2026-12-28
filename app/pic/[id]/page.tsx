@@ -1,6 +1,9 @@
 import { Suspense } from 'react';
+import { cookies } from 'next/headers';
 import PicDetail, { DetailPageFallback } from '@/components/PicDetail';
+import { COOKIE_KEYS } from '@/lib/constants';
 import { readImageDetailSeed } from '@/lib/detail.server';
+import { parseFingerprintCookie } from '@/lib/searchQuery';
 
 type Params = Promise<{ id: string }>;
 
@@ -27,7 +30,7 @@ export default function PicPage({ params }: { params: Params }) {
 }
 
 async function SeededPicDetail({ params }: { params: Params }) {
-  const { id } = await params;
-  const seed = await readImageDetailSeed(id);
+  const [{ id }, jar] = await Promise.all([params, cookies()]);
+  const seed = await readImageDetailSeed(id, parseFingerprintCookie(jar.get(COOKIE_KEYS.browsing)?.value));
   return <PicDetail seed={seed} />;
 }

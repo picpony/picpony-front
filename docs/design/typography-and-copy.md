@@ -15,6 +15,8 @@ Each role owns its weight, size, tracking and line height. Render exactly one ro
 
 Headings use their role's normal weight unless the call site explicitly chooses its emphasized form. Semantic heading level does not set the visual role.
 
+Use `headline-s` for page titles, full-route status titles and dialog headings. Profile names alone step to `headline-m` outside [compact columns](layout.md#page-rhythm). Use `title-l` for panel and in-page status titles, `title-m-emphasized` for sections, `title-s` for grouped-list captions, `label-m` for field and metadata captions, and `body-m` for supporting prose. A 4 dp step binds a caption to its value. Never use a boundary ink for small text.
+
 ### Font stack
 
 Geist supplies Latin glyphs; `--font-han` supplies Han glyphs in both sans and monospace stacks.
@@ -73,7 +75,9 @@ the document and loads in its own chunk.
 
 Import through `dynamic()` with `EditorPlaceholder` from `RichTextEditorShell`. The public handle is `focus()`; `size` selects the post/reply/compact editing area.
 
-The editor and its placeholder share the outlined field's 12 dp corners, toolbar surface and
+Uploading is not complete until the image has been inserted. Keep submit gated through preview preparation; a change of editor, account or picture must not let the old insertion complete in the new draft.
+
+The editor and placeholder share the filled field’s four 8 dp corners, toolbar and
 minimum height. Editing uses `body-l` at both sizes; `.rich-text-content` supplies the same
 paragraph, heading, list, link, quote and table treatment as published content (with a CJK-friendly
 `0.2em` underline offset and `1px` thickness on prose links).
@@ -90,13 +94,20 @@ touch floor under a finger, with 4 dp insets around the bar.
 every editor panel, including contextual link, image and table actions. Shared components own
 motion, placement, scrolling, focus, Escape/outside dismissal and dialog history.
 
-The image menu opens on click, tap or keyboard activation, never on hover. It stays open
-when the pointer leaves; selection, trigger activation, Escape or outside dismissal closes it. Colour
-choices support arrow keys, Home and End. Link, image and table forms validate at their fields
-and apply their saved command after the dialog exits, preserving the editing selection.
-An open editor panel retains the editor's active boundary while its fields own keyboard focus.
-Toolbar pointer presses preserve the editing caret. Undo and redo are disabled when their
-history stack is empty; an external content replacement starts a new history baseline.
+The image menu opens on click, tap, Enter, Space or ArrowDown, never on hover. It stays open
+when the pointer leaves; selection, trigger activation, Escape or outside dismissal closes it.
+Clicking the same image, link or table cell can reopen its actions without changing the selection.
+Escape dismisses the active menu even when the editing area still has focus. Colour choices
+support arrow keys, Home and End.
+
+Link, image and table panels preserve the editing selection and the active field boundary.
+Forms report validation errors at each field. Modal commands run after the dialog exits.
+When inserting a link, a changed label replaces just the selected text. An unchanged or blank
+label keeps the selection and its formatting, or uses the URL if nothing is selected. Undoing
+the insertion leaves the preceding typing intact.
+
+Toolbar pointer presses, including `更多格式`, preserve the editing caret. Undo and redo are
+disabled when their history stack is empty; an external content replacement starts a new history baseline.
 The expanded toolbar follows `FollowHeight`'s layout spring rather than jumping between rows.
 
 ## Copy

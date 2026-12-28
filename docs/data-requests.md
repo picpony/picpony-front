@@ -38,12 +38,12 @@ PicPony reads default to a 15-second deadline, overridable by `timeoutMs`. Write
 
 | Route | Server data |
 | --- | --- |
-| `/` | Addressed gallery page up to page 20 and anonymous featured image; layout startup reads `GET /api/v1/bootstrap` once and shares policy, maintenance, filter definitions, blacklist and `seasonal_themes` across the request (when bootstrap fails, `SettingsSync` falls back once to `GET /api/v1/seasonal-themes` on mount; admin writes under `/admin/seasonal-themes*` expire `SITE_STATUS_CACHE_TAG`) |
+| `/` | Addressed `全部` page up to page 20 and, only on page 1 of `全部`, the anonymous featured image; layout startup reads `GET /api/v1/bootstrap` once and shares policy, maintenance, filter definitions, blacklist and `seasonal_themes` across the request (when bootstrap fails, `SettingsSync` falls back once to `GET /api/v1/seasonal-themes` on mount; admin writes under `/admin/seasonal-themes*` expire `SITE_STATUS_CACHE_TAG`) |
 | `/?tab=forum` | Initial default forum list (`summary=1`) |
 | `/about` | Team roster |
 | `/stats` | Default seven-day statistics; other date windows read on the client |
 | `/user/[id]` | Profile header; missing users call `notFound()` |
-| Direct `/pic/[id]` | Picture record and glossary names available in time |
+| Direct `/pic/[id]` | Publicly visible picture and glossary, or a media-free [access requirement](#picture-detail-access) |
 
 The image overlay performs no server read. It starts from its list row. Personal data, search results and keyed featured-image reads remain client-side. A thread is never read on the server, including for metadata, because its read counts a view; it sets its title with `useDocumentTitle`.
 
@@ -61,15 +61,31 @@ Use `resource.seed(args, value, fetchedAt)` through `initial`; image detail uses
 
 Keys are pure and identical on server and client. `lib/feedKeys.ts` supplies shared feed keys; `COOKIE_KEYS.browsing` mirrors the fingerprint. Hydration starts with the server fingerprint and adopts the device's after mount. A changed fingerprint shows a new placeholder instead of retaining differently filtered rows. An absent cookie means `DEFAULT_BROWSING_FINGERPRINT`.
 
+### Picture tags
+
+Keep the translation and category from the same `/dictionary/translations` batch and cache entry. A missing translation does not imply a missing category. The language preference controls labels, not classification. Skip keys already answered by the direct-page seed.
+
+Keep the artist and OC sections separate. Rank the full regular list by [tag category](design/colour.md#tag-categories) before applying the visible limit, preserving source order within each category. Fetch counts only for the visible slice. Late colours can paint immediately; a change of order follows the same layout gate as a label change.
+
 ### Home cache and filtering
 
-The home feed uses one 120-second process memo with an inner `no-store` fetch. Expired entries await a real upstream response. A 429 or 5xx pauses SSR Derpibooru reads across fingerprints for 15 seconds, honouring `Retry-After` up to 60 seconds.
+The home feed uses a 120-second process memo with an inner `no-store` fetch. [Anonymous gallery reads](../lib/derpi.server.ts) for the feed, featured image and direct picture page share a 2.5-second per-request deadline and one process-local backoff. A 429 or 5xx pauses new upstream reads for 15 seconds by default, honouring `Retry-After` up to 60 seconds. A concurrent response can extend but never shorten the pause.
 
 Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerprint. A forum deep link leaves the hidden gallery to its idle read. Seeded rows trim unused upstream fields before entering the memo and keep canonical `derpicdn.net` URLs.
 
-The public blacklist applies to every Derpibooru image search, including `developer` mode. `buildSearchQuery` excludes the newest hundred IDs and `searchImagesByIds` filters them. The anonymous five-minute server cache is invalidated after accepted admin changes and included in the browsing fingerprint.
+Public image searches, including `developer` mode, wait for the [bounded policy and rules read](request-lines.md#line-mapping) before building their queries. `buildSearchQuery` excludes the newest hundred blocked IDs; `searchImagesByIds` skips all blocked IDs. Recheck results against the full current list, including changes during the request. The list participates in the browsing fingerprint.
 
-The featured banner and a directly opened picture are not searches. The banner still applies the device's content settings and spoiler cover. Picture comment reads (`derpiComments`) pass Derpibooru's Everything filter (`filter_id=56027`) for `image_id:<id>` so restricted pictures keep their comments under every browsing mode and cache key.
+`本站讨论` and later `全部` pages neither request the featured image nor reserve a placeholder. The banner and a directly opened picture are not searches. The banner still applies the device's content settings and spoiler cover. Picture comment reads (`derpiComments`) pass Derpibooru's Everything filter (`filter_id=56027`) for `image_id:<id>` so restricted pictures keep their comments under every browsing mode and cache key.
+
+### Picture detail access
+
+Check the current public content rules outside the anonymous detail memo. Direct links, including `/s/` destinations, must not serialize restricted pictures into HTML or RSC props. Send only the ID and required filter; a browsing cookie can withhold a picture but cannot grant access. Missing or unrecognised ratings do not establish safety.
+
+Wait for the current token’s `sessionUser` result before admitting restricted media. Respect the selected filter, saved age for `spoilers` and active developer access for `developer`. At a maintenance expiry, stop relying on an earlier grant and revalidate the account. Local profile changes must preserve the verification time.
+
+Recheck returned and cached records, including device exclusions, on changes to the session, settings or rules. Do not warm, display, offer actions for or log visits to withheld media. New message shares omit restricted thumbnails. This governs the PicPony viewer, not access to a third-party CDN.
+
+History and chat cards cannot prove a rating from a stored URL. Resolve IDs through the filtered cover resource in batches of up to 50 and derive thumbnails only from matching, permitted records. Show a placeholder while unresolved or denied. New history writes omit restricted thumbnail URLs.
 
 ## Search queries
 
@@ -79,12 +95,15 @@ When site status enables semantic search and the user's `semanticSearch` prefere
 
 Timeout/unavailable results fall back to the typed query with an explanation. Model-result feedback is offered only when the model produced the tags and uses the sign-in captcha flow. The pending/result row's geometry belongs to [Primitives](design/primitives.md#search-toolbar).
 
+Tag suggestions wait for a 240 ms typing pause. Beginning an IME composition cancels any pending lookup; only committed text schedules a new one. Forum list searches wait 350 ms, while submit and clear are immediate.
+
 ## Prefetch and scheduling
 
 Speculation may move a read earlier; it must not add unused reads.
 
-- `useIntentPrefetch`: hover at 70 ms, focus at 120 ms, mouse/pen press immediately, touch after the 100 ms tap timeout. Cancel on leave or scroll intent.
-- Keep route-to-read mapping in `prefetchRoute`.
+- Gallery cards defer detail reads to [selection](hero.md#opening). An intentional [video preview](scrolling.md#video-cards) does not prefetch the detail. History and profile image-comment links fetch the record on activation, not on hover or focus.
+- Navigation and paging use `useIntentPrefetch`: hover for 200 ms, keyboard focus for 250 ms, mouse/pen press immediately, touch after 100 ms. Cancel on leave, pointer cancellation or scroll intent.
+- Keep route-to-read mapping in `prefetchRoute`. On `/`, the drawer’s gallery control resumes the mounted view and page; do not prefetch the first feed page or its featured image for a local tab change.
 - Forum detail data warms on press only. Hover/focus and its pager must not count views.
 - Container-transform destinations may warm their complete route payload through `prefetchRoutePayload`; their server render does not read the record.
 - Next Link prefetch warms code/RSC, not a client component's domain reads.
@@ -136,7 +155,7 @@ Each entry declares storage keys, cloud keys, fallback and scope. Account reads 
 - Persist pending changes per account in `LS_KEYS.settingsSyncPending`. Older cloud responses must not overwrite newer local edits.
 - A failed write retains the local setting, reports once and offers a retry action. Retry on reconnect, tab return or the next change, backing off to five minutes.
 - `device` scope survives logout and can fill a missing cloud key. `account` scope resets on logout and never takes its initial value from another account's device state.
-- Scheme, motion tier, speed, custom motion maps and media size preferences (`galleryImageSize`, `detailImageSize`, `detailVideoSize` in `lib/mediaSizeStore.ts`, mirrored into `COOKIE_KEYS` for SSR first paint) stay device-only.
+- Scheme, motion tier, speed, custom motion maps and media preferences stay device-only. `lib/mediaSizeStore.ts` mirrors `mediaAcceleration`, `mediaMethod`, `galleryImageSize`, `detailImageSize`, `slideshowImageSize` and `detailVideoSize` into cookies for SSR. `parallelMedia` needs no cookie. A [site override](request-lines.md#site-wide-acceleration-and-traffic) changes the effective route, not these stored choices.
 - Palette sync uses `theme`, `themeCustomSeed`, `themeCustomAccent`, `themeBeforeLimited`, `themeSeasonalSeen`, `themeHues` and `themeFestiveEffects`. `paletteSetting` keeps `cloudKeys: ['theme']` so accounts without seasonal metadata do not send redundant palette writes on unrelated toggles. Write `null` for an automatic custom accent, and `null` to clear an existing `themeBeforeLimited`. `themeSeasonalSeen` stores compact ASCII tokens (`id=<autoStart>|<applyEpoch>|<restoreEpoch>`, `~`-delimited across multiple themes so unescaped cookies never truncate on `;`, tolerating legacy 2-part tokens). `fromCloud()` runs `resolveEffectivePalette` against the installed seasonal snapshot so automatic holiday entry, bulk apply and expiry match SSR and `prePaint` with zero spontaneous `PUT /me/preferences`. `COOKIE_KEYS.paletteBeforeLimited` and `COOKIE_KEYS.seasonalSeen` mirror the storage keys for byte-1 SSR restoration (including `sky` and `custom`). `themeFestiveEffects` defaults to `true`, uses `device` scope, and mirrors into `COOKIE_KEYS.festiveEffects` and `html[data-festive='off']` (reconciled in the pre-paint script and cross-tab `storage` listener) so seasonal decorations and snowfall stay consistent from first paint.
 - Entrance mode also syncs, through `introAnimationEnabled` and `introAnimationBlocking`. Its `device` scope controls logout retention, not whether it synchronizes.
 - Image detail layout (`detailLayout`: `stacked` / `split`) uses `device` scope, mirrors into `COOKIE_KEYS.detailLayout` and `html[data-detail-layout]` (reconciled in the pre-paint script and cross-tab `storage` listener) so direct `/pic/[id]` SSR and overlays render the active geometry on first paint.
@@ -148,5 +167,7 @@ Add a setting through one registry entry. Mirror SSR-visible values into cookies
 ## Verification
 
 Run `bun run check`. Read or prefetch changes also need `bun run net:audit`; paging changes need `bun run net:scroll`.
+
+After `bun run build`, run `node tests/browser/run.mjs --detail-access` to check restricted direct visits, delayed account verification, filter changes and logout with synthetic images.
 
 Focused tests include `tests/unit/resources.test.mjs`, `tests/unit/netAuditActivity.test.mjs`, `tests/unit/settingsSync.test.mjs`, `tests/unit/palette.test.mjs` and `tests/unit/seasonalThemes.test.mjs`.

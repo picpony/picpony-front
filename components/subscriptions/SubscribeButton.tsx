@@ -65,8 +65,8 @@ export default function SubscribeButton({
   const subscribed = settled ? settled.subscribed : listed;
   const tagName = subscription?.tagName ?? settled?.tagName ?? tag;
 
-  /* The state a press asked for: the glyph turns while it is the one shown, and the record is
-     dropped once the state moves on (the app bar's scheme toggle, `AppLayout`). */
+  /* A spinner unmounts its glyph. Clear the last turn before each write so a refusal
+     restoring the same bell cannot replay the previous success. */
   const [turnTo, setTurnTo] = useState<boolean | null>(null);
   const [shown, setShown] = useState(subscribed);
   if (shown !== subscribed) {
@@ -79,6 +79,7 @@ export default function SubscribeButton({
       openAuth('login');
       return;
     }
+    setTurnTo(null);
     setBusy(true);
     const outcome = await subscribeToTag(token, tag);
     setBusy(false);
@@ -99,6 +100,7 @@ export default function SubscribeButton({
       message: `确定要取消订阅标签「${name}」吗？`,
     });
     if (!confirmed) return;
+    setTurnTo(null);
     setBusy(true);
     /* The session is read again first: the confirmation may have outlived it (G3-018). */
     const outcome = await unsubscribeConfirmed(token, name);

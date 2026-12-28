@@ -120,7 +120,7 @@ export function getHeroCornerRadius(element: HTMLElement) {
  * Whether a detail media target rides inside a sticky split pane rather than scrolling with the
  * detail's scroller. A sticky target stays pinned to the overlay's own box while the right info
  * feed scrolls, so an opening flyer must mount in the non-scrolling plane (`fixedAnchor`) and
- * compositor scroll-follow must translate only the scrolling right-column blocks.
+ * compositor scroll-follow must translate only the feed body below its sticky header.
  */
 export function isHeroTargetSticky(target: HTMLElement | null): boolean {
   if (!target?.isConnected) return false;
@@ -454,8 +454,8 @@ export function getMediaPixelSize(media: VisualMedia, originalWidth?: number) {
 
   const descriptor = getSrcsetWidth(media.srcset, media.currentSrc);
   // When the chosen `srcset` `w` descriptor does not exceed the upstream source's known pixel
-  // width, Next.js's optimizer serves exact `w`-wide output — compute the decoded dimensions
-  // directly without allocating a synchronous `new Image()` probe on cold pointerdown.
+  // width, Next.js's optimizer serves exact `w`-wide output. Avoid an Image probe on press,
+  // but the height derived from rounded natural dimensions is only an estimate (docs/hero.md#sharpness).
   if (descriptor > 0 && typeof originalWidth === 'number' && originalWidth > 0 && descriptor <= originalWidth) {
     const resolved =
       descriptor <= size.width

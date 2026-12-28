@@ -14,6 +14,7 @@ import { MdCheckCircle, MdCancel, MdConstruction } from 'react-icons/md';
 import { ICON } from '@/lib/icons';
 import { readToken, useSession } from '@/lib/hooks';
 import { LS_KEYS } from '@/lib/constants';
+import { sessionUser } from '@/lib/resources';
 import { enforceContentGate } from '@/lib/settingsSync';
 
 interface DevPrerequisites {
@@ -123,6 +124,10 @@ export default function DeveloperGuideModal({ isOpen, onClose }: DeveloperGuideM
       /* The stored flag can be on while access is not (an expired maintenance grant): the answer's
          `active` is what the device mirrors. */
       enabled = state.active;
+      const account = sessionUser.peek({ token }).data;
+      if (account?.kind === 'ok') {
+        sessionUser.write({ token }, { ...account, user: { ...account.user, developer_access: state } });
+      }
       try {
         if (enabled) localStorage.setItem(LS_KEYS.developer, 'true');
         else localStorage.removeItem(LS_KEYS.developer);

@@ -22,7 +22,7 @@ Paths in the owner column are under `lib/`. Heavy playback code stays behind the
 Forum, folder and flightless detail share `containerTransformPlay.ts`; route containers use `routeContainerPlay.ts`.
 
 - Use `FLIGHT_SPRING` both ways. Copies remain unscaled, anchored to the container; translated clipping boxes keep circular corners.
-- Route container layers mirror `[data-page-content]`'s query container and content-box inline size so `@container page` rules such as `.page-back-room-*` match the live page inside clones.
+- Mount route container flights beside `[data-route-crossfade-window]`, never inside the moving crop. Mirror the live page’s query container and content-box inline size so `@container page` rules such as `.page-back-room-*` also match inside clones.
 - Use the shared content-fade windows sequentially, so outgoing and incoming text do not double.
 - Start the route's compositor fade with the container through `playUnderContainer`.
 - `expectRouteContainer` holds the old page past `data-route-fallback` while the destination arrives, within its existing bound.
@@ -51,7 +51,7 @@ History rows and profile image-comment rows use `data-detail-origin` and `rememb
 
 Use `Tabs`, `TabPanes` and `TabPane`. Keep pane order identical to tab order.
 
-- Panes stay mounted in one grid cell, selected through `data-tab-pane-active`.
+- Panes stay mounted in one grid cell, selected through `data-tab-pane-active`. `TabPane` makes every inactive panel inert and hidden from assistive technology at commit, even while the strip paints its departure.
 - Do not use conditional unmounting, `hidden` or a changing key on the panel.
 - Conceal inactive panes with `content-visibility: hidden`; the stylesheet supplies the unsupported-browser fallback.
 - Inspect concealed state through attributes, including all enclosing panes, not geometry.
@@ -64,7 +64,7 @@ In-page tabs use local state. Addressable settings/admin tabs replace their quer
 The home gallery/forum pill is the exception:
 
 1. Gallery → forum pushes one native history entry.
-2. Forum → gallery goes back if the preceding entry is this route's gallery, otherwise replaces.
+2. Browser Back walks [manual page turns](scrolling.md#paging) first. Selecting gallery directly goes back over the forum visit if the entry below it is this route's gallery, otherwise it replaces.
 3. A cold forum entry establishes a gallery entry beneath it.
 4. Drawer entries on the home route use `requestHomeTab`.
 5. Call `startTabTransition` before `writeHomeTab`; do not use `router.push` or a delayed navigation queue.
@@ -72,7 +72,7 @@ The home gallery/forum pill is the exception:
 
 ### Priming and interruption
 
-`primeTabTransition` prepares the held first pose on press and marks the panel `data-tab-primed` until playback or cancellation so an enclosing `FollowHeight track` holds the outgoing height without bouncing on press. Release starts playback; cancelled scrolls and long presses release the prime. Mouse priming follows its ripple frame. Pointer focus on an edge tab does not scroll the tab list before click; keyboard focus reveals immediately and selection reveals once `value` commits.
+`primeTabTransition` prepares the held first pose on press and marks the panel `data-tab-primed` until playback or cancellation so an enclosing `FollowHeight track` holds the outgoing height without bouncing on press. Release starts playback; scroll cancellation, long presses and window blur release the prime. Mouse priming follows its ripple frame. Pointer focus on an edge tab does not scroll the tab list before click; keyboard focus reveals immediately and selection reveals once `value` commits.
 
 The selection commit follows the first presented frame through `afterFirstFrame`, or flushes on the next input. The indicator uses cached geometry from ResizeObserver.
 
@@ -96,23 +96,39 @@ Standard shared-axis movement uses `PAGER_SPRING`. On wide screens, `columnWindo
 
 ### Height and footer
 
-Do not animate panel height. Both panes naturally hold `max(H_out, H_in)` during the run.
+Do not animate panel height. Cap a primed press at the resting group height, including grid minima, gaps and following controls. Release the cap on cancellation or before restoring scroll, including inside bounded consoles.
 
-Use `TabPanes following` for shared controls that belong below bounded panes of different heights, as on `/stats`. The controls translate between the panes' natural bottom edges on the shared tab clock; do not stretch the cards or animate height. A press holds the old position until playback starts. Standard motion retargets from the painted position on interruption, reduced motion changes position during a fade, and off cuts. Apply the scroll floor after the controls rather than between the controls and the selected pane. `TabPanes following` does not introduce a `data-tab-window` boundary; panes keep the surrounding window (`columnWindow` on wide screens, or the scroller) while the following controls extend their surface backdrop across that horizontal margin for the run. `/stats` uses `TabPane inertWhenInactive` so pressing Tab during a slide enters the selected chart, not a control that is still sliding out.
+In the main scroller `data-tab-sizing` takes the departing pane out of flow at playback. On reversal from a deeper remembered offset, keep both boxes until the original offset and the vertical compensation are restored together. Bounded windows and panels with following controls keep both boxes throughout.
+
+Use `TabPanes following` for shared controls that belong below bounded panes of different heights, as on `/stats`. The controls translate between the panes' natural bottom edges on the shared tab clock; do not stretch the cards or animate height. A press holds the old position until playback starts. Standard motion retargets from the painted position on interruption, reduced motion changes position during a fade, and off cuts. Apply the scroll floor after the controls rather than between the controls and the selected pane. `TabPanes following` does not introduce a `data-tab-window` boundary; panes keep the surrounding window (`columnWindow` on wide screens, or the scroller) while the following controls extend their surface backdrop across that horizontal margin for the run.
 
 Shared-chrome screens retain `holdFloor` while needed to keep the current offset reachable. Release it when scrolling no longer needs it. Other screens clamp against the settled height; see [tab offsets](scrolling.md#tab-offsets).
 
 Clip the run vertically with `overflow-y: clip`, leaving horizontal movement to the scroller or marked window. Restore scroll anchoring at settle. Late content changes use normal reflow.
 
-The footer travels with its page during route changes. Tabs alone hold it with `data-page-transit` and release it on DefaultEffects. First-load placeholders use `data-page-loading`; `pageLoadingHold.ts` marks the footer with `data-page-held`. Do not replace that targeted marker with a page-wide `:has()` rule.
+`SiteFooter` stays in flow after the route plane, including during a cold load. A placeholder owns its own page end. No response, hydration gate or tab settlement controls footer visibility. Never clone the footer, fade it or attach it to a moving pane.
+
+`pageEndMotion.ts` follows the visible edge immediately. Use the `layout` spring in the owning category (`tabs` or `page`) for standard motion. Start and end at the viewport edge for out-of-view positions. A new destination interrupts from the painted position; loading more content below the fold must not replay the exit. Equal positions, reduced motion and off require no travel. The route snapshot window and its contents counter-translate on the same clock, so old content cannot paint across the edge. The image overlay remains a full-window exit.
+
+`pageLoadingHold.ts` and scroll restoration share the pending markers `data-page-loading` and `data-route-fallback`. Ignore concealed panes and a destination that is only primed. Avoid page-wide `:has()` selectors.
+
+- On a route change, give pending content a minimum height up to the outgoing painted footer edge, capped at the scroller viewport. A short fallback must not crop the held snapshot or inherit a long list’s scroll range. Keep this floor across successive loading states.
+- Only a refresh of the same list can reserve its full measured height.
+- Release the floor when content settles or the route or tab changes, not on wheel or touch. On resize, refit a full viewport floor and release fixed measurements.
 
 ## Admin panes and inline editors
 
-`components/admin/registry.tsx` owns panels and role gates; the rail uses manual activation. Unvisited panels do not read, and visited panels retain drafts. Lazy panels load through a plain client `import()` loader rather than `next/dynamic`'s `<Suspense>` boundary so fast chunks mount immediately without React's 300ms fallback throttle pushing a pane indicator down into a panel's inner loader. Admin `<TabPanes>` sits inside `<FollowHeight track>` inside `[data-tab-window]` so the console card's bottom edge follows height changes smoothly instead of snapping, while the wide sticky rail marks `[data-follow-height-floor]` and `FollowHeight` also respects `visibleGrowthFloor` / `requiredScrollFloor` with `fill: 'both'` (cancelling the WAAPI fill after releasing inline height) so growing panes never clip mid-card and shrinking panes never snap back for a frame. `[data-tab-window-smooth-top]` lets top-level section switches glide the scroller smoothly back to `0` through `scrollAppToTop` on both wide and narrow layouts (without instant scroll snaps, top-edge clipping or stale per-tab offset restores), while nested sub-tabs inside a pane keep the current offset.
+`components/admin/registry.tsx` owns the ordered section groups, access rules and lazy imports. Both the manual-activation rail and the narrow `全部分区` picker use the same allowed entries. The picker releases its dialog history entry before selecting a destination. Unvisited panels do not read; visited panels retain drafts. Use plain client `import()` for panels so React’s Suspense fallback throttle does not delay a ready panel.
+
+Keep `TabPanes` directly inside `[data-tab-window]`. Admin tab switches use the shared horizontal transition without lean or a `FollowHeight` wrapper. Let the content determine height in normal flow, including when a lazy panel resolves. `[data-tab-window-smooth-top]` returns the page scroller to the top for section switches; nested tabs keep their offset. Do not preserve the outgoing scroll floor. If input interrupts the return, keep the user’s position unless it is past the entire new pane. Retained panels must defer opening portals until active.
 
 `sections.ts` owns section names and icons; `SectionHeader` consumes them. Shared reads use `sharedQueries.ts` and `useAdminSelect`, preserving derived-view identity.
 
 Inline editors use `InlineEditorPanel`. Capture with `captureInlineEditorLayout` before opening and retain through `onExitComplete`. The translated clip and surface share layout motion with `DataTable`; do not animate `clip-path` or restart on a StrictMode remount. `DataTable`, `InlineEditorPanel` and `PresenceList` mark `data-layout-owned` while running FLIP moves so an enclosing `FollowHeight track` updates its settled height without competing, and `tableMotion` stops at `[data-app-scroll-container]` so modal tables stay inside the dialog body. Pass `surface="dialog"` on `DataTable` and `InlineEditorPanel` inside modals.
+
+`tableMotion` keeps the handle for a move with a forwards fill even after its `finished` promise resolves. The editor drops that fill in the same task that removes the editor. Dropping the handle first leaves translated rows on top of their new layout. Test with `node tests/browser/run.mjs --admin-editors` against a production build.
+
+`useRowEditor` protects unsaved row edits when switching records, closing, changing result filters or paging. Pass `guardPageChange` to `Pagination` or `AdminPager` so declining to discard also cancels the scroll. Do not wrap a tab switch in this check: the destination switch retains the draft. Restore the surviving row trigger after a confirmed discard. Bind a draft to the version it opened with; do not submit its old fields against a newer list revision.
 
 ## Back and focus
 
@@ -132,7 +148,7 @@ Return origins use `data-return-focus` and take precedence over the heading. Wai
 
 `RouteCrossFade` captures in `getSnapshotBeforeUpdate` and sets `data-route-transit` before child layout effects. `Reveal` and gallery cascade stand down for that entrance. Finish finite entry animations without stopping progress indicators.
 
-Plain routes fade the outgoing clone on FastEffects and the incoming page on SlowEffects after `HANDOFF_MS`. Start playback after the commit's first frame; do not add incoming translation that corrupts Hero geometry. Keep query-container behaviour in visual clones.
+Plain routes fade the outgoing clone on FastEffects and the incoming page on SlowEffects after `HANDOFF_MS`. Start playback after the commit's first frame; do not add incoming translation that corrupts Hero geometry. Keep query-container behaviour in visual clones. Skip concealed and pruned subtrees when cloning. An interrupted entrance hands its painted visibility and opacity to the next exit.
 
 Other transitions stand down while Hero owns the pixels. Use the runtime gate and `setHeroBusyCheck` seam, without importing the engine into general motion.
 
@@ -144,7 +160,7 @@ A sequence records activation through `openFromSequence`; the viewer reads `useI
 - `useDetailStep` owns the shown image. Reset per-image state at the swap, not from a lagging URL.
 - The shared axis fades out, performs one swap, then arrives. Reset the overlay scroller at the swap.
 - Horizontal swipe follows the finger, rubber-bands at an end and uses release velocity (gated by `detailMobileSwipeStep`). A video accepts paging outside its controls band.
-- If the next page is pending, join that read and advance once when it arrives.
+- If the next page is pending, join that read and advance once when it arrives. Once accepted, the step takes over the current pose; the previous drag can no longer move or cancel it.
 - Arrow keys ignore modifiers, IME, fields and controls that own those keys.
 - A second press or flick takes over the current step. Teardown must never leave a pinned pose after the finger is gone.
 - Step buttons remain pinned as dialog chrome (hidden below `md` when `detailMobileStepButtons` is disabled), unavailable at a true end and busy while the next page loads.
@@ -159,19 +175,36 @@ Reloaded orphan ladders collapse to their original list. A cold detail without a
 
 `PicLightbox` owns the same entrance for image detail, embedded pictures and folder slideshows.
 
+- A confirmed single-image open starts the selected original with a high-priority image preload (or the verified two-lane transfer instead) in parallel with the lazy viewer. Match the viewer URL and [original request mode](request-lines.md#original-image-connection) so the browser can reuse it. Do not request originals on hover, for visible translations, for videos or for slideshows. A parallel open renders the loading indicator instead of the native image until its file is ready, and shares that transfer with Save in either order. When both the split read and its one verified fallback fail, show the error rather than issuing a third request.
 - The complete viewer rises from below the viewport on SlowSpatial and fades in on SlowEffects. A media-stage edge skirt covers spatial overshoot.
 - The complete `data-app-root`, including the app bar, drawer and current detail, recedes to 92% around the viewport centre. Scale uses SlowSpatial. Corners start at zero and gradually reach the existing 28 dp surface shape, using the monotone effects curve over the full depth clock so they do not round ahead of the retreat. Both return on DefaultEffects.
 - Shell opacity eases from 100% to 80% on SlowEffects during arrival and returns to 100% on DefaultEffects during close. `body[data-lightbox-backdrop]` holds `media-stage` behind the receding shell through exit so light mode never flashes pale margins. Reduced and off tiers retain `opacity: 1` without shell scaling.
-- The top-right toolbar uses one continuous `media-plate` background with `on-media` ink. Individual buttons and navigation arrows have transparent backgrounds and retain the shared hover, focus and press state layer. Navigation arrows keep their existing anchors.
+- The top-right toolbar uses one continuous `media-plate` background with `on-media` ink. Buttons inside it are transparent. Navigation arrows keep their anchors and each has its own `media-plate`, since a wide photograph can reach either edge. All viewer buttons retain the shared hover, focus and press state layer, including a static press with feedback off. The [toast host](design/primitives.md#tooltips-and-action-feedback) moves inside the active viewer.
 - Closing returns the shell while the viewer moves down and fades on DefaultEffects. Transitions continue from their displayed pose when interrupted.
-- Reduced motion keeps an 8 px arrival and fade, without shell scaling. Off applies state immediately. Both use the image motion category, including custom settings.
+- Reduced motion keeps an 8 px arrival and fade, without shell scaling. Keep direct manipulation, but cut programmatic, keyboard and button slide changes and discrete zooms. Off applies state immediately. Both use the image motion category, including custom settings.
 - Shell depth is leased from portal entry until departure starts, with cleanup on external close or unmount. Overlapping viewers retain depth until the last lease leaves.
 - The portal remains mounted through its actual departure even when the library skips its timer for system reduced motion. Back releases its history layer when departure starts; zoom, paging and focus remain owned by the viewer library.
+
+### Slideshows
+
+Opening the detail media shows only that item. The secondary action `播放幻灯片` opens `DetailLightbox` on the displayed picture, including a visible translation. Disable it without a playable source or an adjacent picture or page. The slideshow follows the active [image sequence](#previous-and-next-picture) without changing the underlying detail, URL or return card.
+
+- Detail and folder slideshows use the same [slideshow image size](scrolling.md#image-delivery-and-ssr). Keep visible translations, video sources, single-picture viewing and downloads independent of that choice.
+- Use the list’s previews, resolving ID-only history entries through the detail cache on demand. Keep the current image by ID as the loaded window grows. Omit unavailable media and skip other pictures covered by spoiler tags.
+  The carousel keeps the preceding slide and prepares up to two upcoming images. On Save-Data or 2G connections, keep only the immediate neighbours. Never mount a video two slides ahead.
+  Automatic steps wait for both the selected interval and the next image’s decode. Reuse the mounted image, and cancel the pending step on manual navigation, pause, interval changes, hiding or close. Manual steps never wait for decoding.
+- Allow manual navigation in either direction. Continue across page boundaries only if playback was running. Stop on the last picture without wrapping or dismissing the viewer.
+- Start at 5 seconds per picture. The `切换间隔` slider sets 1–30 seconds in 1-second steps and restarts the interval without unpausing a paused show. Its arrow keys adjust the interval, not the picture.
+- Pause while the document is hidden. Slideshow video slides offer native controls without autoplay or looping.
 
 ## Verification
 
 Run the relevant `bun run test:hero`, `bun run test:overlays`, `bun run test:tab-press`, `bun run net:tabs` and `bun run net:tabnav`.
 
+`bun run test:motion` checks visibility before a cold response, scroll range through the first scroll back, intermediate edge positions in both directions and clipping across a route round trip.
+
 `bun run test:hero --case=lightbox-depth --case=lightbox-back` covers fullscreen arrival geometry, shell depth, motion tiers, rapid close and layered Back on desktop, mobile and wide viewports.
+
+`bun run test:hero --case=detail-slideshow --case=slideshow-preload --case=history-slideshow --case=direct-back` covers image size selection, playback, read-ahead, delayed images and pages, manual steps, interval changes, missing history items, the final stop, dismissal and a standalone detail without a sequence.
 
 Measure presented frames and release-to-response latency using [Performance](performance.md#measurement-rules). Cover real input, rapid reversal, missing data, shared chrome, reload and focus.

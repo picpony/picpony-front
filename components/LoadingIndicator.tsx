@@ -252,7 +252,7 @@ interface PageLoadingIndicatorProps extends Omit<HTMLAttributes<HTMLDivElement>,
   label?: string;
   /** Render `label` visibly beneath the indicator (defaults to `true`; set `false` in ultra-narrow icon rails). */
   showLabel?: boolean;
-  /** Hold the page footer back (`data-page-loading`) while a first-load screen waits. */
+  /** Mark pending content for scroll restoration and page height retention (docs/transitions.md#height-and-footer). */
   holdFooter?: boolean;
   /** Visual variant; `contained` is M3E's default for page and modal loading states. */
   variant?: LoadingIndicatorVariant;
@@ -263,7 +263,7 @@ interface PageLoadingIndicatorProps extends Omit<HTMLAttributes<HTMLDivElement>,
   autoPause?: boolean;
   /**
    * Grace period (ms) before revealing the indicator and announcing `label`. Keeps layout box
-   * and footer hold (`data-page-loading`) active from frame 0 while avoiding 1-frame flashes
+   * and page marker (`data-page-loading`) active from frame 0 while avoiding 1-frame flashes
    * and stale screen-reader announcements on hydration or warm-cache transitions.
    */
   delay?: number;
@@ -273,8 +273,8 @@ interface PageLoadingIndicatorProps extends Omit<HTMLAttributes<HTMLDivElement>,
 const HAS_MIN_H = /(?:^|\s)min-h-\S+/;
 
 const PAGE_LOADING_SIZE: Record<'page' | 'pane' | 'inline', { pad: string; floor: string }> = {
-  page: { pad: 'py-8', floor: 'min-h-[50dvh]' },
-  pane: { pad: 'py-8', floor: 'min-h-[32dvh]' },
+  page: { pad: 'py-region', floor: 'min-h-status-page' },
+  pane: { pad: 'py-region', floor: 'min-h-status-pane' },
   inline: { pad: 'py-6', floor: '' },
 };
 
@@ -304,7 +304,7 @@ export function PageLoadingIndicator({
       role="status"
       data-page-loading={holdFooter ? '' : undefined}
       className={cn(
-        'flex flex-col items-center justify-center gap-3 px-4 text-center',
+        'flex flex-col items-center justify-center gap-3 px-4 text-center wrap-anywhere',
         pad,
         !HAS_MIN_H.test(className) && floor,
         className,

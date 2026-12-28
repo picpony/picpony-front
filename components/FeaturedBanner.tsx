@@ -5,10 +5,10 @@ import Link from 'next/link';
 import { SKIP, useResource } from '@/lib/resource';
 import { featuredImage, useBrowsingFingerprint } from '@/lib/resources';
 import { MdPerson, MdVisibilityOff, MdBrokenImage } from '@/components/icons/shell';
-import { MdThumbUp, MdComment, MdRefresh } from '@/components/icons/common';
+import { MdThumbUp, MdComment } from '@/components/icons/common';
 import FadeInImage from '@/components/FadeInImage';
 import Badge from '@/components/Badge';
-import Button from '@/components/Button';
+import ErrorRetry from '@/components/ErrorRetry';
 import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
 import { useHeroLink } from '@/lib/useHero';
 import { ICON } from '@/lib/icons';
@@ -31,17 +31,14 @@ import {
   stageVideoSource,
 } from '@/lib/mediaSize';
 import { derpiMp4Url, derpiVideoPosterUrl, isVideoCodecError, supportsWebmVideo } from '@/lib/videoFormat';
+import { directMediaUrl } from '@/lib/mediaRoute';
 import { clearImageSequence } from '@/lib/imageSequence';
 import { GALLERY_BLOCK_SIZES } from '@/lib/masonry';
 import { formatCount } from '@/lib/format';
 import { useTagNames } from '@/components/subscriptions/useTagNames';
 import { cn } from '@/lib/utils';
 import type { FeaturedSeed } from '@/lib/feed.server';
-
-/* The banner's scrims are drawn over photography, so they must be black in both
-   schemes — but "black" should still come from the token, not from a literal,
-   or a change to `scrim` silently skips these two gradients. */
-const scrim = (alpha: number) => `rgb(var(--md-sys-color-scrim-rgb) / ${alpha})`;
+import styles from './FeaturedBanner.module.css';
 
 /**
  * Fixed slot height shared by the placeholder, live banner and failure plate so the gallery grid
@@ -61,7 +58,7 @@ const BANNER_HEIGHT = 'max(220px, min(42dvh, 460px))';
  */
 export function FeaturedBannerSkeleton({ paused = false }: { paused?: boolean }) {
   return (
-    <div data-sidebar-banner="" className="mb-6 sm:mb-8 overflow-hidden rounded-lg" aria-hidden="true">
+    <div data-sidebar-banner="" className="mb-region overflow-hidden rounded-lg" aria-hidden="true">
       <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
         <MediaLoadingPlaceholder size="md" paused={paused} className="rounded-lg" />
       </div>
@@ -157,7 +154,8 @@ export default function FeaturedBanner({
   const isVideo = isVideoImage(featured, format);
   const isAnimated = isAnimatedImage(featured, format);
   const displayImageUrl = stageImageSource(featured);
-  const displayVideoUrl = stageVideoSource(featured);
+  // The medium preview slot can alias the full file. It still belongs on the direct CDN.
+  const displayVideoUrl = directMediaUrl(stageVideoSource(featured));
   const posterRawUrl = isVideo ? derpiVideoPosterUrl(featured) : null;
   const mp4VideoUrl = isVideo ? derpiMp4Url(displayVideoUrl) : null;
   const useMp4 = Boolean(mp4VideoUrl && ((mounted && !supportsWebmVideo()) || mp4FallbackFor === displayVideoUrl));
@@ -175,7 +173,7 @@ export default function FeaturedBanner({
     onActivate: () => clearImageSequence(),
   });
 
-  const videoSrc = isVideo ? (playAllowed ? resolvedVideoUrl : `${resolvedVideoUrl}#t=0.1`) : '';
+  const videoSrc = isVideo && resolvedVideoUrl ? (playAllowed ? resolvedVideoUrl : `${resolvedVideoUrl}#t=0.1`) : '';
   const videoFrameReady = isVideo && !usePosterOnly && loadedVideoUrl === videoSrc;
   const posterReady = Boolean(posterRawUrl && loadedPosterUrl === posterRawUrl);
   const videoSettled = isVideo && settledVideoUrl === videoSrc;
@@ -268,7 +266,7 @@ export default function FeaturedBanner({
        corner morph is a no-op and the handoff is continuous. All layers are
        coincident, so they must move together — including the skeleton's two,
        or the placeholder stops matching what it replaces. */
-    <div data-sidebar-banner="" className="relative mb-6 sm:mb-8">
+    <div data-sidebar-banner="" className="relative mb-region">
       <Link
         {...heroLinkProps}
         ref={linkRef}
@@ -365,6 +363,7 @@ export default function FeaturedBanner({
             ) : (
               <FadeInImage
                 src={displayImageUrl}
+                accelerate
                 alt={name}
                 /* The page's LCP element: requested at once and ahead of the cards. `eager`
                    also paints it as it decodes rather than after a fade — a transparent image
@@ -393,74 +392,67 @@ export default function FeaturedBanner({
           className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-lg"
           aria-hidden="true"
         >
-          <div
-            className="absolute inset-0 rounded-lg"
-            style={{
-              backgroundImage: [
-                `linear-gradient(to right, ${scrim(0.18)} 0%, transparent 55%)`,
-                `linear-gradient(to top, ${scrim(0.64)} 0%, ${scrim(0.28)} 42%, transparent 72%)`,
-              ].join(', '),
-            }}
-          />
-          <div data-sidebar-banner-content="" className="absolute bottom-0 left-0 right-0 p-4 sm:p-6 md:p-8">
-            <Badge
-              size="md"
-              data-featured-badge=""
-              colors="bg-primary text-on-primary"
-              className="mb-2 sm:mb-3"
-              icon={
-                <svg fill="currentColor" viewBox="0 0 20 20">
-                  <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                </svg>
-              }
-            >
-              近日推荐
-            </Badge>
-            {teaser && (
-              /* A plain-text pass over the description's markup (R4-054): the first readable
-                 paragraph, spoilers dropped, cut at 150 characters. */
-              <p className="text-body-m text-on-media-variant sm:text-body-l mb-2 line-clamp-1 max-w-2xl sm:mb-3 sm:line-clamp-2">
-                {teaser}
-              </p>
-            )}
-            {bannerTags.length > 0 && (
-              <div className="mb-2 flex max-w-2xl flex-nowrap items-center gap-1.5 overflow-hidden sm:mb-3">
-                {bannerTags.map((tag, tagIndex) => (
-                  <Badge
-                    key={tag}
-                    tone="media"
-                    className={tagIndex >= 4 ? 'max-w-36 shrink-0 max-sm:hidden' : 'max-w-36 shrink-0'}
-                  >
-                    {tagName(tag) || tag}
-                  </Badge>
-                ))}
-                {(featured.tags?.length ?? 0) > 4 && (
-                  <span className="text-body-s text-on-media-variant shrink-0 px-2 py-0.5 tabular-nums sm:hidden">
-                    +{(featured.tags?.length ?? 0) - 4}
-                  </span>
-                )}
-                {(featured.tags?.length ?? 0) > 6 && (
-                  <span className="text-body-s text-on-media-variant hidden shrink-0 px-2 py-0.5 tabular-nums sm:inline">
-                    +{(featured.tags?.length ?? 0) - 6}
-                  </span>
-                )}
-              </div>
-            )}
-            <div className="text-body-s text-on-media-variant sm:text-body-m flex items-center gap-3 tabular-nums sm:gap-4">
-              <div className="flex shrink-0 items-center gap-1">
-                <MdThumbUp size={ICON.dense} className="shrink-0" />
-                <span>{formatCount(featured.score ?? 0)}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <MdComment size={ICON.dense} className="shrink-0" />
-                <span>{formatCount(featured.comment_count ?? 0)}</span>
-              </div>
-              {featured.uploader && (
-                <div className="flex min-w-0 items-center gap-1">
-                  <MdPerson size={ICON.dense} className="shrink-0" />
-                  <span className="truncate">{featured.uploader}</span>
+          <div className={`${styles.caption} absolute inset-x-0 bottom-0`}>
+            <div data-sidebar-banner-content="" className="p-6 compact:p-4 @[51.25rem]/page:p-8">
+              <Badge
+                size="md"
+                data-featured-badge=""
+                colors="bg-primary text-on-primary"
+                className="mb-3 text-shadow-none compact:mb-2"
+                icon={
+                  <svg fill="currentColor" viewBox="0 0 20 20">
+                    <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                  </svg>
+                }
+              >
+                近日推荐
+              </Badge>
+              {teaser && (
+                /* A plain-text pass over the description's markup (R4-054): the first readable
+                   paragraph, spoilers dropped, cut at 150 characters. */
+                <p className="text-body-l text-on-media mb-3 line-clamp-2 max-w-2xl compact:text-body-m compact:mb-2 compact:line-clamp-1">
+                  {teaser}
+                </p>
+              )}
+              {bannerTags.length > 0 && (
+                <div className="mb-3 flex max-w-2xl items-center gap-1.5 compact:mb-2">
+                  {bannerTags.map((tag, tagIndex) => (
+                    <Badge
+                      key={tag}
+                      tone="media"
+                      className={cn('max-w-36 text-shadow-none', tagIndex >= 3 && 'compact:hidden')}
+                    >
+                      {tagName(tag) || tag}
+                    </Badge>
+                  ))}
+                  {(featured.tags?.length ?? 0) > 3 && (
+                    <span className="text-body-s text-on-media-variant shrink-0 px-2 py-0.5 tabular-nums hidden compact:inline">
+                      +{(featured.tags?.length ?? 0) - 3}
+                    </span>
+                  )}
+                  {(featured.tags?.length ?? 0) > 6 && (
+                    <span className="text-body-s text-on-media-variant shrink-0 px-2 py-0.5 tabular-nums compact:hidden">
+                      +{(featured.tags?.length ?? 0) - 6}
+                    </span>
+                  )}
                 </div>
               )}
+              <div className="text-body-m text-on-media-variant flex items-center gap-4 tabular-nums compact:text-body-s compact:gap-3">
+                <div className="flex shrink-0 items-center gap-1">
+                  <MdThumbUp size={ICON.dense} className="shrink-0" />
+                  <span>{formatCount(featured.score ?? 0)}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <MdComment size={ICON.dense} className="shrink-0" />
+                  <span>{formatCount(featured.comment_count ?? 0)}</span>
+                </div>
+                {featured.uploader && (
+                  <div className="flex min-w-0 items-center gap-1">
+                    <MdPerson size={ICON.dense} className="shrink-0" />
+                    <span className="truncate">{featured.uploader}</span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -496,14 +488,16 @@ export default function FeaturedBanner({
  */
 function FeaturedFailure({ onRetry }: { onRetry: () => void }) {
   return (
-    <div data-sidebar-banner="" className="mb-6 sm:mb-8 overflow-hidden rounded-lg">
+    <div data-sidebar-banner="" className="mb-region overflow-hidden rounded-lg">
       <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface-container-high px-6 text-center text-on-surface-variant">
-          <MdBrokenImage size={ICON.large} aria-hidden="true" />
-          <p className="text-title-m text-on-surface">近日推荐加载失败</p>
-          <Button variant="tonal" icon={<MdRefresh />} onClick={onRetry}>
-            重试
-          </Button>
+        <div className="absolute inset-0 flex items-center bg-surface-container-high">
+          <ErrorRetry
+            size="inline"
+            title="近日推荐加载失败"
+            icon={<MdBrokenImage size={ICON.large} aria-hidden="true" />}
+            onRetry={onRetry}
+            entrance={false}
+          />
         </div>
       </div>
     </div>

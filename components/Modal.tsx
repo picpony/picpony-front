@@ -112,10 +112,8 @@ function takeOverLeavingScrims(own: HTMLElement, depth: number): number {
  * dialog rather than a sheet: centred, `rounded-2xl` on all four corners, with a short
  * rise and a restrained scale change.
  *
- * Spacing is M3's: 24dp around the edge, 16dp from the headline to the content (8 below
- * the header and 8 above the content, so neither a labelled field's floating label — 6px
- * above its box — nor a focus ring on the first control is clipped by the scroller), 24dp
- * from the content to the actions (8 + 16, likewise).
+ * Spacing is M3's: 24dp around the edge, 16dp between headline and content
+ * (8 + 8 to keep focus rings clear of the scroller), 24dp before actions (8 + 16).
  *
  * **One scrim at a time.** The scrim is the panel's sibling, each with its own opacity on
  * one clock (nested, their opacities multiplied). A dialog that opens while another is
@@ -379,6 +377,7 @@ export default function Modal({
         />
         <div
           ref={panelRef}
+          data-motion-spring="overlay"
           role={role}
           aria-modal="true"
           aria-labelledby={labelledBy ?? (title ? titleId : undefined)}
@@ -386,7 +385,7 @@ export default function Modal({
           aria-describedby={describedBy}
           tabIndex={-1}
           className={cn(
-            'relative flex max-h-full w-full flex-col overflow-hidden focus-visible:outline-hidden',
+            'overlay-column @container/page relative flex max-h-full w-full flex-col overflow-hidden focus-visible:outline-hidden',
             /* `surface-container-high` is M3's dialog container — tone first,
              shadow second is the whole M3 depth recipe. */
             'bg-surface-container-high text-on-surface rounded-2xl shadow-e3 forced-boundary',
@@ -419,10 +418,7 @@ export default function Modal({
           )}
           {/* `bodyClassName` 完整接管 padding：cn 只拼接不解决 Tailwind
             冲突，所以默认内边距不能留在 base 里，否则会盖掉调用方传入的零内边距。
-            Under a header the 16dp between the headline and the content is split
-            8 + 8 rather than 12 + 4: a labelled field's floating label sits 6px above
-            the field's box, and with 4px of body above it the scroller cut the top of
-            every glyph off the first field of an editor dialog.
+            Split the 16dp gap evenly to leave room for focus rings inside the scroller.
             `data-app-scroll-container` marks this as the nearest real scroller —
             a `Pagination` in a dialog was turning a page and scrolling the *page
             behind the dialog* to the top. The scrollbar is the overlay style: an

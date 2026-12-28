@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState, type FocusEvent, type PointerEvent } from 'react';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { MdRefresh, CHEVRON_LEFT, CHEVRON_RIGHT, FIRST_PAGE, LAST_PAGE } from '@/components/icons/common';
 import { StepGlyph, type StepGlyphHandle } from '@/components/icons/StepGlyph';
@@ -15,6 +15,8 @@ interface PaginationProps {
   totalPages?: number;
   hasMore?: boolean;
   onPageChange: (page: number) => void;
+  /** Defer the page turn and its scroll together while a draft awaits confirmation. */
+  guardPageChange?: (proceed: () => void) => void;
   disabled?: boolean;
   /** Number of numbered buttons; trimmed automatically on narrow screens. */
   siblings?: number;
@@ -57,6 +59,7 @@ export default function Pagination({
   totalPages,
   hasMore,
   onPageChange,
+  guardPageChange,
   disabled,
   siblings = 2,
   scrollToTop = true,
@@ -73,46 +76,51 @@ export default function Pagination({
   const known = typeof totalPages === 'number' && totalPages > 0;
   const canPrev = currentPage > 1;
   const canNext = known ? currentPage < totalPages : Boolean(hasMore);
+  // A cursor source can only promise one more page, and only while it has more.
+  const last = known ? totalPages : currentPage + (hasMore ? 1 : 0);
 
-  /**
-   * Whichever page the pointer or the keyboard is resting on, through the same
-   * intent ladder every link in the app uses — 70ms for a hover, 120ms for focus,
-   * immediate on press.
-   *
-   * **On intent only, never on idle**, and that is a decision: warming the next
-   * page on settle is a request for a page that may never be looked at, and the
-   * rule is that speculation may move a request *earlier*, never add one (asserted
-   * by `npm run net:audit`). The head start survives on hover and (on touch,
-   * 100ms+ before click) on `onPointerDown`; the unasked-for request does not.
-   */
-  const warmRef = useRef<((page: number) => void) | undefined>(undefined);
-  useEffect(() => {
-    warmRef.current = onPrefetchPage;
-  }, [onPrefetchPage]);
-  const [intentPage, setIntentPage] = useState<number | null>(null);
-  const intent = useIntentPrefetch(
-    useCallback(() => {
-      if (intentPage !== null) warmRef.current?.(intentPage);
-    }, [intentPage]),
-  );
-  const pageIntent = (page: number) => ({
-    onPointerEnter: () => {
-      setIntentPage(page);
+  // The page number can reach an end before its request starts. Keep only the focused
+  // edge natively enabled until blur, blocking its activation even after the read settles.
+  const [focusedEdge, setFocusedEdge] = useState<string>();
+  const edgeState = (edge: string, available: boolean) => ({
+    'data-pagination-edge': edge,
+    disabled: !available && focusedEdge !== edge,
+    'aria-disabled': !available || disabled || undefined,
+  });
+
+  // Keep the intended page synchronous: a press can arrive before a hover render commits.
+  const intentPage = useRef(currentPage);
+  const intent = useIntentPrefetch(() => {
+    const page = intentPage.current;
+    if (disabled || page === currentPage || page < 1 || page > last) return;
+    onPrefetchPage?.(page);
+  });
+  const pageIntent = {
+    ...intent,
+    onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === 'touch') return;
+      intentPage.current = Number(event.currentTarget.value);
       intent.onPointerEnter();
     },
-    onPointerLeave: intent.onPointerLeave,
-    onFocus: () => {
-      setIntentPage(page);
+    onFocus: (event: FocusEvent<HTMLButtonElement>) => {
+      intentPage.current = Number(event.currentTarget.value);
       intent.onFocus();
     },
-    onBlur: intent.onBlur,
-    onPointerDown: intent.onPointerDown,
-  });
+    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+      intentPage.current = Number(event.currentTarget.value);
+      intent.onPointerDown(event);
+    },
+  };
 
   const go = (page: number) => {
     if (disabled) return;
-    if (page < 1 || (known && page > totalPages)) return;
+    if (page < 1 || page > last) return;
     if (page === currentPage) return;
+    if (guardPageChange) guardPageChange(() => turn(page));
+    else turn(page);
+  };
+
+  const turn = (page: number) => {
     onPageChange(page);
     if (!scrollToTop) return;
     /* Which *container* to scroll, before deciding where in it. A pager inside a
@@ -134,11 +142,6 @@ export default function Pagination({
     else if (!scroller) scrollAppToTop();
   };
 
-  /* The last page there is to offer. A known count says; a cursor source can only
-     promise the page after this one, and only while it has more — it offered five
-     numbers regardless, so a two-card result showed 2 to 5 as live buttons leading
-     to empty pages, beside a disabled 下一页. */
-  const last = known ? totalPages : currentPage + (hasMore ? 1 : 0);
   // Centre the window on the current page and clamp it to that range.
   const span = siblings * 2 + 1;
   const start = clamp(currentPage - siblings, 1, Math.max(1, last - span + 1));
@@ -149,29 +152,33 @@ export default function Pagination({
   const compactCount = Math.min(count, 3);
   const compactStart = clamp(currentPage - 1, start, start + count - compactCount);
 
-  const navBtn = cn(
-    /* **40dp, with `touch-size` for the floor.** The 40 is the button step; the
+  const navBtn = (available: boolean) =>
+    cn(
+      /* **40dp, with `touch-size` for the floor.** The 40 is the button step; the
        floor is `--touch-floor` (48 under a coarse pointer, 24 under a fine one).
        `touch-size` rather than `touch-target` because `data-ripple` sets
        `overflow: hidden` and would clip a hit-area pseudo-element out of
        hit-testing with it — this control's floor has to be a real box. */
-    'inline-flex h-10 w-10 touch-size cursor-pointer items-center justify-center rounded-full px-2',
-    'text-on-surface-variant state-layer focus-visible:outline-hidden select-none touch-manipulation',
-    'transition-ui',
-    'focus-visible:ring-2 focus-ring',
-    'disabled:cursor-not-allowed disabled:disabled-content',
-  );
+      'inline-flex h-10 w-10 touch-size items-center justify-center rounded-full px-2',
+      'text-on-surface-variant state-layer focus-visible:outline-hidden select-none touch-manipulation',
+      'transition-ui',
+      'focus-visible:ring-2 focus-ring',
+      available ? 'cursor-pointer aria-disabled:cursor-wait' : 'cursor-not-allowed disabled-content',
+    );
 
   return (
     <nav
       ref={rootRef}
       aria-label="分页"
       data-pagination=""
+      aria-busy={disabled || undefined}
+      onFocus={(event) => setFocusedEdge(event.target.dataset.paginationEdge)}
+      onBlur={() => setFocusedEdge(undefined)}
       className={cn(
         /* The default top margin stands down when the call site names its own,
            same guard as `Skeleton`'s radius: `cn` is a plain join, so both would
            be emitted and the stylesheet's order — not the caller — would pick. */
-        !HAS_TOP_MARGIN.test(className) && 'mt-12',
+        !HAS_TOP_MARGIN.test(className) && 'mt-region',
         '@container/pagination flex items-center justify-center gap-1',
         className,
       )}
@@ -180,13 +187,14 @@ export default function Pagination({
         <button
           type="button"
           onClick={() => {
+            if (disabled || !canPrev) return;
             firstGlyph.current?.strike();
             go(1);
           }}
-          disabled={!canPrev || disabled}
+          {...edgeState('first', canPrev)}
           aria-label="第一页"
           data-ripple
-          className={cn(navBtn, '@max-xl/pagination:hidden')}
+          className={cn(navBtn(canPrev), '@max-xl/pagination:hidden')}
         >
           <StepGlyph
             ref={firstGlyph}
@@ -202,14 +210,19 @@ export default function Pagination({
       <button
         type="button"
         onClick={() => {
+          if (disabled || !canPrev) return;
           previousGlyph.current?.strike();
           go(currentPage - 1);
         }}
-        {...pageIntent(currentPage - 1)}
-        disabled={!canPrev || disabled}
+        value={currentPage - 1}
+        {...pageIntent}
+        {...edgeState('previous', canPrev)}
         aria-label="上一页"
         data-ripple
-        className={cn(navBtn, '@xl/pagination:w-auto @xl/pagination:gap-1 @xl/pagination:pl-3 @xl/pagination:pr-4')}
+        className={cn(
+          navBtn(canPrev),
+          '@xl/pagination:w-auto @xl/pagination:gap-1 @xl/pagination:pl-3 @xl/pagination:pr-4',
+        )}
       >
         <StepGlyph
           ref={previousGlyph}
@@ -230,8 +243,9 @@ export default function Pagination({
               key={page}
               type="button"
               onClick={() => go(page)}
-              {...pageIntent(page)}
-              disabled={disabled}
+              value={page}
+              {...pageIntent}
+              aria-disabled={disabled || undefined}
               aria-label={`第 ${page} 页`}
               aria-current={active ? 'page' : undefined}
               data-pagination-active={active ? '' : undefined}
@@ -247,7 +261,7 @@ export default function Pagination({
                 'focus-visible:outline-hidden select-none touch-manipulation',
                 'transition-ui',
                 'focus-visible:ring-2 focus-ring',
-                'disabled:cursor-not-allowed disabled:disabled-content',
+                'disabled:cursor-not-allowed disabled:disabled-content aria-disabled:cursor-wait',
                 /* One type role per branch, so the active page gets weight
                    contrast and not colour alone. `state-layer` on both branches —
                    the current page is still a button. No elevation: M3 gives a
@@ -272,14 +286,19 @@ export default function Pagination({
       <button
         type="button"
         onClick={() => {
+          if (disabled || !canNext) return;
           nextGlyph.current?.strike();
           go(currentPage + 1);
         }}
-        {...pageIntent(currentPage + 1)}
-        disabled={!canNext || disabled}
+        value={currentPage + 1}
+        {...pageIntent}
+        {...edgeState('next', canNext)}
         aria-label="下一页"
         data-ripple
-        className={cn(navBtn, '@xl/pagination:w-auto @xl/pagination:gap-1 @xl/pagination:pl-4 @xl/pagination:pr-3')}
+        className={cn(
+          navBtn(canNext),
+          '@xl/pagination:w-auto @xl/pagination:gap-1 @xl/pagination:pl-4 @xl/pagination:pr-3',
+        )}
       >
         <span className="@max-xl/pagination:hidden text-label-l">下一页</span>
         <StepGlyph
@@ -296,13 +315,14 @@ export default function Pagination({
         <button
           type="button"
           onClick={() => {
+            if (disabled || !canNext) return;
             lastGlyph.current?.strike();
             go(totalPages);
           }}
-          disabled={!canNext || disabled}
+          {...edgeState('last', canNext)}
           aria-label="最后一页"
           data-ripple
-          className={cn(navBtn, '@max-xl/pagination:hidden')}
+          className={cn(navBtn(canNext), '@max-xl/pagination:hidden')}
         >
           <StepGlyph
             ref={lastGlyph}
@@ -342,7 +362,7 @@ interface LoadMoreButtonProps {
  */
 export function LoadMoreButton({ onClick, isLoading, disabled }: LoadMoreButtonProps) {
   return (
-    <div className="mt-12 flex justify-center">
+    <div className="mt-region flex justify-center">
       <Button
         variant="tonal"
         size="lg"
@@ -362,7 +382,7 @@ export function LoadMoreButton({ onClick, isLoading, disabled }: LoadMoreButtonP
           </span>
         }
         icon={
-          <MdRefresh className="transition-[rotate] spring-fast-spatial group-hover/load-more:rotate-180 no-motion:group-hover/load-more:rotate-0" />
+          <MdRefresh className="glyph-motion:transition-[rotate] glyph-motion:spring-fast-spatial glyph-motion:group-hover/load-more:rotate-180" />
         }
       >
         {isLoading ? '正在加载' : '加载更多'}

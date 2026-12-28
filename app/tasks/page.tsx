@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { MdCheckCircle, MdChevronRight } from 'react-icons/md';
 import Button from '@/components/Button';
@@ -20,7 +20,7 @@ import { settingsHref } from '@/app/settings/tabs';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { claimTask, type TaskCategory, type TaskDocument } from '@/lib/api/tasks';
 import { readToken, updateUserInfo, useNow, useSession } from '@/lib/hooks';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { formatExactCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
@@ -175,7 +175,7 @@ function LevelCard({
   return (
     /* `Card`, not a hand-rolled container (R5-034), and the level meter is 多色's accent moment:
        `tertiary` on its own container, the profile's meter. */
-    <Card variant="filled" padding="lg" className="mb-6" aria-busy={loading || undefined}>
+    <Card variant="filled" padding="lg" className="mb-section" aria-busy={loading || undefined}>
       {/* Two figures on one line at every width: the level reads from the card's leading edge and
           the balance from its trailing edge. The balance is itself the way to its ledger — a
           native wallet's pattern — so there is no separate 明细 button whose own padding left the
@@ -268,24 +268,33 @@ function LevelMeter({ level, progress }: { level: number | null; progress: numbe
   }
   /* The figures the rollover lands on, read when it ends rather than when it began. */
   const latest = useRef({ level, progress });
-  useEffect(() => {
+  const fill = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
     latest.current = { level, progress };
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!shown.rolling) return;
     let frame = 0;
-    /* The fill's own spring — `PROGRESS_SPRING`, the meter's (ζ1 k50, ~1.2s) — at the current
-       speed: the reset waits for the bar to be full. It waited a slow-effects fade (300ms), which
-       emptied the bar at ~62% of its fill, so a level-up never showed a full bar. */
-    const timer = window.setTimeout(() => {
+    let pending = true;
+    const reset = () => {
+      if (!pending) return;
+      pending = false;
+      window.clearTimeout(timer);
       setShown((current) => ({ ...current, progress: 0, epoch: current.epoch + 1 }));
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() =>
           setShown((current) => ({ ...latest.current, epoch: current.epoch, rolling: false })),
         );
       });
-    }, scaledMs(COMPONENT_SPRING_MS.progress));
+    };
+    // A disabled, interrupted or already full meter has no remaining travel.
+    const timer = window.setTimeout(reset, COMPONENT_SPRING_MS.progress * MOTION_SPEED_SCALE.slow);
+    const transition = fill.current
+      ?.getAnimations()
+      .find((a) => 'transitionProperty' in a && a.transitionProperty === 'transform');
+    void (transition?.finished ?? Promise.resolve()).then(reset, reset);
     return () => {
+      pending = false;
       window.clearTimeout(timer);
       cancelAnimationFrame(frame);
     };
@@ -294,6 +303,7 @@ function LevelMeter({ level, progress }: { level: number | null; progress: numbe
   return (
     <ProgressBar
       key={shown.epoch}
+      fillRef={fill}
       value={shown.progress}
       tone="tertiary"
       label={level != null ? `等级 ${level} 经验进度` : '等级经验进度'}
@@ -328,35 +338,35 @@ function TaskRow({
   if (baseline === null && !loading) setBaseline(isClaimed);
   const landed = baseline === false && isClaimed;
   return (
-    <div className="m3-row flex items-center gap-4 bg-surface-container-low p-4">
-      <div className="min-w-0 flex-1">
+    <div className="m3-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 bg-surface-container-low p-4 @lg:grid-cols-[13rem_minmax(0,1fr)_auto] @lg:gap-x-6">
+      <div className="min-w-0">
         <p className="text-label-l text-on-surface">{task.name}</p>
         <p className="mt-0.5 text-body-s tabular-nums text-on-surface-variant">
           经验 +{task.xp} · 金币 +{task.coins}
         </p>
-        {/* The count has its own slot at the bar's trailing edge, so it never wraps onto a
-            line of its own (R5-034); tabular figures keep it still as it ticks. */}
-        <div className="mt-2 flex items-center gap-3">
-          {loading ? (
-            <Skeleton className="h-1 flex-1 rounded-full" />
-          ) : (
-            /* One tone in every state (D1-004): the trailing control already says claimable or
-               claimed, and the severity fills read as a warning when something good was ready —
-               and on the dark track they all but vanished (1.9:1). */
-            <ProgressBar value={(progress / target) * 100} label={`${task.name} 进度`} className="w-auto flex-1" />
-          )}
-          <div className="flex h-4.5 w-12 shrink-0 items-center justify-end text-body-s tabular-nums text-on-surface-variant">
-            {loading ? <Skeleton className="h-3 w-8" /> : `${progress} / ${target}`}
-          </div>
+      </div>
+      {/* On narrow rows the meter spans both columns. Only the bar flexes, keeping the
+          count one gap from the track regardless of its digit count (R5-034). */}
+      <div className="col-span-full flex items-center gap-2 @lg:col-auto">
+        {loading ? (
+          <Skeleton className="h-1 flex-1 rounded-full" />
+        ) : (
+          /* One tone in every state (D1-004): the trailing control already says claimable or
+             claimed, and the severity fills read as a warning when something good was ready —
+             and on the dark track they all but vanished (1.9:1). */
+          <ProgressBar value={(progress / target) * 100} label={`${task.name} 进度`} className="w-auto flex-1" />
+        )}
+        <div className="flex h-4 shrink-0 items-center text-label-m tabular-nums whitespace-nowrap text-on-surface-variant">
+          {loading ? <Skeleton className="h-3 w-7" /> : `${progress} / ${target}`}
         </div>
       </div>
       {/* One footprint for every state, so a claim never reflows the row. 领取 is the only claim
           control (R5-029); an unfinished task leads to where it is done. */}
-      <div className="flex w-20 shrink-0 justify-end">
+      <div className="-col-start-2 row-start-1 flex h-8 w-20 items-center justify-center text-label-l whitespace-nowrap">
         {loading ? (
-          <Skeleton className="h-8 w-full rounded-full" />
+          <Skeleton className="size-full rounded-full" />
         ) : isClaimed ? (
-          <span className={cn('flex h-8 items-center gap-1 text-label-m text-success', landed && 'animate-fade-in')}>
+          <span className={cn('flex items-center gap-1 text-success', landed && 'animate-fade-in')}>
             <MdCheckCircle size={ICON.dense} aria-hidden="true" className={cn(landed && 'animate-control-pop')} />
             已领取
           </span>
@@ -369,7 +379,7 @@ function TaskRow({
             去完成
           </ButtonLink>
         ) : (
-          <span className="flex h-8 items-center text-label-m text-on-surface-variant">未完成</span>
+          <span className="text-on-surface-variant">未完成</span>
         )}
       </div>
     </div>
@@ -478,9 +488,8 @@ export default function TasksPage() {
       {header}
       <LevelCard document={doc} session={session} loading={loading} />
       <Tabs
-        className="mb-6"
+        className="mb-section"
         label="任务分类"
-        tone="warning"
         value={activeTab}
         onChange={setActiveTab}
         tabs={CATEGORIES.map((category) => ({ value: category.id, label: category.label }))}
@@ -499,7 +508,7 @@ export default function TasksPage() {
                 /* The answer carried no progress for this category: say so, never draw zeros. */
                 <ErrorRetry size="pane" title="任务进度加载失败" message="任务进度数据不完整" onRetry={read.refresh} />
               ) : (
-                <div data-page-loading={loading || undefined}>
+                <div className="@container" data-page-loading={loading || undefined}>
                   {category.tasks.map((task) => (
                     <TaskRow
                       key={task.claimId}

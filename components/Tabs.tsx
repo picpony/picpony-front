@@ -13,7 +13,6 @@ import { CountBadge } from './Badge';
 import { tabId, tabPanelId } from './TabPanes';
 
 export type TabsVariant = 'underline' | 'pill' | 'rail';
-export type TabsTone = 'primary' | 'warning';
 
 export interface TabItem<T extends string = string> {
   value: T;
@@ -26,6 +25,8 @@ export interface TabItem<T extends string = string> {
    * second weight and the selected container has to carry the state alone.
    */
   activeIcon?: ReactNode;
+  /** Visual caption before the first tab of a vertical rail group; it is not a focus stop. */
+  groupLabel?: string;
   /** Count rendered as a pill after the label; 0 hides it. */
   badge?: number;
   /** What the count means, read out in place of the bare number. Defaults to `N 条未读`. */
@@ -48,14 +49,12 @@ interface TabsProps<T extends string = string> {
   variant?: TabsVariant;
   /** Rail layout when its enclosure, rather than the viewport, decides the axis. */
   orientation?: 'horizontal' | 'vertical';
-  /** Tints the indicator and the active label. `/tasks` runs on the warning role. */
-  tone?: TabsTone;
   /**
    * `automatic` (the default) selects as the arrow keys move — right when switching is
    * cheap, because both panes are already mounted.
    *
    * `manual` moves only the focus; Enter or Space selects. For a row whose panels each
-   * start a read when shown — the admin rail's fourteen sections — where arrowing from
+   * start a read when shown — the admin rail's sections — where arrowing from
    * the first to the last would load every panel on the way. WAI-ARIA's own guidance
    * for panels that are not instant.
    */
@@ -96,6 +95,13 @@ function isKeyboardFocus(target: HTMLElement): boolean {
     return target.matches(':focus-visible');
   } catch {
     return true;
+  }
+}
+
+function setTabStop(list: HTMLElement, value: string) {
+  for (const button of list.querySelectorAll<HTMLElement>('[role="tab"]')) {
+    const stop = button.dataset.tab === value ? 0 : -1;
+    if (button.tabIndex !== stop) button.tabIndex = stop;
   }
 }
 
@@ -140,8 +146,7 @@ function revealTab(list: HTMLElement, tab: HTMLElement, smooth: boolean, vertica
  * default automatic activation, which is what APG prescribes when switching is cheap
  * — select as they go; `activation="manual"` makes them move focus only, with Enter
  * or Space to select. Home and End jump the ends. Exactly one tab is in the tab order
- * at a time (the selected one), so Tab leaves the group rather than walking it — the
- * difference between a tab list and a toolbar.
+ * at a time: the focused tab during manual navigation, the selected one on re-entry.
  *
  * **A row that scrolls keeps its tab in view.** The selected tab is scrolled into the
  * row on mount and on every selection, and the focused one as focus moves, with the
@@ -164,7 +169,6 @@ export default function Tabs<T extends string = string>({
   onChange,
   variant = 'underline',
   orientation,
-  tone = 'primary',
   activation = 'automatic',
   className = '',
   label = '标签页',
@@ -180,7 +184,7 @@ export default function Tabs<T extends string = string>({
   const manual = activation === 'manual';
 
   /* The roving tab stop as the first render had it — the server's markup and the hydrated
-     tree — and from then on only the effect below moves it (G0-010). */
+     tree. Later moves are DOM writes outside React's mutation phase (G0-010). */
   const [firstValue] = useState(value);
   const tabSet = tabs.map((tab) => tab.value).join('\u0000');
 
@@ -204,11 +208,31 @@ export default function Tabs<T extends string = string>({
       revealTab(list, tab, revealed.current && motionTier('tabs') !== 'off', vertical);
       revealed.current = true;
     }
-    for (const button of list.querySelectorAll<HTMLElement>('[role="tab"]')) {
-      const stop = button.dataset.tab === value ? 0 : -1;
-      if (button.tabIndex !== stop) button.tabIndex = stop;
-    }
-  }, [containerRef, value, vertical, tabSet, variant]);
+    const focused = manual ? list.querySelector<HTMLElement>('[role="tab"]:focus') : null;
+    setTabStop(list, focused?.dataset.tab ?? value);
+  }, [containerRef, value, vertical, tabSet, variant, manual]);
+
+  // Resizing the window can hide a visible tab. Leave a manually scrolled rail alone.
+  useLayoutEffect(() => {
+    const list = containerRef.current;
+    if (!list || !vertical) return;
+    const viewport = list.closest<HTMLElement>('.popover-scrollbar');
+    if (!viewport) return;
+    let height = viewport.clientHeight;
+    const resize = new ResizeObserver(() => {
+      const previous = height;
+      height = viewport.clientHeight;
+      if (height >= previous) return;
+      const tab =
+        list.querySelector<HTMLElement>('[role="tab"]:focus') ??
+        list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!tab) return;
+      const top = tab.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      if (top >= 0 && top < previous && top + tab.offsetHeight > height) revealTab(list, tab, false, true);
+    });
+    resize.observe(viewport);
+    return () => resize.disconnect();
+  }, [containerRef, vertical]);
 
   /* Which edges hide tabs, as two attributes the `scroll-fade-x` mask reads. A pill row or a
      vertical rail never scrolls horizontally. */
@@ -354,19 +378,8 @@ export default function Tabs<T extends string = string>({
     }
   };
 
-  /* Where the accent lives depends on whether there *is* a bar.
-     `underline` is M3's secondary tab set: the 2dp indicator carries the accent
-     and the label carries `on-surface` — giving the label the accent too leaves
-     the row with no ink hierarchy. `pill` and `rail` have no bar (their indicator
-     *is* a container), so the selected item takes a container pair, and in this
-     app that pair is `secondary-container` — what "selected" means everywhere
-     here. `tone="warning"` keeps an accent on the underline set because it marks
-     a tab group that is *about* a warning (/tasks) — a deliberate divergence; its
-     2dp bar shares the scheme-flipping `warning` text role with the label directly
-     above it rather than `warning-fill` so label and bar remain one ink. */
-  const activeInk =
-    variant === 'underline' ? (tone === 'warning' ? 'text-warning' : 'text-on-surface') : 'text-on-secondary-container';
-  const indicatorFill = tone === 'warning' ? 'bg-warning' : 'bg-primary-ink';
+  // Underlines carry the accent. Selected pills and rail items use a tonal pair.
+  const activeInk = variant === 'underline' ? 'text-on-surface' : 'text-on-secondary-container';
 
   const tabButtons = tabs.map((tab, index) => {
     const selected = value === tab.value;
@@ -377,6 +390,7 @@ export default function Tabs<T extends string = string>({
           buttons.current[index] = el;
         }}
         data-tab={tab.value}
+        data-motion-spring="tabs"
         /* `inner`: the wave is clipped by the host span below, so a 40dp pill tab's
            target can reach the 48dp floor across its container's padding. */
         data-ripple="inner"
@@ -390,20 +404,27 @@ export default function Tabs<T extends string = string>({
            would dangle outright. The selected tab is the one whose panel the user
            is about to enter, and it always exists. */
         aria-controls={selected ? (panelId ?? tabPanelId)(tab.value) : undefined}
-        /* Roving: one tab stop for the whole group — the first render's here, every later
-           move in the layout effect above, so React never writes it during a switch. */
+        /* Keep the initial prop stable so React never rewrites the stop during a switch. */
         tabIndex={tab.value === firstValue ? 0 : -1}
         onPointerDown={(event) => onPress(event, tab.value)}
         onPointerUp={(event) => onLift(event, tab.value)}
         onClick={() => select(tab.value)}
         onKeyDown={(event) => onKeyDown(event, index)}
         onFocus={(event) => {
+          const list = containerRef.current;
+          if (!list) return;
           /* Clicking a tab near the rail's edge focuses on mousedown; scrolling the rail there
              moves the button out from under the cursor before pointerup, dropping the click.
              Keyboard focus reveals immediately; pointer clicks reveal once `value` commits. */
-          if (pointerActive.current || !isKeyboardFocus(event.currentTarget)) return;
+          if (!pointerActive.current && isKeyboardFocus(event.currentTarget)) {
+            revealTab(list, event.currentTarget, motionTier('tabs') !== 'off', vertical);
+          }
+          // Tab in either direction must not revisit the selected tab on the way out.
+          if (manual) setTabStop(list, tab.value);
+        }}
+        onBlur={(event) => {
           const list = containerRef.current;
-          if (list) revealTab(list, event.currentTarget, motionTier('tabs') !== 'off', vertical);
+          if (manual && list && !list.contains(event.relatedTarget)) setTabStop(list, value);
         }}
         className={cn(
           'relative flex shrink-0 cursor-pointer items-center gap-2 transition-[color,background-color,box-shadow]',
@@ -445,9 +466,7 @@ export default function Tabs<T extends string = string>({
              on both states so hovering or focusing the active tab responds like
              `SidebarNav` and `Pagination`. */
           'state-layer',
-          /* Underline tabs carry a coloured indicator bar (brand or warning); pill and rail tabs
-             carry `secondary-container` in both selected and predicted states. */
-          variant === 'underline' ? (tone === 'warning' ? 'ripple-warning' : 'ripple-primary') : 'ripple-secondary',
+          variant === 'underline' ? 'ripple-primary' : 'ripple-secondary',
           selected
             ? cn(
                 variant === 'rail' && 'bg-secondary-container',
@@ -498,7 +517,23 @@ export default function Tabs<T extends string = string>({
           className,
         )}
       >
-        {tabButtons}
+        {vertical
+          ? tabButtons.flatMap((button, index) => {
+              const caption = tabs[index].groupLabel;
+              return caption
+                ? [
+                    <span
+                      key={`group-${tabs[index].value}`}
+                      aria-hidden="true"
+                      className="px-4 pt-3 pb-1 text-label-m-emphasized text-primary-ink"
+                    >
+                      {caption}
+                    </span>,
+                    button,
+                  ]
+                : [button];
+            })
+          : tabButtons}
       </div>
     );
   }
@@ -541,7 +576,7 @@ export default function Tabs<T extends string = string>({
         ref={containerRef}
         role="tablist"
         aria-label={label}
-        data-tabs-tone={tone === 'primary' ? 'primary' : undefined}
+        data-tabs-tone="primary"
         /* The row scrolls horizontally rather than wrapping: several tab sets
            here are four Chinese labels wide plus badges, which overflowed a 390px
            viewport and pushed the indicator's measurement out of sync with what
@@ -551,12 +586,12 @@ export default function Tabs<T extends string = string>({
         <span
           ref={indicatorRef}
           aria-hidden="true"
-          data-tab-indicator={tone === 'primary' ? 'primary' : undefined}
+          data-tab-indicator="primary"
           /* 2dp and full-width of the tab: M3's *secondary* tab indicator, which
              is what a row of plain labels is. The primary tab's 3dp bar is for a
              tab set with icons above the labels. A painted mark, so forced colors
              repaints it in the system highlight rather than losing it. */
-          className={cn('absolute bottom-0 left-0 h-0.5 rounded-full forced-mark', indicatorFill)}
+          className="absolute bottom-0 left-0 h-0.5 rounded-full bg-primary-ink forced-mark"
         />
         {tabButtons}
       </div>

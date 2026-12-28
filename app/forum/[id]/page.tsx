@@ -2,16 +2,8 @@
 
 import { Suspense, use, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import {
-  MdDeleteOutline,
-  MdEdit,
-  MdIosShare,
-  MdLink,
-  MdMoreVert,
-  MdOutlineThumbUp,
-  MdShare,
-  MdThumbUp,
-} from 'react-icons/md';
+import { MdDeleteOutline, MdEdit, MdIosShare, MdLink, MdOutlineThumbUp, MdThumbUp } from 'react-icons/md';
+import { MoreGlyph, ShareGlyph } from '@/components/icons/actionGlyphs';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -37,6 +29,8 @@ import { getAppScroller } from '@/lib/appScroller';
 import { firstImageOf } from '@/lib/bbcode';
 import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { useBackOrParent } from '@/lib/backNavigation';
+import { settleHistoryLayers } from '@/lib/historyLayers';
+import { writePageUrl } from '@/lib/pageHistory';
 import { focusLanding } from '@/lib/focusLanding';
 import { containerHoldRemainingMs, hasRouteContainerExpectation, routeTransitActive } from '@/lib/pageTransit';
 import { springTiming } from '@/lib/springTiming';
@@ -61,24 +55,6 @@ import { searchPage } from '@/lib/searchState';
 import { cn, getAssetUrl } from '@/lib/utils';
 import type { ForumComment, ForumPost, ForumPostDetailResponse } from '@/lib/types/forum';
 
-/** Writes the page of replies into the address — a replace: a page turn is not a place Back
- *  steps through (coordinator call C1), and a reload or a shared link keeps it. */
-function replacePage(id: string, page: number, { keepHash = false }: { keepHash?: boolean } = {}) {
-  if (window.location.pathname !== `/forum/${id}`) return;
-  const params = new URLSearchParams(window.location.search);
-  if (page > 1) params.set('page', String(page));
-  else params.delete('page');
-  const query = params.toString();
-  const hash = keepHash ? window.location.hash : '';
-  const href = `/forum/${id}${query ? `?${query}` : ''}${hash}`;
-  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  if (href !== current) {
-    const hashChanged = hash !== window.location.hash;
-    window.history.replaceState(null, '', href);
-    if (hashChanged) window.dispatchEvent(new Event('hashchange'));
-  }
-}
-
 /** Maximum extra wait for cold above-the-fold embedded post images to decode before measuring
  *  and launching the opening container transform, so images fly in at their true size and layout
  *  instead of expanding from the 16rem loading placeholder at handoff. */
@@ -92,10 +68,15 @@ const MEDIA_HOLD_MARGIN_MS = 60;
  *  while the full thread arrives (up to `CONTAINER_HOLD_MS`), allowing cold opens to morph straight
  *  from the pressed row into the finished post card without flashing a loading spinner. */
 function ThreadLoading() {
+  // Match the centred route fallback even when the back button appears in the chrome.
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col page-back-room">
-      <PageLoadingIndicator size="page" indicatorSize="lg" holdFooter data-route-fallback="" label="正在加载帖子…" />
-    </div>
+    <PageLoadingIndicator
+      size="page"
+      holdFooter
+      data-route-fallback=""
+      label="正在加载帖子…"
+      className="mx-auto max-w-4xl flex-1"
+    />
   );
 }
 
@@ -133,6 +114,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
   const { openAuth } = useAuthModal();
   const { confirm, confirmDialog } = useConfirm();
   const handleBack = useBackOrParent('/?tab=forum');
+  const leaveDeletedThread = useBackOrParent('/?tab=forum', { skipPageTurns: true });
   const titleId = useId();
   const repliesHeadingId = useId();
 
@@ -442,7 +424,10 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
     }
     patchListedPost(post.id, null);
     showToast('已删除帖子', 'success');
-    handleBack();
+    // The confirmation layer may still be unwinding. Its entry is not a reply page.
+    if (window.location.pathname !== `/forum/${id}`) return;
+    await settleHistoryLayers();
+    if (window.location.pathname === `/forum/${id}`) leaveDeletedThread();
   };
 
   const onMoreSelect = (value: string) => {
@@ -458,7 +443,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
 
   const changePage = useCallback(
     (next: number) => {
-      replacePage(id, next);
+      writePageUrl(`/forum/${id}`, next, 'push');
     },
     [id],
   );
@@ -537,9 +522,9 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
       const viewer = Number(user?.id);
       const mine = [...last.comments].reverse().find((row) => row.user_id === viewer);
       pendingFocus.current = mine?.id ?? null;
-      changePage(last.page);
+      writePageUrl(`/forum/${id}`, last.page, 'replace');
     },
-    [changePage, id, read, user?.id],
+    [id, read, user?.id],
   );
 
   const landedReplyRef = useRef<string | null>(null);
@@ -599,7 +584,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
           },
           { fresh: true },
         );
-        replacePage(id, found.page, { keepHash: true });
+        writePageUrl(`/forum/${id}`, found.page, 'replace', { keepHash: true });
       })
       .catch(() => {});
     return () => controller.abort();
@@ -690,7 +675,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
           ref={cardRef}
           variant="elevated"
           padding="lg"
-          className="mb-8"
+          className="mb-region"
           aria-labelledby={titleId}
           role="article"
           /* How the return finds this card in the route's still frame of the page. */
@@ -704,7 +689,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
               </div>
             )}
             <div className="mb-4 flex items-start gap-2">
-              <h1 id={titleId} className="min-w-0 flex-1 text-title-l text-on-surface wrap-anywhere sm:text-headline-s">
+              <h1 id={titleId} className="min-w-0 flex-1 text-headline-s text-on-surface wrap-anywhere">
                 {post.title}
               </h1>
               {moreItems.length > 0 && (
@@ -715,7 +700,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                     aria-haspopup="menu"
                     aria-expanded={moreOpen}
                     loading={deletingPost}
-                    icon={<MdMoreVert />}
+                    icon={<MoreGlyph />}
                     onClick={() => setMoreOpen((open) => !open)}
                     className="-me-2 -mt-1 shrink-0"
                   />
@@ -748,7 +733,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                   <span className="tabular-nums">回复 {formatCount(total)}</span>
                 </>
               }
-              className="mb-6"
+              className="mb-section"
             />
             {coverShown && (
               <div className="relative mb-6 aspect-video overflow-hidden rounded-md bg-surface-container-high sm:aspect-[2/1]">
@@ -793,7 +778,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                 aria-haspopup="menu"
                 aria-expanded={shareMenu !== null}
                 loading={sharing}
-                icon={<MdShare />}
+                icon={<ShareGlyph />}
                 onClick={() =>
                   setShareMenu((open) => (open ? null : { native: typeof navigator.share === 'function' }))
                 }
@@ -811,9 +796,8 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
           </div>
         </Card>
 
-        {/* Below the post, nothing waits in a placeholder of a guessed height: the replies come
-            with the post, and the composer with the replies, so what lands never pushes down
-            something already on screen (the footer is held meanwhile). */}
+        {/* A complete preview may precede the replies. Mount the composer with their result
+            so it never jumps down when the first page lands. */}
         <ThreadComments
           headingId={repliesHeadingId}
           comments={data?.comments}
@@ -827,7 +811,6 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
           deletingId={deletingReply}
           onReply={onReply}
           onDelete={deleteReply}
-          expected={post.reply_count}
           targetReplyId={targetReplyId}
           targetReplyRef={targetReplyRef}
         />

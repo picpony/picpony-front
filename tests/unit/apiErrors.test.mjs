@@ -330,14 +330,13 @@ test('the Derpibooru ladder is bounded and keeps the last status when it runs ou
   assert.equal(calls, 1, 'a rate limit is never retried');
 });
 
-test('proxyFetch does not retry 400, 404, or keyed 403, and retries keyless 403 and direct failures in place', async (t) => {
+test('proxyFetch stops on refusals and unsupported methods; a preference change cannot reroute a retry', async (t) => {
   t.after(() => {
     route.applySavedRoutePolicy({ global_api_route_policy: 'direct' });
     t.mock.timers.reset();
   });
 
-  // 400 and 404 are answers, not transient transport failures.
-  for (const status of [400, 404]) {
+  for (const status of [400, 403, 404, 501]) {
     let calls = 0;
     env.setFetch(async () => {
       calls += 1;
@@ -362,26 +361,6 @@ test('proxyFetch does not retry 400, 404, or keyed 403, and retries keyless 403 
   );
   assert.equal(keyedCalls, 1, 'keyed 403 must never be retried');
 
-  // A keyless 403 retries in place 3 times.
-  let keylessCalls = 0;
-  env.setFetch(async () => {
-    keylessCalls += 1;
-    return new Response('', { status: 403 });
-  });
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  let failure;
-  const keylessPending = client.proxyFetch('https://trixiebooru.org/api/v1/json/images/1').catch((error) => {
-    failure = error;
-  });
-  for (let i = 0; i < 20 && !failure; i += 1) {
-    t.mock.timers.tick(500);
-    await flush();
-  }
-  await keylessPending;
-  assert.ok(failure instanceof ApiError && failure.status === 403, String(failure));
-  assert.equal(keylessCalls, 3, 'keyless 403 retries in place 3 times');
-  t.mock.timers.reset();
-
   // On auto + useHongKongRelay='false' (direct), retries stay on the same direct host across all 3 attempts.
   route.applySavedRoutePolicy({ global_api_route_policy: 'auto' });
   env.values.set(LS_KEYS.useHongKongRelay, 'false');
@@ -389,10 +368,11 @@ test('proxyFetch does not retry 400, 404, or keyed 403, and retries keyless 403 
   const seen = [];
   env.setFetch(async (url) => {
     seen.push(String(url));
+    env.values.set(LS_KEYS.useHongKongRelay, 'true');
     return new Response('', { status: 503 });
   });
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  failure = undefined;
+  let failure;
   const directPending = client.proxyFetch('https://trixiebooru.org/api/v1/json/images/1').catch((error) => {
     failure = error;
   });
@@ -408,6 +388,61 @@ test('proxyFetch does not retry 400, 404, or keyed 403, and retries keyless 403 
     ['trixiebooru.org', 'trixiebooru.org', 'trixiebooru.org'],
     'direct never changes host across retry attempts',
   );
+  assert.equal(route.resolveApiLine(), 'picpony_api', 'the next request sees the new preference');
+});
+
+test('a third-party key revocation during backoff stops the retry', async (t) => {
+  t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'direct' }));
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  route.applySavedRoutePolicy({
+    global_api_route_policy: 'third_party',
+    global_api_third_party_url: 'https://mirror.invalid',
+    global_api_third_party_pass_api_key: true,
+  });
+  const urls = [];
+  env.setFetch(async (url) => {
+    urls.push(url);
+    return new Response(null, { status: 503 });
+  });
+  const pending = assert.rejects(derpi.getFeatured('test-key'), { status: 503 });
+  await flush();
+  route.applySavedRoutePolicy({ global_api_third_party_pass_api_key: false });
+  t.mock.timers.tick(300);
+  await pending;
+  assert.deepEqual(urls, ['https://mirror.invalid/api/v1/json/images/featured?key=test-key']);
+});
+
+test('a no-key third party serves public reads while private reads use the trusted relay exactly once', async (t) => {
+  t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'direct' }));
+  const { getDerpiFaves } = await import('@/lib/api/favorites');
+  const { getDerpiUserFilters, getDerpiFilterTags } = await import('@/lib/api/blockGroups');
+  route.applySavedRoutePolicy({
+    global_api_route_policy: 'third_party',
+    global_api_third_party_url: 'https://mirror.invalid',
+    global_api_third_party_pass_api_key: false,
+  });
+  const urls = [];
+  env.setFetch(async (url) => {
+    urls.push(url);
+    return Response.json({ image: null, images: [], filters: [], filter: {} });
+  });
+  await getDerpiFaves('private-key', 1, 10);
+  await getDerpiUserFilters('private-key');
+  await getDerpiFilterTags('private-key', 3);
+  const targets = urls.map((url) => {
+    const relay = new URL(url, 'https://app.invalid');
+    assert.equal(relay.pathname, '/api/relay');
+    const target = new URL(relay.searchParams.get('url'));
+    assert.equal(target.hostname, 'derpibooru.org');
+    assert.equal(target.searchParams.get('key'), 'private-key');
+    return target.pathname;
+  });
+  assert.deepEqual(targets, ['/api/v1/json/search/images', '/api/v1/json/filters/user', '/api/v1/json/filters/3']);
+  await derpi.getFeatured('optional-key');
+  assert.equal(urls[3], 'https://mirror.invalid/api/v1/json/images/featured');
+  route.applySavedRoutePolicy({ global_api_third_party_pass_api_key: true });
+  await getDerpiUserFilters('private-key');
+  assert.equal(urls[4], 'https://mirror.invalid/api/v1/json/filters/user?key=private-key');
 });
 
 test('a search Derpibooru cannot parse is a syntax error without 重试', async () => {

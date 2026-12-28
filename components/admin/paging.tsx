@@ -102,12 +102,14 @@ export function AdminPager({
   page,
   totalPages,
   onPageChange,
+  guardPageChange,
   summary,
   disabled,
 }: {
   page: number;
   totalPages: number;
   onPageChange: (page: number) => void;
+  guardPageChange?: (proceed: () => void) => void;
   /** 「共 N 条」 or the like, shown beside the pager. */
   summary?: ReactNode;
   disabled?: boolean;
@@ -123,6 +125,7 @@ export function AdminPager({
         currentPage={page}
         totalPages={totalPages}
         onPageChange={onPageChange}
+        guardPageChange={guardPageChange}
         disabled={disabled}
         siblings={1}
         className="mt-0 w-full"

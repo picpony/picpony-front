@@ -1,0 +1,366 @@
+"""Publishing and independent model bindings against local fixtures, never real credentials."""
+from hashlib import sha256
+from urllib.parse import urlparse
+
+from playwright.sync_api import expect, sync_playwright
+
+from fixtures import ADMIN_USER, GalleryFixtures, create_context
+from runtime import launch_browser, output_dir, parse_runner_args
+
+
+def config():
+    providers, models = [], []
+    for i, title in enumerate(["星云工作室", "天马云"]):
+        provider = dict(id=f"provider-{i}", revision=1, name=title, provider_type="openai_compatible",
+                        base_url=f"https://example.test/api/{i}", enabled=True, key_available=True,
+                        has_key=True, key_hint="•••• 6789", model_count=2,
+                        model_catalog=["vision-small", "vision-long-model-name-for-narrow-displays-2026"])
+        providers.append(provider)
+        for j, name in enumerate([["日常对话", "图像识别"], ["快速回复", "备用对话"]][i]):
+            index = len(models)
+            models.append(dict(id=f"model-{index}", name=name, provider_id=provider["id"], revision=1,
+                               provider_name=title, provider_type=provider["provider_type"], provider_enabled=True,
+                               model=f"test-model-{i}-{j}", timeout_ms=30000, max_tokens=4096, thinking="off",
+                               enabled=True, chat_enabled=index != 1, is_primary=index == 0,
+                               fallback_rank=max(index - 1, 0), ready=True, status="ready"))
+    harness = dict(revision=1, system_prompt="", model_rounds_per_run=8, max_cumulative_rounds=24,
+                   context_max_turns=12, context_max_tokens=32000, compaction_model_id=None,
+                   compaction_ready=False, compaction_status="not_configured", auto_tag_model_id=None,
+                   auto_tag_ready=False, auto_tag_status="not_configured")
+    return dict(revision=1, providers=providers, models=models, harness=harness)
+
+
+def exercise(browser, base, upstream, width, scheme, motion="standard"):
+    gallery = GalleryFixtures(base, upstream)
+    snapshot = config()
+    pending, writes, errors = [], [], []
+    image = gallery.png(2)
+    digest = sha256(image).hexdigest()
+    reply = GalleryFixtures.json
+
+    def handle(route):
+        req = route.request
+        path = urlparse(req.url).path
+        if path == "/api/v1/admin/relay-config":
+            return reply(route, dict(concurrency=5, switchback_enabled=False, switchback_attempts=0,
+                                     whitelisted_ips=[], allowed_origins=[]))
+        if path == "/api/v1/admin/relay/stats":
+            return reply(route, dict(stats=[], pagination=dict(page=1, total=0), available=True))
+        if path == "/api/v1/admin/assistant/providers":
+            return reply(route, snapshot)
+        if path == "/api/v1/admin/assistant/auto-tag-config":
+            writes.append(req.post_data_json)
+            snapshot["revision"] += 1
+            snapshot["harness"].update(revision=snapshot["revision"], auto_tag_model_id="model-1",
+                                       auto_tag_ready=True, auto_tag_status="ready")
+            return reply(route, snapshot["harness"])
+        if path == "/api/v1/admin/assistant/chat-routing-config":
+            writes.append(req.post_data_json)
+            snapshot["revision"] += 1
+            snapshot["harness"]["revision"] = snapshot["revision"]
+            for rank, key in enumerate(req.post_data_json["fallback_model_ids"], 1):
+                next(m for m in snapshot["models"] if m["id"] == key)["fallback_rank"] = rank
+            return reply(route, snapshot)
+        if path == "/api/v1/me/auto-tags/status":
+            return reply(route, {"available": snapshot["harness"]["auto_tag_ready"]})
+        if path == "/api/v1/me/auto-tags":
+            pending.append(route)
+            return
+        if path == "/api/v1/dictionary/tags":
+            tags = [dict(id=i, en=name, cn="", aliases=[], category="general", description="",
+                         sensitive=False, restricted=False, search_count=100-i)
+                    for i, name in enumerate(["pony", "pony tail", "pony ears"], 1)]
+            return reply(route, {"tags": tags})
+        return gallery.proxy(route)
+
+    height = {320: 568, 360: 640, 390: 844}.get(width, 940)
+    field_height, caption_y = (48, 12) if width < 640 else (56, 16)
+    context = create_context(browser, base, width=width, height=height, scheme=scheme, motion=motion,
+                             device_scale_factor=1, route_handler=handle,
+                             user={**ADMIN_USER, "csrfToken": "fixture", "derpiApiKey": "fixture"})
+    page = context.new_page()
+    page.set_default_timeout(9000)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    out = output_dir("auto-tags")
+
+    def capture(name):
+        page.wait_for_function("() => !document.querySelector('[data-tab-pane-leaving]')")
+        page.evaluate("""async () => {
+            await document.fonts.ready;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const finite = document.getAnimations().filter(a => a.playState === "running" &&
+                a.effect.getComputedTiming().endTime < 1500);
+            await Promise.allSettled(finite.map(a => a.finished));
+        }""")
+        page.screenshot(path=out / f"{name}-{width}.png")
+        assert page.locator("main").evaluate("e => e.scrollWidth <= e.clientWidth + 1"), name
+
+    def button(label):
+        return page.get_by_role("button", name=label, exact=True)
+
+    def tab(label):
+        page.get_by_role("tab", name=label, exact=True).click()
+
+    try:
+        page.goto(base + "/admin?tab=ai-assistant", wait_until="networkidle")
+        provider = page.get_by_role("region", name="星云工作室", exact=True)
+        expect(provider.get_by_role("listitem")).to_have_count(2)
+        expect(provider).not_to_contain_text("快速回复")
+        capture("providers")
+        provider.get_by_role("button", name="为 星云工作室 添加模型", exact=True).click()
+        dialog = page.get_by_role("dialog", name="添加模型配置")
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_role("combobox", name="所属供应商")).to_contain_text("星云工作室")
+        expect(dialog).not_to_contain_text("参与对话路由")
+        name = dialog.get_by_role("textbox", name="配置名称")
+        choice = dialog.get_by_role("combobox", name="所属供应商")
+        expect(choice).to_have_text("星云工作室")
+        # The button keeps only the selected value. Every caption uses the
+        # same native label, even an explicit option with an empty-string id.
+        name.blur()
+        capture("model-rest")
+        metrics = """el => {
+            const field = el.closest(".m3-field");
+            const box = field.getBoundingClientRect();
+            const label = el.labels[0].firstElementChild.getBoundingClientRect();
+            const surface = field.querySelector("fieldset");
+            const style = getComputedStyle(surface);
+            const value = el.querySelector("[data-field-value]")?.getBoundingClientRect();
+            const firstLine = value?.top ?? el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).paddingTop);
+            return {top:box.top, height:box.height, width:box.width, x:label.left - box.left,
+                    y:(label.top + label.bottom) / 2 - box.top, gap:firstLine - label.bottom,
+                    ink:getComputedStyle(surface, "::after").opacity, bg:style.backgroundColor,
+                    frame:[style.borderTopWidth, style.borderLeftWidth, style.borderRightWidth, style.borderBottomWidth]};
+        }"""
+        empty = name.evaluate(metrics)
+        assert abs(empty["y"] - field_height / 2) < 1 and empty["frame"] == ["0px"] * 4, empty
+        assert empty["bg"] != "rgba(0, 0, 0, 0)"
+        # Check the actual transition, not just its docked end state. Sampling in
+        # the same frame as focus avoids a timing race on lower-end machines.
+        moved = name.evaluate("""el => {
+            const label = el.labels[0].firstElementChild;
+            el.focus();
+            return label.getAnimations().some(a => a.transitionProperty === "transform" &&
+                a.effect.getComputedTiming().duration > 0);
+        }""")
+        assert moved == (motion == "standard"), (motion, moved)
+        capture("model-form")
+        focus = name.evaluate(metrics)
+        assert focus["height"] == field_height and abs(focus["y"] - caption_y) < 1 and focus["ink"] == "1", focus
+        assert focus["gap"] >= -0.25 and empty["top"] == focus["top"] and focus["frame"] == empty["frame"], focus
+        selected = choice.evaluate(metrics)
+        assert abs(selected["y"] - focus["y"]) < 1 and selected["gap"] >= -0.25, selected
+        assert selected["bg"] == focus["bg"] and selected["height"] == field_height, selected
+        assert choice.evaluate("el => el.labels.length === 1 && !el.contains(el.labels[0])")
+        if width > 1000:
+            level = dialog.get_by_role("combobox", name="思考等级").bounding_box()
+            limit = dialog.get_by_role("textbox", name="最大输出长度（K）").bounding_box()
+            assert abs(level["y"] - limit["y"]) < 1 and level["width"] < 240, level
+        name.fill("测试模型")
+        name.blur()
+        capture("model-filled")
+        filled = name.evaluate(metrics)
+        assert filled["ink"] == "0" and abs(filled["y"] - caption_y) < 1 and filled["gap"] >= -0.25, filled
+        name.fill("")
+        name.blur()
+        capture("model-clear")
+        cleared = name.evaluate(metrics)
+        assert abs(cleared["y"] - field_height / 2) < 1, cleared
+        choice.click()
+        expect(page.get_by_role("option", name="星云工作室（OpenAI）")).to_be_visible()
+        assert page.get_by_role("option", name="星云工作室（OpenAI）").evaluate("el => el.offsetHeight === 44")
+        capture("model-choice")
+        # A helper belongs to the field description, not the menu origin.
+        expect(choice).to_have_accessible_description("切换后同步模型目录与思考等级")
+        assert choice.evaluate("""el => {
+            const list = document.getElementById(el.getAttribute("aria-controls"));
+            const menu = list.getBoundingClientRect();
+            const rect = el.getBoundingClientRect();
+            const help = document.getElementById(el.getAttribute("aria-describedby")).getBoundingClientRect();
+            const surface = list.querySelector("[data-list-surface]");
+            const menuStyle = getComputedStyle(surface);
+            const dialog = el.closest('[data-modal-overlay]');
+            const fill = getComputedStyle(el.closest(".m3-field").querySelector("fieldset"));
+            return Math.abs(rect.left - menu.left) < 1 && Math.abs(rect.width - menu.width) < 1 &&
+                Number(getComputedStyle(list).zIndex) > Number(getComputedStyle(dialog).zIndex) &&
+                menuStyle.backgroundColor !== fill.backgroundColor && getComputedStyle(surface, "::after").boxShadow !== "none" &&
+                getComputedStyle(list, "::after").boxShadow === getComputedStyle(surface, "::after").boxShadow &&
+                getComputedStyle(list).boxShadow === "none" &&
+                help.top >= rect.bottom && Math.abs(help.top - rect.bottom - 4) < 1 &&
+                ((Math.abs(menu.top - rect.bottom) < 1 && menuStyle.borderTopLeftRadius === "0px" &&
+                  fill.borderBottomLeftRadius === "4px") ||
+                 (Math.abs(menu.bottom - rect.top) < 1 && menuStyle.borderBottomLeftRadius === "0px" &&
+                  fill.borderTopLeftRadius === "4px"));
+        }""")
+        page.keyboard.press("Escape")
+        expect(page.get_by_role("listbox")).to_have_count(0)
+        expect(dialog.get_by_text("切换后同步模型目录与思考等级")).to_be_visible()
+        # An editable combobox with help anchors to its textbox, too.
+        model = dialog.get_by_role("combobox", name="模型名称", exact=True)
+        model.click()
+        choices = page.get_by_role("listbox", name="供应商可用模型列表")
+        expect(choices).to_be_visible()
+        assert choices.get_by_role("option", name="vision-small", exact=True).evaluate("el => el.offsetHeight === 40")
+        capture("model-suggestions")
+        assert model.evaluate("""el => {
+            const list = document.getElementById(el.getAttribute("aria-controls"));
+            const menu = list.getBoundingClientRect(), field = el.closest(".m3-field").getBoundingClientRect();
+            return Math.abs(menu.width-field.width) < 1 && Math.abs(menu.left-field.left) < 1 &&
+                Math.min(Math.abs(menu.top-field.bottom), Math.abs(menu.bottom-field.top)) < 1;
+        }""")
+        choices.click(position={"x": 4, "y": 10})
+        expect(model).to_be_focused()
+        model.press("ArrowDown")
+        model.press("Enter")
+        expect(model).to_have_value("vision-small")
+        expect(choices).to_have_count(0)
+        dialog.get_by_role("button", name="取消").click()
+        page.get_by_role("button", name="放弃修改", exact=True).click()
+        expect(dialog).not_to_be_visible()
+
+        tab("对话路由")
+        button("上移 备用对话").click()
+        expect(page.get_by_role("list", name="备选模型顺序").get_by_role("listitem").first).to_contain_text("备用对话")
+        capture("routing")
+        add = page.get_by_role("combobox", name="添加备选模型")
+        assert abs(add.evaluate(metrics)["y"] - field_height / 2) < 1
+        add.click()
+        expect(page.get_by_role("listbox", name="添加备选模型")).to_be_visible()
+        capture("choice-open")
+        floated = add.evaluate(metrics)
+        assert abs(floated["y"] - caption_y) < 1 and floated["gap"] >= -0.25, floated
+        expect(add).to_have_attribute("aria-expanded", "true")
+        page.keyboard.press("Escape")
+        rows = page.get_by_role("list", name="备选模型顺序").get_by_role("listitem")
+        assert rows.evaluate_all("([a,b]) => a.getBoundingClientRect().bottom <= b.getBoundingClientRect().top + 1")
+        button("保存对话路由").click()
+        button("确认").click()
+        expect(button("保存对话路由")).to_be_disabled()
+        expect(page.get_by_text("已保存对话路由", exact=True).first).to_be_visible()
+        assert writes == [dict(revision=1, primary_model_id="model-0", fallback_model_ids=["model-3", "model-2"])], writes
+
+        tab("自动打标")
+        select = page.get_by_role("combobox", name="自动打标模型")
+        assert abs(select.evaluate(metrics)["y"] - caption_y) < 1
+        select.click()
+        page.get_by_role("option", name="星云工作室 · 图像识别 · test-model-0-1").click()
+        expect(select).to_have_text("图像识别")
+        capture("binding")
+        assert select.bounding_box()["width"] <= 320.5
+        expect(select).to_have_accessible_description("仅列出已就绪的模型，请确认模型支持图片输入。")
+        button("保存自动打标设置").click()
+        button("确认").click()
+        expect(page.locator("h3").filter(has_text="自动打标").get_by_text("已就绪", exact=True)).to_be_visible()
+        assert writes[-1] == dict(revision=2, auto_tag_model_id="model-1"), writes
+
+        # Native date segments and the empty hint both require a docked label.
+        page.goto(base + "/admin?tab=relay", wait_until="networkidle")
+        tab("请求统计")
+        date = page.get_by_label("指定日期", exact=True)
+        expect(date).to_be_visible()
+        capture("date-field")
+        assert abs(date.evaluate(metrics)["y"] - caption_y) < 1
+        if page.evaluate("CSS.supports('selector(input::-webkit-datetime-edit)')"):
+            hint = "el => getComputedStyle(el.closest('.m3-field'), '::before').content"
+            assert "年 / 月 / 日" in date.evaluate(hint)
+            date.focus()
+            assert "年 / 月 / 日" not in date.evaluate(hint)
+            date.fill("2026-06-01")
+            date.blur()
+            assert "年 / 月 / 日" not in date.evaluate(hint)
+        if width > 600:
+            assert abs(date.bounding_box()["y"] - button("查看日期").bounding_box()["y"]) < 1
+
+        page.goto(base + "/upload", wait_until="networkidle")
+        expect(button("自动打标")).not_to_be_visible()
+        page.locator('main input[type="file"]').set_input_files({"name":"test.png", "mimeType":"image/png", "buffer":image})
+        expect(button("自动打标")).to_be_enabled()
+        assert not pending
+        capture("upload")
+        field = page.get_by_placeholder("搜索或输入标签，回车添加")
+        assert abs(field.evaluate(metrics)["x"] - 48) < 1
+        button("自动打标").click()
+        expect(button("停止等待")).to_be_visible()
+        page.locator("label").filter(has=page.locator('input[value="suggestive"]')).click()
+        field.fill("smiling")
+        field.press("Enter")
+        expect(button("移除 smiling")).to_be_visible()
+        assert len(pending) == 1
+        req = pending[0].request
+        assert req.method == "POST" and req.headers["content-type"].startswith("multipart/form-data")
+        assert req.headers["x-csrf-token"] == "fixture"
+        # The pending answer will remove the first suggestion. Keep the second one
+        # selected by name, not by its old position, even while the list is open.
+        field.fill("pon")
+        suggestions = page.get_by_role("listbox", name="标签建议")
+        expect(suggestions.get_by_role("option")).to_have_count(3)
+        field.press("ArrowDown")
+        field.press("ArrowDown")
+        cursor = suggestions.get_by_role("option", selected=True)
+        expect(cursor).to_contain_text("pony tail")
+        reply(pending[0], dict(tags=["safe", "pony", "smiling"], image_sha256=digest, cached=False))
+        expect(suggestions.get_by_role("option")).to_have_count(2)
+        expect(cursor).to_contain_text("pony tail")
+        field.press("Enter" if width > 600 else "Tab")
+        expect(button("移除 pony tail")).to_be_visible()
+        expect(button("移除 pony ears")).to_have_count(0)
+        expect(button("移除 pony")).to_be_visible()
+        expect(button("移除 smiling")).to_have_count(1)
+        expect(page.locator('input[value="suggestive"]')).to_be_checked()
+        expect(button("已分析")).to_be_disabled()
+        field.focus()  # Tab moved focus; measure the same floated state as Enter.
+        capture("result")
+        floated = field.evaluate(metrics)
+        assert abs(floated["x"] - 48) < 1 and floated["gap"] >= -0.25, floated
+        button("撤销打标").click()
+        expect(button("移除 pony")).not_to_be_visible()
+        expect(button("移除 pony tail")).to_be_visible()
+        expect(button("移除 smiling")).to_be_visible()
+        expect(button("已分析")).to_be_disabled()
+
+        # The body must stay below the label after the initial padding would
+        # have scrolled away. Use the real, resizable publication editor.
+        description = page.get_by_role("textbox", name="作品描述", exact=True)
+        description.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'instant'})")
+        caption = description.locator("..").locator("label")
+        caption.click(position={"x": 12, "y": 10})
+        expect(description).to_be_focused()
+        lines = "\n".join(f"第 {i} 段：清晨的云层被阳光染成了淡粉色。" for i in range(1, 36))
+        description.fill(lines)
+        for position in [0, 0.5, 1]:
+            scroll = description.evaluate("""(el, ratio) => {
+                const end = el.scrollHeight - el.clientHeight;
+                el.scrollTop = end * ratio;
+                return [el.scrollTop, end];
+            }""", position)
+            assert scroll[1] > 0 and abs(scroll[0] - scroll[1] * position) <= 1, scroll
+            if position == 0.5:
+                capture("long-text")
+            text = description.evaluate(metrics)
+            assert abs(text["y"] - 16) < 1 and text["gap"] >= 3.75, text
+            assert description.evaluate("""el => {
+                const box = el.getBoundingClientRect();
+                const bottom = el.closest(".m3-field").getBoundingClientRect().bottom;
+                return box.top - el.labels[0].getBoundingClientRect().bottom >= 3.75 && bottom - box.bottom >= 7.75;
+            }""")
+        description.blur()
+        assert description.evaluate(metrics)["gap"] >= 3.75
+        description.fill("")
+        description.blur()
+        assert len(pending) == 1 and not errors, errors
+        print(f"Auto-tagging, model forms and routing passed: {width}px {scheme}, {motion}")
+    except Exception:
+        page.screenshot(path=out / f"failure-{width}.png")
+        print(page.locator("main").inner_text()[:1200], errors)
+        raise
+    finally:
+        context.close()
+
+
+if __name__ == "__main__":
+    origin, fixtures, _ = parse_runner_args()
+    with sync_playwright() as pw, launch_browser(pw) as browser:
+        exercise(browser, origin, fixtures, 1366, "light")
+        exercise(browser, origin, fixtures, 360, "dark")
+        exercise(browser, origin, fixtures, 390, "light", "reduced")
+        exercise(browser, origin, fixtures, 320, "dark", "off")

@@ -63,6 +63,13 @@ function videoPreviewHarness() {
     ...events(),
     isConnected: true,
     paused: true,
+    hasAttribute: (name) => name === 'src',
+    removeAttribute(name) {
+      if (name === 'src') this.detached = true;
+    },
+    load() {
+      this.reset = true;
+    },
     readyState: 2,
     currentTime: 0.1,
     plays: 0,
@@ -154,7 +161,7 @@ test('hover video stops on reduced motion, a hidden document/pane, a hero, data 
     h.video.currentTime = 3;
     hide(h);
     assert.equal(h.video.paused, true, reason);
-    assert.equal(h.video.currentTime, 0.1, `${reason}: back to the still`);
+    assert.ok(h.video.detached && h.video.reset, `${reason}: release the preview and reveal the poster`);
     assert.equal(h.activeSubscriptions(), 0, `${reason}: nothing listens after stopping`);
     assert.ok(
       h.observers.every((observer) => !observer.live),
@@ -561,6 +568,7 @@ test('Derpi upload pagination restores separate user/filter pages on a live swit
   const react = {
     use: (value) => value,
     useState: (...args) => activeHarness.react.useState(...args),
+    useLayoutEffect: (...args) => activeHarness.react.useLayoutEffect(...args),
     useCallback: (...args) => activeHarness.react.useCallback(...args),
     useEffect: (...args) => activeHarness.react.useEffect(...args),
     useMemo: (...args) => activeHarness.react.useMemo(...args),
@@ -568,7 +576,10 @@ test('Derpi upload pagination restores separate user/filter pages on a live swit
     useId: () => 'derpi-profile',
   };
   // The store survives navigation, while each keyed component has fresh hook slots.
-  const screenState = load('lib/screenState.ts', { react });
+  const screenState = load('lib/screenState.ts', {
+    react,
+    '@/lib/pageHistory': { pageEntryKey() {}, pushPageEntry() {} },
+  });
   const queries = [];
   const { jsxRuntime } = createReactHarness();
   const { default: Page } = load('app/derpi/user/[id]/page.tsx', {
@@ -703,6 +714,7 @@ test('developer-mode writes preserve accepted settings after closing without upd
   const harness = settlingHarness();
   const requests = [];
   const notices = [];
+  const grants = [];
   const stored = new Map();
   let token = 'account-a';
   let open = true;
@@ -723,6 +735,12 @@ test('developer-mode writes preserve accepted settings after closing without upd
       '@/lib/api/errors': errorsModule,
       '@/lib/hooks': { useSession: () => ({ token, ready: true }), readToken: () => token },
       '@/lib/constants': { LS_KEYS: { developer: 'developer' } },
+      '@/lib/resources': {
+        sessionUser: {
+          peek: () => ({ data: { kind: 'ok', user: { id: 1 } } }),
+          write: ({ token }, data) => grants.push([token, data.user]),
+        },
+      },
       '@/lib/settingsSync': { enforceContentGate: () => {} },
       '@/lib/icons': { ICON: {} },
       'react-icons/md': {},
@@ -769,6 +787,10 @@ test('developer-mode writes preserve accepted settings after closing without upd
   requests[0].resolve({ active: true });
   await first;
   assert.equal(stored.get('developer'), 'true', 'the same account keeps its accepted setting after closing');
+  assert.deepEqual(
+    grants.map(([key, user]) => [key, user.id, user.developer_access.active]),
+    [['account-a', 1, true]],
+  );
   assert.equal(notices.length, 0, 'closed forms cannot publish a success notice');
 
   // Start the failure case with the mode off on both sides.
@@ -785,6 +807,7 @@ test('developer-mode writes preserve accepted settings after closing without upd
   );
   await failed;
   assert.equal(stored.size, 0, 'a refused grant cannot enable the local mode');
+  assert.equal(grants.length, 1, 'a refused grant cannot change the account used by the detail viewer');
   assert.equal(findByType(render(), 'Input').props.error, '开启失败');
 
   button = findByType(render().props.footer, 'Button');
@@ -832,6 +855,8 @@ for (const kind of ['Image', 'Video']) {
         './ErrorRetry': { default: 'ErrorRetry' },
         './detail/useDetailMediaHeroBridge': bridge,
         '@/lib/hero/constants': { HERO_PREVIEW_FALLBACK_MS: 1000 },
+        '@/lib/mediaRoute': load('lib/mediaRoute.ts'),
+        '@/lib/videoFormat': load('lib/videoFormat.ts'),
         '@/lib/imageLoader': {
           createInitialAttempt: (url) => ({ url, optimized: false, retries: 0, giveUp: false, delayMs: 0 }),
         },
@@ -935,11 +960,7 @@ test('tag groups keep their distinct navigation actions and independent expansio
       useTooltip: (label) => ({ anchorRef: null, anchorProps: { tip: label }, tooltip: null }),
     },
     '@/lib/format': { formatCount: (value) => String(value) },
-    '@/lib/tagCategories': {
-      tagCategoryChip: (category) => category,
-      ratingTagRank: (tag) => (tag === 'safe' ? 0 : tag === 'grimdark' ? 5 : -1),
-      ratingTagChip: (tag) => (tag === 'safe' ? 'rating:green' : tag === 'grimdark' ? 'rating:purple' : undefined),
-    },
+    '@/lib/tagCategories': load('lib/tagCategories.ts'),
     '@/lib/tagTranslations': { tagTranslationKey: (name) => name.toLowerCase() },
   });
   const tree = TagList({
@@ -969,7 +990,7 @@ test('tag groups keep their distinct navigation actions and independent expansio
   assert.equal(spans.find((span) => span.props.className === 'truncate').props.children, '安全');
   assert.equal(spans.find((span) => String(span.props.className).includes('tabular-nums')).props.children, '0');
   assert.equal(chips[2].props.tip, 'safe');
-  assert.equal(chips[2].props.colors, 'rating:green');
+  assert.equal(chips[2].props.colors, 'bg-accent-green text-on-accent-green');
   assert.equal(chips[0].props.tip, undefined);
   collect(tree, 'Button').forEach((button) => button.props.onClick());
   assert.deepEqual(expanded, ['artists', 'ocs', 'regular']);
@@ -1706,6 +1727,7 @@ test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates z
     '@/components/IconButton': { default: 'IconButton', iconButtonClasses: () => 'icon-btn' },
     '@/components/Tooltip': { useTooltip: forbidHook },
     '@/components/icons/DownloadGlyph': { DownloadGlyph: 'DownloadGlyph' },
+    '@/components/icons/actionGlyphs': { LibraryAddIcon: 'LibraryAddIcon', ShareIcon: 'ShareIcon' },
     '@/components/icons/SvgIcon': svgIconStub,
     '@/lib/hero/runtime': {
       getImageHeroRuntime: () => ({ phase: 'opening.flight' }),
@@ -1717,6 +1739,12 @@ test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates z
   const renderedActions = actionsTree.type(actionsTree.props);
   assert.equal(renderedActions.props['data-image-detail-actions'], true);
   assert.equal(renderedActions.props.inert, true);
+  for (const icon of ['ShareIcon', 'LibraryAddIcon']) {
+    assert.ok(
+      findElement(renderedActions, (el) => el.type === icon),
+      `passive Stage uses the static ${icon}`,
+    );
+  }
   assert.equal(hookCalls, 0, 'zero hooks called across passive Stage chrome');
 });
 

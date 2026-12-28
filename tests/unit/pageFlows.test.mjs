@@ -19,6 +19,99 @@ const harness = () =>
 const find = findElement;
 const byType = (tree, name) => find(tree, (node) => node.type === name);
 
+test('reversing a swap keeps the painted poses of both keys without a second handoff', async () => {
+  const ui = harness();
+  const runs = [];
+  const node = {
+    animate(frames, timing) {
+      const run = {
+        frames,
+        timing,
+        progress: 0,
+        finished: new Promise(() => {}),
+        cancel() {
+          this.cancelled = true;
+        },
+      };
+      run.effect = { getComputedTiming: () => ({ progress: run.progress }) };
+      runs.push(run);
+      return run;
+    },
+  };
+  const { default: SwapContent } = load('components/SwapContent.tsx', {
+    ...ui.dependencies,
+    '@/lib/appearance': { useMotionTier: () => 'standard', useMotionScale: () => 1, scaledMs: (ms) => ms },
+    '@/lib/motionTokens': { HANDOFF_MS: 69, TRAVEL_PX: { small: 8 } },
+    '@/lib/springTiming': { surfaceArrival: () => ({}), springTiming: () => ({}) },
+    '@/lib/utils': { cn: () => '' },
+  });
+  const render = async (contentKey) => {
+    const draw = () => SwapContent({ contentKey, children: contentKey });
+    ui.render(draw);
+    const tree = ui.render(draw);
+    for (const child of tree.props.children.filter(Boolean)) child.props.ref.current = node;
+    await ui.effects();
+  };
+  await render('a');
+  await render('b');
+  assert.equal(runs[0].timing.delay, 69);
+  runs[0].progress = 0.25; // incoming opacity
+  runs[1].progress = 0.125; // incoming travel
+  runs[2].progress = 0.75; // outgoing fade and travel
+  await render('a');
+  assert.ok(runs.slice(0, 3).every((run) => run.cancelled));
+  assert.equal(runs[3].timing.delay, 0);
+  assert.equal(runs[3].frames[0].opacity, 0.25);
+  assert.equal(runs[4].frames[0].transform, 'translateY(-6px)');
+  assert.equal(runs[5].frames[0].opacity, 0.25);
+  assert.equal(runs[5].frames[0].transform, 'translateY(7px)');
+  ui.dispose();
+});
+
+test('selection and cart bars isolate their motion and reserve a 48px touch pitch before overflowing', async () => {
+  const ui = harness();
+  let finePointer = false;
+  const imports = {
+    ...ui.dependencies,
+    '@/lib/hooks': { useMediaQuery: () => finePointer },
+    '@/lib/constants': { MEDIA: {} },
+    '@/lib/bottomChrome': { clearBottomChrome() {} },
+    '@/lib/utils': { cn: (...names) => names.filter(Boolean).join(' ') },
+    '@/lib/icons': { ICON: {} },
+  };
+  const { default: SelectionBar } = load('components/favorites/SelectionBar.tsx', imports, {
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  });
+  const commands = ['移动到', '复制到', '移出'].map((label) => ({ value: label, label }));
+  const draw = () => SelectionBar({ active: false, count: 0, unit: '张', commands });
+  const bar = ui.render(draw);
+  find(bar, (node) => node.props?.className?.includes('sticky')).props.ref.current = {
+    getBoundingClientRect: () => ({ width: 358 }),
+  };
+  await ui.effects();
+  const controls = (tree) => find(tree, (node) => node.props?.['data-selection-travel'] === '').props;
+  const touch = ui.render(draw);
+  assert.equal(controls(touch)['data-motion-spring'], 'list');
+  assert.match(controls(touch).className, /\bgap-2\b/);
+  assert.equal(byType(touch, '@/components/Menu:default').props.items.length, 2);
+  finePointer = true;
+  const fine = ui.render(draw);
+  assert.match(controls(fine).className, /\bgap-1\b/);
+  assert.equal(byType(fine, '@/components/Menu:default'), undefined);
+  ui.dispose();
+  const { default: CartBar } = load('components/shop/CartBar.tsx', imports);
+  const cart = ui.render(() => CartBar({ active: false }));
+  assert.equal(controls(cart)['data-motion-spring'], 'list');
+  for (const tree of [cart, touch]) {
+    const fade = find(tree, (node) => node.props?.className?.includes('transition-opacity'));
+    assert.equal(fade.props['data-motion-spring'], 'list');
+  }
+  ui.dispose();
+});
+
 test('searchState validates page numbers, sort fields, ranking queries, and search URLs', () => {
   const searchState = load('lib/searchState.ts');
   for (const value of [null, '', '0', '-1', '3tail', '2.5', 'Infinity', '9007199254740992']) {
@@ -50,6 +143,55 @@ test('searchState validates page numbers, sort fields, ranking queries, and sear
   assert.equal(encoded.searchParams.get('q'), '小马, safe & pony');
   assert.equal(encoded.searchParams.get('sort'), 'random');
   assert.equal(encoded.searchParams.get('page'), '3');
+});
+
+test('paging distinguishes a passing pointer, focus, a cancelled touch and a deliberate press', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ui = harness();
+  const warmed = [];
+  let scrolling = false;
+  const intent = load(
+    'lib/useIntentPrefetch.ts',
+    { ...ui.dependencies, '@/lib/hero/input': { isScrollLikelyActive: () => scrolling } },
+    { window: { setTimeout, clearTimeout } },
+  );
+  const { default: Pagination } = load('components/Pagination.tsx', {
+    ...ui.dependencies,
+    '@/lib/useIntentPrefetch': intent,
+    '@/lib/utils': { clamp: (n, min, max) => Math.min(max, Math.max(min, n)), cn: () => '' },
+    '@/lib/icons': { ICON: {} },
+  });
+  const tree = ui.render(() => Pagination({ currentPage: 2, totalPages: 4, onPrefetchPage: (n) => warmed.push(n) }));
+  const button = (page) => find(tree, (node) => node.props?.['aria-label'] === `第 ${page} 页`).props;
+  const event = (page, pointerType = 'mouse') => ({
+    pointerType,
+    currentTarget: { value: String(button(page).value) },
+  });
+  button(1).onPointerEnter(event(1));
+  t.mock.timers.tick(199);
+  button(1).onPointerLeave();
+  button(3).onPointerDown(event(3, 'touch'));
+  t.mock.timers.tick(99);
+  button(3).onPointerCancel();
+  button(4).onFocus(event(4));
+  t.mock.timers.tick(249);
+  button(4).onBlur();
+  button(2).onPointerEnter(event(2));
+  t.mock.timers.tick(250);
+  button(3).onPointerEnter(event(3));
+  scrolling = true;
+  t.mock.timers.tick(250);
+  assert.deepEqual(warmed, []);
+  scrolling = false;
+  button(3).onPointerEnter(event(3));
+  t.mock.timers.tick(200);
+  button(3).onPointerLeave();
+  button(1).onFocus(event(1));
+  t.mock.timers.tick(250);
+  button(1).onBlur();
+  button(4).onPointerDown(event(4));
+  assert.deepEqual(warmed, [3, 1, 4]);
+  ui.dispose();
 });
 
 test('queueSettingsUpdate serializes writes per account and recovers after failure', async () => {
@@ -176,6 +318,12 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       '@/lib/hooks': { useEscapeBack: () => {} },
       '@/lib/backNavigation': { canGoBackInApp: () => false, useBackOrParent: () => () => {} },
       '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/pageHistory': {
+        pageEntryKey: () => undefined,
+        pushListEntry: (href) => windowMock.history.pushState(null, '', href),
+        pushPageEntry: (href) => windowMock.history.pushState(null, '', href),
+        replaceListUrl: (href) => windowMock.history.replaceState(null, '', href),
+      },
       '@/lib/scrollTo': { scrollAppToElement: () => {} },
       '@/lib/hero/runtime': {
         isImageHeroTransitionRunning: () => false,
@@ -274,8 +422,16 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   assert.equal(lastWrite().mode, 'replace', 'a sort refines the search on screen (C1)');
   assert.equal(lastWrite().params.get('sort'), 'score');
   byType(renderSearch(), './SearchResults:default').props.onPageChange(3);
-  assert.equal(lastWrite().mode, 'replace', 'a page turn replaces (C1)');
+  assert.equal(lastWrite().mode, 'push', 'a page turn leaves the previous results in history');
+  assert.equal(lastWrite().params.get('q'), 'rarity');
+  assert.equal(lastWrite().params.get('sort'), 'score');
   assert.equal(lastWrite().params.get('page'), '3');
+  const turns = historyWrites.length;
+  byType(renderSearch(), './SearchResults:default').props.onPageChange(3);
+  assert.equal(historyWrites.length, turns, 'the current page is not another entry');
+  byType(renderSearch(), './SearchResults:default').props.onPageChange(1);
+  assert.equal(lastWrite().mode, 'push');
+  assert.equal(lastWrite().params.has('page'), false);
 
   url = new URL(
     'https://example.test/search?q=pony%2C%20upvotes.gte%3A100%2C%20animated%3Atrue&sort=created_at&dir=desc',
@@ -462,7 +618,9 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     '@/lib/icons': { ICON: { control: 18 } },
     '@/lib/overlay': { useMounted: () => true },
     '@/lib/useScrollFade': { useScrollFade: () => {} },
-    '@/components/subscriptions/useTagNames': { useTagNames: () => () => '' },
+    '@/components/subscriptions/useTagNames': {
+      useTagLabels: () => ({ nameOf: () => '', categoryOf: () => undefined }),
+    },
   });
   const unchangedTree = lineHooks.render(() =>
     SemanticLine({
@@ -541,35 +699,36 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       safeMode: true,
       placeholder: '搜索图片…',
     });
-  const input = () => byType(fieldHooks.render(Field), '@/components/Input:Input');
+  const input = () => byType(fieldHooks.render(Field), '@/components/SearchInput:default');
   const keyword = () => fieldReads.at(-1);
-  input().props.onChange({ target: { value: 'twilight', selectionStart: 8 } });
-  input().props.onChange({ target: { value: '', selectionStart: 0 } });
+  input().props.onChange('twilight');
+  input().props.onChange('');
   await later(330);
   fieldHooks.render(Field);
   assert.equal(keyword(), 'SKIP', 'clearing before the debounce cancels the lookup');
-  input().props.onChange({ target: { value: 'pony', selectionStart: 4 } });
+  input().props.onChange('pony');
   await later(330);
   fieldHooks.render(Field);
   assert.equal(JSON.stringify(keyword()), JSON.stringify({ keyword: 'pony' }));
   const popover = () => byType(fieldHooks.render(Field), '@/components/Popover:default');
   assert.equal(popover().props.open, true, 'the list opens on the answer');
+  input().props.onChange('pony, blue');
   input().props.onCompositionStart();
-  input().props.onChange({ target: { value: 'pony, b', selectionStart: 7 } });
-  input().props.onChange({ target: { value: 'pony, bi', selectionStart: 8 } });
+  input().props.onChange('pony, b');
+  input().props.onChange('pony, bi');
   await later(330);
   fieldHooks.render(Field);
   assert.equal(JSON.stringify(keyword()), JSON.stringify({ keyword: 'pony' }), 'pinyin fragments are never looked up');
   assert.equal(popover().props.open, true, 'and the list is kept while the IME composes');
   /* Chrome delivers the committed text as the last input event of the composition, then compositionend. */
-  input().props.onChange({ target: { value: 'pony, 碧琪', selectionStart: 8 } });
+  input().props.onChange('pony, 碧琪');
   input().props.onCompositionEnd({ currentTarget: { value: 'pony, 碧琪', selectionStart: 8 } });
   await later(330);
   fieldHooks.render(Field);
   assert.equal(JSON.stringify(keyword()), JSON.stringify({ keyword: '碧琪' }), 'the committed text is looked up');
   byType(fieldHooks.render(Field), 'form').props.onSubmit({ preventDefault: () => {} });
   assert.deepEqual(submitted, ['pony, 碧琪'], 'Enter with no active row searches what was typed');
-  input().props.onChange({ target: { value: '', selectionStart: 0 } });
+  input().props.onChange('');
   fieldHooks.render(Field);
   assert.equal(popover().props.open, false, 'late results cannot reopen a cleared combobox');
   fieldHooks.dispose();
@@ -594,6 +753,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   const { default: SearchToolbar } = load('app/search/SearchToolbar.tsx', {
     ...toolbarHooks.dependencies,
     '@/lib/searchQuery': searchQuery,
+    '@/lib/useChipRemovalFocus': load('lib/useChipRemovalFocus.ts', toolbarHooks.dependencies),
     '@/lib/useScrollFade': { useScrollFade: () => {} },
   });
   const toolbarTree = toolbarHooks.render(() =>
@@ -632,6 +792,48 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     'relevance only where the query can be ranked',
   );
   toolbarHooks.dispose();
+});
+
+test('only the first feed page seeds and reserves the featured image', async () => {
+  const hooks = harness();
+  const reads = [];
+  const { testComponent: SeededHome } = load(
+    'app/page.tsx',
+    {
+      ...hooks.dependencies,
+      'next/headers': { cookies: async () => new Map() },
+      '@/lib/constants': { COOKIE_KEYS: {} },
+      '@/lib/searchState': load('lib/searchState.ts'),
+      '@/lib/searchQuery': { parseFingerprintCookie: () => 'safe', parseSortField: () => 'created_at' },
+      '@/lib/feed.server': {
+        readHomeFeed: (_fp, _sort, page) => reads.push(`feed:${page}`),
+        readFeatured: () => reads.push('featured'),
+      },
+    },
+    {},
+    'SeededHome',
+  );
+  let params;
+  const { HomeGallerySkeleton } = load('app/HomeContent.tsx', {
+    ...hooks.dependencies,
+    react: { ...hooks.react, Component: class Component {} },
+    '@/lib/searchState': load('lib/searchState.ts'),
+    '@/components/BackgroundLocation': { useBackgroundSearchParams: () => params },
+  });
+  for (const [query, expected] of [
+    ['', ['feed:1', 'featured']],
+    ['page=2', ['feed:2']],
+    ['view=discussed', []],
+    ['view=discussed&page=2', []],
+  ]) {
+    params = new URLSearchParams(query);
+    reads.length = 0;
+    await SeededHome({ searchParams: Promise.resolve(Object.fromEntries(params)) });
+    assert.deepEqual(reads, expected, query);
+    const banner = byType(HomeGallerySkeleton(), '@/components/FeaturedBanner:FeaturedBannerSkeleton');
+    assert.equal(Boolean(banner), expected.includes('featured'), query);
+  }
+  hooks.dispose();
 });
 
 test('HomeContent FeedList waits for fingerprint, resets page on filter change, and pauses behind forum', async () => {
@@ -684,7 +886,8 @@ test('HomeContent FeedList waits for fingerprint, resets page on filter change, 
     FeedList({
       seed: null,
       page: homePage,
-      onPageChange: onHomePageChange,
+      setPage: onHomePageChange,
+      turnPage: assert.fail,
       enabled: true,
       onRetry() {},
     });
@@ -705,7 +908,7 @@ test('HomeContent FeedList waits for fingerprint, resets page on filter change, 
   assert.deepEqual(homePageChanges, [1], 'a live filter change turns the list back to its first page');
   assert.equal(homeArgs.at(-1).page, 1);
   homeHooks.render(() =>
-    FeedList({ seed: null, page: 1, onPageChange: onHomePageChange, enabled: false, onRetry() {} }),
+    FeedList({ seed: null, page: 1, setPage: onHomePageChange, turnPage: assert.fail, enabled: false, onRetry() {} }),
   );
   assert.equal(homeArgs.at(-1), 'SKIP', 'a gallery waiting behind the forum reads nothing (R12-006)');
   homeHooks.dispose();

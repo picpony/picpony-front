@@ -1,4 +1,5 @@
 import { api, deadlineSignal, readObject, seg } from './http';
+import type { MediaControl } from '@/lib/mediaControl';
 import { ApiError, isAborted, toApiError } from './errors';
 import { catalogWrite } from './adminCatalogTools';
 import { readAnnouncementHistory } from './messages';
@@ -27,6 +28,7 @@ import {
   modeFields,
   cloudPayload,
   routePayload,
+  mediaControlPatch,
   relayFields,
   quotaFields,
   textTranslationPayload,
@@ -34,7 +36,10 @@ import {
   optionalCount,
   epochStamp,
   IMAGE_RETAIN_TURNS_DEFAULT,
-  normalizeCompactionStatus,
+  FormProblem,
+  autoTagProblem,
+  chatRoutingProblem,
+  normalizeBoundModelStatus,
   normalizeModelStatus,
   normalizeProviderType,
   normalizeStorageStatus,
@@ -50,8 +55,9 @@ import {
   type ThinkingLevel,
   type ModelStatus,
   type AssistantConfig,
-  type CompactionModelChoice,
-  type CompactionStatus,
+  type ChatRouting,
+  type ModelChoice,
+  type BoundModelStatus,
   type StorageStatus,
   type ProviderDraft,
   type ModelDraft,
@@ -217,8 +223,8 @@ export function deleteFeedback(token: string, targets: number[]) {
  * The site-wide API line, one stored row (`website_routing_policy`) that every browser applies
  * (`GET /routing-policy`), the APP's follow-website mode reads, and the relay's origin alert
  * switches to a third-party candidate and back. `GET /admin/api-route-policy` reads the API line
- * with its candidates and failover history; `PUT` answers what it stored and the row's new
- * `revision`.
+ * with its candidates and failover history, plus the independent media acceleration override.
+ * `PUT` answers what it stored and the row's new `revision`.
  */
 export interface RouteHistory {
   time: string;
@@ -227,6 +233,7 @@ export interface RouteHistory {
 }
 export interface SiteRoutes {
   api: Values;
+  media: MediaControl | null;
   revision: number;
   /** The third-party address in use (the first candidate, or the one the alert switched to). */
   currentUrl: string;
@@ -239,17 +246,23 @@ interface WireApiRoute {
   global_api_third_party_url: string;
   global_api_third_party_urls: string[];
   global_api_third_party_pass_api_key: boolean;
+  global_force_media_acceleration?: boolean;
+  media_control?: MediaControl | null;
   relay_origin_previous_policy: string | null;
   global_api_third_party_history: { time?: unknown; url?: unknown; reason?: unknown }[];
   revision: number;
 }
 export async function readSiteRoutes(token: string, signal?: AbortSignal): Promise<SiteRoutes> {
   const apiLine = await api<WireApiRoute>('GET', '/admin/api-route-policy', { token, signal, ...READ });
+  const media = apiLine.media_control ?? null;
   return {
+    media,
     api: {
       policy: apiLine.global_api_route_policy,
       third_party_urls: apiLine.global_api_third_party_urls.join('\n'),
       third_party_pass_api_key: apiLine.global_api_third_party_pass_api_key,
+      force_media_acceleration: apiLine.global_force_media_acceleration === true,
+      ...(media && { media_method: apiLine.global_force_media_acceleration ? (media.method ?? 'user') : 'worker' }),
     },
     revision: apiLine.revision,
     currentUrl: apiLine.global_api_third_party_url,
@@ -267,12 +280,14 @@ export async function readSiteRoutes(token: string, signal?: AbortSignal): Promi
 export interface SavedRoute extends Row {
   revision: number;
 }
-export const saveApiRoute = (token: string, values: Values) => {
+export const saveApiRoute = (token: string, values: Values, media?: MediaControl | null) => {
   const body = routePayload(values);
   return write<SavedRoute>(token, 'PUT', '/admin/api-route-policy', {
     policy: body.policy,
     third_party_urls: text(body.third_party_urls).split('\n').filter(Boolean),
     third_party_pass_api_key: body.third_party_pass_api_key,
+    force_media_acceleration: body.force_media_acceleration,
+    ...(media && { media_control: mediaControlPatch(media, values) }),
   });
 };
 
@@ -590,7 +605,13 @@ export interface AssistantHarnessConfig {
   compactionProviderName: string | null;
   compactionModel: string | null;
   compactionReady: boolean;
-  compactionStatus: CompactionStatus;
+  compactionStatus: BoundModelStatus;
+  autoTagModelId: string | null;
+  autoTagModelName: string | null;
+  autoTagProviderName: string | null;
+  autoTagModel: string | null;
+  autoTagReady: boolean;
+  autoTagStatus: BoundModelStatus;
   updatedAt: string | null;
 }
 
@@ -608,6 +629,12 @@ interface WireAssistantHarnessConfig {
   compaction_model: string | null;
   compaction_ready: boolean;
   compaction_status: string;
+  auto_tag_model_id: string | null;
+  auto_tag_model_name: string | null;
+  auto_tag_provider_name: string | null;
+  auto_tag_model: string | null;
+  auto_tag_ready: boolean;
+  auto_tag_status: string;
   updated_at: string | null;
 }
 
@@ -642,7 +669,13 @@ function assistantHarnessConfig(d: WireAssistantHarnessConfig): AssistantHarness
     compactionProviderName: typeof d.compaction_provider_name === 'string' ? d.compaction_provider_name : null,
     compactionModel: typeof d.compaction_model === 'string' ? d.compaction_model : null,
     compactionReady: d.compaction_ready === true,
-    compactionStatus: normalizeCompactionStatus(d.compaction_status),
+    compactionStatus: normalizeBoundModelStatus(d.compaction_status),
+    autoTagModelId: d.auto_tag_model_id ?? null,
+    autoTagModelName: d.auto_tag_model_name ?? null,
+    autoTagProviderName: d.auto_tag_provider_name ?? null,
+    autoTagModel: d.auto_tag_model ?? null,
+    autoTagReady: d.auto_tag_ready === true,
+    autoTagStatus: normalizeBoundModelStatus(d.auto_tag_status),
     updatedAt: typeof d.updated_at === 'string' ? d.updated_at : null,
   };
 }
@@ -658,7 +691,7 @@ export async function saveAssistantHarnessConfig(
   token: string,
   revision: number,
   values: Values,
-  models?: readonly CompactionModelChoice[],
+  models?: readonly ModelChoice[],
 ): Promise<AssistantHarnessConfig> {
   const saved = await write<WireAssistantHarnessConfig>(token, 'PUT', '/admin/assistant/harness-config', {
     expected_revision: revision,
@@ -897,8 +930,8 @@ function assistantModelOf(row: WireAssistantModel): AssistantModel {
     ...row,
     provider_type: providerType,
     thinking: normalizeThinking(providerType, row.thinking),
-    chat_enabled: row.chat_enabled !== false,
-    ready: status === 'ready',
+    chat_enabled: row.chat_enabled === true,
+    ready: row.ready === true && status === 'ready',
     status,
   };
 }
@@ -917,6 +950,45 @@ export async function readAssistantConfig(token: string, signal?: AbortSignal) {
   return assistantConfig(
     await api<WireAssistantConfig>('GET', '/admin/assistant/providers', { token, signal, ...READ }),
   );
+}
+
+/** Routing replaces the complete ordered route, not any model parameters. */
+export async function saveAssistantChatRoutingConfig(
+  token: string,
+  revision: number,
+  route: ChatRouting,
+  models: readonly ModelChoice[],
+) {
+  const problem = chatRoutingProblem(route, models);
+  if (problem) throw new FormProblem({ form: problem });
+  const { primary_model_id, fallback_model_ids } = route;
+  return catalogWrite(async () => {
+    const saved = await adminWrite<WireAssistantConfig>('PUT', '/admin/assistant/chat-routing-config', {
+      token,
+      json: { revision, primary_model_id, fallback_model_ids },
+    });
+    return assistantConfig(saved);
+  });
+}
+
+/** This endpoint returns only the harness projection, on the same revision as providers and routing. */
+export async function saveAssistantAutoTagConfig(
+  token: string,
+  revision: number,
+  modelId: string | null,
+  models: readonly ModelChoice[],
+) {
+  const problem = autoTagProblem(modelId, models);
+  if (problem) throw new FormProblem({ form: problem });
+  return catalogWrite(async () => {
+    const saved = await adminWrite<WireAssistantHarnessConfig>('PUT', '/admin/assistant/auto-tag-config', {
+      token,
+      json: { revision, auto_tag_model_id: modelId },
+    });
+    if (!Number.isSafeInteger(saved.revision) || typeof saved.auto_tag_status !== 'string')
+      throw new ApiError('invalid');
+    return assistantHarnessConfig(saved);
+  });
 }
 
 /**
@@ -980,10 +1052,12 @@ export async function readAssistantModels(token: string, signal?: AbortSignal) {
  * full unified snapshot, which replaces the read.
  */
 export async function saveAssistantModel(token: string, revision: number, draft: ModelDraft, modelId?: string) {
+  // Allowlist these fields even when a caller passes a full read-model DTO.
+  const { provider_id, name, model, timeout_ms, max_tokens, thinking, enabled } = draft;
   const json = {
     request_id: requestUuid(),
     expected_revision: revision,
-    config: draft,
+    config: { provider_id, name, model, timeout_ms, max_tokens, thinking, enabled },
   };
   const d = await catalogWrite(() =>
     api<{
@@ -997,7 +1071,7 @@ export async function saveAssistantModel(token: string, revision: number, draft:
   return { savedId: d.saved_id, config: assistantConfig(d.configuration) };
 }
 
-/** Soft-deletes one model; unbinds `compaction_model_id` cleanly and promotes the next ready chat model if primary. */
+/** Deletion unbinds compaction / auto-tagging and promotes a remaining chat model if needed. */
 export async function removeAssistantModel(token: string, revision: number, modelId: string) {
   return assistantConfig(
     await catalogWrite(() =>

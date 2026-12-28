@@ -17,6 +17,22 @@
  */
 import type { BlockFilters } from '@/lib/blockFilters';
 import { excludedTagsFrom, type QuerySettings } from '@/lib/searchQuery';
+import { isRatingTag } from '@/lib/tagCategories';
+import type { RestrictedDetail } from '@/lib/types/image';
+
+/** Which content setting could admit this picture? An incomplete row cannot establish safety. */
+export function detailRequirement(
+  tags: readonly string[] | undefined,
+  filters: BlockFilters,
+): RestrictedDetail['requiredFilter'] | null {
+  if (!Array.isArray(tags) || !tags.every((tag) => typeof tag === 'string') || !tags.some(isRatingTag)) {
+    return 'unrated';
+  }
+  const own = new Set(tags.map((tag) => tag.trim().toLowerCase()));
+  const matches = (tag: string) => own.has(tag.trim().toLowerCase());
+  if (!filters.safe.some(matches)) return null;
+  return filters.spoilers.some(matches) ? 'developer' : 'spoilers';
+}
 
 /** Whether a picture with `tags` is one the device's settings exclude. */
 export function isWithheldBy(

@@ -7,9 +7,10 @@ import Button from '@/components/Button';
 import Chip from '@/components/Chip';
 import SwapContent from '@/components/SwapContent';
 import NameFade from '@/components/subscriptions/NameFade';
-import { useTagNames } from '@/components/subscriptions/useTagNames';
+import { useTagLabels } from '@/components/subscriptions/useTagNames';
 import { ICON } from '@/lib/icons';
 import { useMounted } from '@/lib/overlay';
+import { tagChipColors } from '@/lib/tagCategories';
 import { useScrollFade } from '@/lib/useScrollFade';
 
 const EMPTY_TAGS: string[] = [];
@@ -177,7 +178,7 @@ function ConvertedTags({
   const rowRef = useRef<HTMLDivElement>(null);
   useScrollFade(rowRef);
   const mounted = useMounted();
-  const tagName = useTagNames(mounted ? tags : EMPTY_TAGS);
+  const { nameOf, categoryOf } = useTagLabels(mounted ? tags : EMPTY_TAGS);
   const kept = new Set(included.map((tag) => tag.toLowerCase()));
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -192,12 +193,13 @@ function ConvertedTags({
         className="scrollbar-hide scroll-fade-x -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5"
       >
         {tags.map((tag) => {
-          const cnName = mounted ? tagName(tag) : undefined;
+          const cnName = mounted ? nameOf(tag) : undefined;
           const display = cnName || tag;
           return (
             <Chip
               key={tag}
               variant="filter"
+              colors={tagChipColors(tag, categoryOf(tag))}
               selected={kept.has(tag.toLowerCase())}
               onClick={() => onToggle(tag)}
               title={cnName ? tag : undefined}

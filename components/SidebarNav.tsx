@@ -161,8 +161,11 @@ function NavItem({
      null warmer rather than being called conditionally — a hook cannot be. */
   const intent = useIntentPrefetch(
     useCallback(() => {
+      // The home pill restores its own view and page. A local gallery activation
+      // never navigates to the fixed `/` URL or needs its first-page recommendation.
+      if (current || (homeTab === 'gallery' && window.location.pathname === '/')) return;
       if (href) prefetchRoute(href);
-    }, [href]),
+    }, [current, href, homeTab]),
   );
 
   const mark = active && activeIcon ? activeIcon : icon;
@@ -281,7 +284,7 @@ function NavItem({
         {...handlers}
         data-ripple
         aria-label={compact ? description : undefined}
-        aria-current={active ? 'page' : undefined}
+        aria-current={current ? 'page' : active ? 'location' : undefined}
         className={className}
       >
         {content}
@@ -327,6 +330,9 @@ const SidebarNav = memo(function SidebarNav({
   const showHomeFilter = isSidebarFilterVisible({ onHome, forumTab, expanded, compact });
   /* A thread belongs to 论坛: the destination stays lit while you read one. */
   const inThread = backgroundPathname.startsWith('/forum/') && backgroundPathname !== '/forum/create';
+  const inSubscriptions = backgroundPathname === '/subscriptions' || backgroundPathname.startsWith('/subscriptions/');
+  const inFavorites = backgroundPathname === '/favorites' || backgroundPathname.startsWith('/favorites/folder/');
+  const inTasks = backgroundPathname === '/tasks' || backgroundPathname === '/tasks/coins';
   const staff = isStaff(user?.role);
   /* 标签订阅's count: the new pictures across the account's subscriptions (the original's badge). */
   const subscriptionUpdates = useSubscriptionUpdates();
@@ -399,17 +405,18 @@ const SidebarNav = memo(function SidebarNav({
             <Section label="我的">
               <NavItem
                 href="/favorites"
-                icon={<FavoritesGlyph filled={backgroundPathname === '/favorites'} size={ICON.standard} />}
+                icon={<FavoritesGlyph filled={inFavorites} size={ICON.standard} />}
                 label="我的收藏"
-                active={backgroundPathname === '/favorites'}
+                active={inFavorites}
+                current={backgroundPathname === '/favorites'}
                 onClick={onNavigate}
                 onReselect={onReselect}
               />
               <NavItem
                 href="/subscriptions"
-                icon={<SubscriptionsGlyph filled={backgroundPathname === '/subscriptions'} size={ICON.standard} />}
+                icon={<SubscriptionsGlyph filled={inSubscriptions} size={ICON.standard} />}
                 label="标签订阅"
-                active={backgroundPathname === '/subscriptions' || backgroundPathname.startsWith('/subscriptions/')}
+                active={inSubscriptions}
                 current={backgroundPathname === '/subscriptions'}
                 badge={subscriptionUpdates}
                 badgeLabel={`${subscriptionUpdates} 张新图片`}
@@ -435,9 +442,10 @@ const SidebarNav = memo(function SidebarNav({
               />
               <NavItem
                 href="/tasks"
-                icon={<TasksGlyph filled={backgroundPathname === '/tasks'} size={ICON.standard} />}
+                icon={<TasksGlyph filled={inTasks} size={ICON.standard} />}
                 label="任务"
-                active={backgroundPathname === '/tasks'}
+                active={inTasks}
+                current={backgroundPathname === '/tasks'}
                 onClick={onNavigate}
                 onReselect={onReselect}
               />

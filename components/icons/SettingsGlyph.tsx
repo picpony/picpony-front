@@ -1,14 +1,8 @@
 'use client';
 
-import { useEffect, useId, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
-import { clamp01 } from '@/lib/utils';
-import { launchedEase, launchFor } from './launchedSpring';
+import { useId, useRef } from 'react';
 import { SvgIcon, type IconProps } from './SvgIcon';
-import { useGlyphTrigger } from './rowGlyph';
-import { useSolidStyle } from './useSolidStyle';
+import { outsideCircle, useRadialGlyph } from './useRadialGlyph';
 
 /**
  * Material's `settings`, as the two styles the row asks for: the outlined gear, which draws its own
@@ -23,21 +17,11 @@ const SOLID =
 /** The gear's own centre: what it turns about, and where the fill opens from. */
 const CENTRE = { x: 12, y: 12 };
 
-/** One full turn, in degrees, clockwise. */
-const TURN = 360;
-
 /** The fill's circle: it opens from the hub and reaches the whole gear from there. */
 const FILL = { x: 12, y: 12, radius: 11 };
 
-/** What the fill has not reached, as an even-odd path: the whole box minus the fill's circle. */
-function restPath(radius: number) {
-  const r = radius.toFixed(3);
-  const span = (radius * 2).toFixed(3);
-  return `M0 0h24v24H0zM${(FILL.x - radius).toFixed(3)} ${FILL.y}a${r} ${r} 0 1 0 ${span} 0a${r} ${r} 0 1 0 -${span} 0z`;
-}
-
 /**
- * The drawer's 设置 glyph. The row's arrival turns the gear a full circle on `slowSpatial`, launched
+ * The drawer's 设置 glyph. The row's arrival advances the gear two teeth on `slowSpatial`, launched
  * at the rate where that spring stops accelerating — the same turn the history ring makes, so the
  * two glyphs keep one clock — and while it turns the hub fills: a circle opens from the middle of the
  * gear and spreads on `defaultSpatial` until the glyph is the solid one.
@@ -50,112 +34,12 @@ function restPath(radius: number) {
  */
 export function SettingsGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
   const gear = useRef<SVGGElement>(null);
-  const outlined = useRef<SVGGElement>(null);
-  const solidLayer = useRef<SVGGElement>(null);
-  const spread = useRef<SVGCircleElement>(null);
-  const rest = useRef<SVGPathElement>(null);
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const filling = useRef(false);
-  const strikeRef = useRef<() => void>(() => {});
-  const { solid, solidNow, wanted, begin, markSolid, settle } = useSolidStyle(filled, outlined, solidLayer, (open) =>
-    rest.current?.setAttribute('d', restPath(open ? 0 : FILL.radius)),
-  );
-  useGlyphTrigger(strikeRef, gear);
-
-  useEffect(() => {
-    const gearNode = gear.current;
-    const spreadNode = spread.current;
-    const restNode = rest.current;
-    if (!gearNode || !spreadNode || !restNode) return;
-
-    let frame = 0;
-    let struckAt = 0;
-    let turnMs = 0;
-    let fillMs = 0;
-    let turn: (progress: number) => number = (progress) => progress;
-    let fill: (progress: number) => number = (progress) => progress;
-    /* The angle the gesture started from, the one it ends on, and the last one written. */
-    let from = 0;
-    let to = 0;
-    let angle = 0;
-    /* How far the fill has spread, and where this gesture started. */
-    let spreadNow = 0;
-    let spreadFrom = 0;
-
-    const write = () => {
-      gearNode.setAttribute('transform', `rotate(${angle.toFixed(3)} ${CENTRE.x} ${CENTRE.y})`);
-      const radius = FILL.radius * spreadNow;
-      spreadNode.setAttribute('r', radius.toFixed(3));
-      restNode.setAttribute('d', restPath(radius));
-    };
-
-    const tick = (now: number) => {
-      frame = 0;
-      const elapsed = now - struckAt;
-      let running = false;
-      if (elapsed < turnMs) {
-        angle = from + (to - from) * turn(clamp01(elapsed / turnMs));
-        running = true;
-      } else {
-        angle = to;
-      }
-      if (elapsed < fillMs) {
-        spreadNow = spreadFrom + (1 - spreadFrom) * fill(clamp01(elapsed / fillMs));
-        running = true;
-      } else {
-        spreadNow = 1;
-        if (filling.current) {
-          filling.current = false;
-          markSolid();
-        }
-      }
-      if (running) {
-        write();
-        frame = requestAnimationFrame(tick);
-        return;
-      }
-      /* Everything is over: the gear is back on a whole turn, which is the pose the markup draws,
-         and the row's state — which may have changed while the gesture ran — decides whether the
-         solid stays. A solid the row has left fades out rather than cutting. */
-      filling.current = false;
-      angle = 0;
-      spreadNow = wanted.current || spreadNow >= 1 ? 1 : 0;
-      write();
-      settle();
-    };
-
-    const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      begin();
-      const shape = SHAPE_SPEC[shapeFor('slowSpatial', 'feedback')];
-      turn = launchedEase(shape, launchFor(shape));
-      turnMs = scaledMs(SPRING_MS.slowSpatial, 'feedback');
-      fill = springEase(SHAPE_SPEC[shapeFor('defaultSpatial', 'feedback')]);
-      fillMs = scaledMs(SPRING_MS.defaultSpatial, 'feedback');
-      /* An idle glyph is whatever its markup shows — the row may have changed style since the last
-         gesture — so the cached pose is only trusted while a gesture is still running. */
-      if (!frame) {
-        angle = 0;
-        spreadNow = solidNow.current ? 1 : 0;
-      }
-      from = angle;
-      /* A full turn from wherever the gear is, ending on a pose it rests at — a press that lands
-         mid-turn carries on round instead of snapping back. */
-      to = Math.ceil(from / TURN) * TURN + TURN;
-      spreadFrom = spreadNow;
-      if (spreadNow < 1) filling.current = true;
-      struckAt = performance.now();
-      if (!frame) frame = requestAnimationFrame(tick);
-    };
-
-    strikeRef.current = strike;
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [begin, markSolid, settle, solidNow, wanted]);
-
-  const radius = solid ? FILL.radius : 0;
+  const { outlined, solidLayer, spread, rest, radius } = useRadialGlyph(filled, FILL, 'defaultSpatial', {
+    center: CENTRE,
+    degrees: 120,
+    mark: gear,
+  });
 
   return (
     <SvgIcon {...props}>
@@ -164,7 +48,7 @@ export function SettingsGlyph({ filled = false, ...props }: IconProps & { filled
           <circle ref={spread} cx={FILL.x} cy={FILL.y} r={radius} />
         </clipPath>
         <clipPath id={`settings-glyph-rest-${id}`}>
-          <path ref={rest} clipRule="evenodd" d={restPath(radius)} />
+          <path ref={rest} clipRule="evenodd" d={outsideCircle(FILL, radius)} />
         </clipPath>
       </defs>
       <g ref={gear}>

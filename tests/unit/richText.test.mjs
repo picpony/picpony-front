@@ -6,12 +6,160 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
+import { flush } from '../helpers/env.mjs';
+import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('richText.test');
 
 const bb = await import('@/lib/bbcode.ts');
 const { remarkHardBreaks } = await import('@/lib/markdownBreaks.ts');
 const { inAppHref, isAppPath, isInternalHref } = await import('@/lib/richTextLinks.ts');
+
+test('picture comments use their source format even where the syntax resembles the other renderer', () => {
+  const hooks = createReactHarness();
+  const { testComponent: CommentRow } = loadTsModule('components/CommentSection.tsx', {
+    expose: 'CommentRow',
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      '@/components/RichTextRenderer': { default: 'RichTextRenderer' },
+      '@/lib/format': { formatDateTime: String, formatDate: String },
+      '@/lib/derpiMarkup': { derpiMarkdown: String, plainTextOf: String },
+      '@/lib/translation': { useTextTranslation: () => ({ translation: null }) },
+      '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+    },
+  });
+  const format = (source, body) => {
+    const row = CommentRow({ comment: { source, body, username: 'author', id: 1 }, now: null });
+    return findElement(row, (el) => el.type === 'RichTextRenderer').props.format;
+  };
+  assert.equal(format('picpony', '1. 首先'), 'bbcode');
+  assert.equal(format('trixiebooru', '`[b]`'), 'markdown');
+});
+
+test('an image comment cannot send a partial draft, and late upload cleanup stays with its picture', () => {
+  const hooks = createReactHarness();
+  const posted = [];
+  const { default: CommentComposer } = loadTsModule('components/CommentComposer.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      '@/components/AuthModal': { useAuthModal: () => ({}) },
+      '@/lib/hooks': { useSession: () => ({ token: 'T' }), readToken: () => 'T' },
+      '@/lib/imageComments': { readCommentDraft: () => '文字草稿', replyReference: () => null },
+      '@/lib/derpiMarkup': { plainTextOf: String },
+      '@/lib/api/picpony': { postComment: (...args) => posted.push(args), requestId: () => 'test' },
+      '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+    },
+  });
+  const render = (imageId) => {
+    const tree = hooks.render(() => CommentComposer({ imageId, replyTo: { username: 'user', body: 'original' } }));
+    return {
+      upload: findElement(tree, (node) => node.type === 'DynamicComponent').props.onUploadingChange,
+      collapse: findElement(tree, (node) => node.props?.children === '收起').props,
+      send: findElement(tree, (node) => node.props?.children === '发送回复').props,
+    };
+  };
+  const first = render(1);
+  first.upload(true);
+  const busy = render(1);
+  assert.equal(busy.send.loading, true);
+  assert.equal(busy.collapse.disabled, true);
+  busy.send.onClick();
+  assert.deepEqual(posted, []);
+  const second = render(2);
+  assert.equal(second.send.loading, false);
+  second.upload(true);
+  first.upload(false);
+  assert.equal(render(2).send.loading, true);
+  second.upload(false);
+  assert.equal(render(2).send.loading, false);
+  assert.equal(render(2).collapse.disabled, false);
+  hooks.dispose();
+});
+
+test('rich text holds upload busy through the last image insertion and releases it on disposal', async () => {
+  const hooks = createReactHarness();
+  const previews = new Map();
+  const events = [];
+  let token = 'uploader';
+  const editor = {
+    getHTML: () => '',
+    view: {
+      dom: Object.assign(new EventTarget(), { setAttribute() {}, removeAttribute() {}, classList: { toggle() {} } }),
+    },
+    setEditable() {},
+    on() {},
+    off() {},
+    chain() {
+      return this;
+    },
+    focus() {
+      return this;
+    },
+    setImage({ src }) {
+      events.push(src);
+      return this;
+    },
+    run() {
+      return true;
+    },
+  };
+  const { default: Editor } = loadTsModule('components/RichTextEditor.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      react: { ...hooks.react, useImperativeHandle() {} },
+      '@tiptap/react': { useEditor: () => editor },
+      '@/lib/hooks': { readToken: () => token },
+      '@/lib/bbcode': { htmlToBBCode: (value) => value },
+      '@/components/richTextExtensions': { richTextExtensions: () => [] },
+      '@/components/RichTextEditorShell': { EDITOR_MIN_HEIGHT: { default: [300, 300] } },
+      '@/lib/forumImages': { uploadForumPicture: async (_, file) => ({ ok: true, path: file.name }) },
+      '@/lib/mediaPreview': {
+        storedMediaText: (value) => value,
+        mediaPreview: (_, path) => new Promise((resolve) => previews.set(path, resolve)),
+      },
+    },
+  });
+  const tree = hooks.render(() =>
+    Editor({
+      value: '',
+      onChange() {},
+      onUploadingChange: (busy) => events.push(busy),
+      onUploaded: (path) => events.push(path),
+    }),
+  );
+  await hooks.effects();
+  const input = findElement(tree, (el) => el.props?.type === 'file');
+  const pick = (name) => input.props.onChange({ target: { files: [{ name }] } });
+  pick('a');
+  pick('b');
+  await flush();
+  assert.deepEqual(events, [true], 'neither upload has reached the document');
+  previews.get('b')('blob:b');
+  await flush();
+  assert.deepEqual(events, [true, 'blob:b', 'b']);
+  previews.get('a')('blob:a');
+  await flush();
+  assert.deepEqual(events, [true, 'blob:b', 'b', 'blob:a', 'a', false]);
+
+  events.length = 0;
+  pick('old-session');
+  await flush();
+  token = 'other';
+  previews.get('old-session')('blob:old');
+  await flush();
+  assert.deepEqual(events, [true, false], 'a late preview must not enter another account’s draft');
+
+  events.length = 0;
+  pick('unmounted');
+  await flush();
+  hooks.dispose();
+  previews.get('unmounted')('blob:unmounted');
+  await flush();
+  assert.deepEqual(events, [true, false], 'cleanup releases once and blocks the late insertion');
+});
 
 test('an empty paragraph is dropped, the text around it kept (R6-050)', () => {
   assert.equal(bb.bbcodeToSafeHtml('[div][p][br][/p]\n[p]after[/p]\n[/div]'), '<div><p>after</p></div>');

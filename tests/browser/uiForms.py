@@ -48,6 +48,10 @@ def run(origin):
             assert 'Fixture validation error' in area.evaluate(
                 "el=>document.getElementById(el.getAttribute('aria-describedby')).textContent"
             )
+            invalid = page.get_by_role('combobox', name='Form selection')
+            expect(invalid).to_have_attribute('aria-invalid', 'true')
+            expect(invalid).to_have_accessible_description('Please choose a model')
+            expect(page.get_by_role('combobox', name='Duplicate names')).to_have_text('B · Daily')
             assert page.get_by_role('progressbar', name='Unknown progress').get_attribute('aria-valuenow') is None
             expect(page.get_by_role('progressbar', name='Bounded progress')).to_have_attribute('aria-valuenow', '100')
 
@@ -78,7 +82,9 @@ def run(origin):
                 dialog.locator('#auth-login-f1').fill(name)
                 dialog.locator('#auth-login-f2').fill('Password123')
                 dialog.get_by_role('button', name='登录', exact=True).click()
-                page.get_by_role('button', name='Pass captcha').click()
+                challenge = page.get_by_role('button', name='Pass captcha')
+                expect(challenge).to_have_attribute('data-mode', 'auto')
+                challenge.click()
                 return dialog
 
             def response(index, token):
@@ -93,6 +99,9 @@ def run(origin):
             page.evaluate("window.auth.openAuth('login')")
             login = page.get_by_role('dialog', name='登录', exact=True)
             expect(login).to_be_visible()
+            expect(login.get_by_role('checkbox')).to_have_count(0)
+            expect(login.locator('input[autocomplete=one-time-code]')).to_have_count(0)
+            expect(login.get_by_role('button', name='忘记密码？', exact=True)).to_be_visible()
             expect(page.locator('[data-auth-artwork]')).to_have_count(0)
             assert page.evaluate('window.authArtworkMounts') == 0
             login.locator('#auth-login-f1').fill('Preserved through resize')
@@ -212,6 +221,17 @@ def run(origin):
             page.evaluate('void window.askConfirm();void window.askPrompt()')
             page.evaluate('window.hideQuestions()')
             page.wait_for_function('window.confirmResult===false&&window.promptResult===null')
+            # Only the original submit may request automatic verification. A refused proof
+            # reopens an ordinary slider; it cannot trigger a background login loop.
+            before = page.evaluate('window.requests.length')
+            open_login('Returning')
+            page.wait_for_function("n=>window.requests.length===n+1", arg=before)
+            page.evaluate('window.requests.at(-1).reject({kind:"http",status:400,code:"CAPTCHA_REQUIRED"})')
+            challenge = page.get_by_role('button', name='Pass captcha')
+            expect(challenge).to_have_attribute('data-mode', 'slider')
+            assert page.evaluate('window.requests.length') == before + 1
+            page.evaluate('window.auth.closeAuth()')
+
             assert not errors, errors
             print(
                 json.dumps(
@@ -220,6 +240,8 @@ def run(origin):
                         'checks': [
                             'auth-stable-actions',
                             'auth-artwork-visibility',
+                            'auth-no-device-prompt',
+                            'auth-refused-proof-requires-slider',
                             'auth-close',
                             'auth-focus-after-reopen',
                             'auth-replacement',

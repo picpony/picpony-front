@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { showToast, type ToastType } from '@/components/Toast';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -9,7 +9,7 @@ import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders } from '@/lib/resources';
 import { apiErrorMessage, isAborted, isRetryable } from '@/lib/api/errors';
 import type { TransferMode } from '@/lib/api/favorites';
-import { shareThumbUrl } from '@/lib/api/messages';
+import { imageShareTarget } from '@/lib/api/messages';
 import { downloadOriginal } from '@/lib/download';
 import { favoritesHref, settled, transferSummary } from '@/lib/favorites';
 import {
@@ -26,7 +26,7 @@ import { readToken } from '@/lib/hooks';
 import { originalMediaSource } from '@/lib/mediaSize';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import type { PonyImage } from '@/lib/types/image';
-import ProgressDialog, { completeProgress, progressLanding, runSummary, type ProgressState } from './ProgressDialog';
+import ProgressDialog, { runSummary, useProgressRun } from './ProgressDialog';
 import { TransferDialog } from './FolderDialogs';
 
 /**
@@ -149,49 +149,7 @@ export function usePictureBatch({
   const folders = folderRead.data?.folders ?? [];
   const { confirm, confirmDialog } = useConfirm();
   const { share, shareDialog } = useShareToContact();
-  const [progress, setProgress] = useState<ProgressState | null>(null);
-  const [busy, setBusy] = useState(false);
-  const run = useRef<AbortController | null>(null);
-  const running = useRef(false);
-  useEffect(
-    () => () => {
-      run.current?.abort();
-    },
-    [],
-  );
-
-  /** Claims the run, or `null` when one is already going. */
-  const begin = (title: string, detail: string, total: number, show: boolean) => {
-    if (running.current) return null;
-    running.current = true;
-    const controller = new AbortController();
-    run.current = controller;
-    setBusy(true);
-    if (show) setProgress({ title, detail, done: 0, total });
-    return controller;
-  };
-  const step =
-    (detail: string): Progress =>
-    (done, total) =>
-      setProgress((current) => (current ? { ...current, detail, done, total } : current));
-  /**
-   * Ends the run. One that went through every step with its dialog up (`summary`, what it did)
-   * fills the meter, says what it did, and lets the meter land first; `null` closes at once.
-   */
-  const end = async (controller: AbortController, summary: string | null) => {
-    if (summary !== null && !controller.signal.aborted) {
-      setProgress(completeProgress(summary));
-      await progressLanding();
-    }
-    if (run.current === controller) run.current = null;
-    running.current = false;
-    setBusy(false);
-    setProgress(null);
-  };
-  const stop = () => {
-    run.current?.abort();
-    setProgress((current) => (current ? { ...current, stopping: true } : current));
-  };
+  const { progress, busy, run, begin, step, stop, end } = useProgressRun();
 
   const confirmTransfer = async (targetIds: number[]): Promise<boolean> => {
     if (!transfer || source.kind === 'shared-privacy') return false;
@@ -221,7 +179,7 @@ export function usePictureBatch({
   };
 
   const remove = async (images: PonyImage[]) => {
-    if (running.current || images.length === 0 || source.kind === 'shared-privacy') return;
+    if (run.current || images.length === 0 || source.kind === 'shared-privacy') return;
     const single = images.length === 1;
     const where = source.kind === 'folder' ? '收藏夹' : '隐私空间';
     if (!single) {
@@ -237,7 +195,7 @@ export function usePictureBatch({
     }
     const controller = begin(`正在移出${where}`, '正在移出', images.length, !single);
     if (!controller) return;
-    const outcome = await settled(runRemoval(token, source, images, controller.signal, step('正在移出')));
+    const outcome = await settled(runRemoval(token, source, images, controller.signal, step));
     await end(
       controller,
       !single && outcome.ok ? runSummary('已移出', outcome.value.left.length, outcome.value.failed.length) : null,
@@ -267,7 +225,7 @@ export function usePictureBatch({
   };
 
   const toPrivacy = async (images: PonyImage[]) => {
-    if (running.current || images.length === 0 || source.kind !== 'folder') return;
+    if (run.current || images.length === 0 || source.kind !== 'folder') return;
     const ok = await confirm({
       title: '确认移入隐私空间',
       message: `确定要将已选的 ${images.length} 张图片移入隐私空间吗？移入后将从收藏夹移除。`,
@@ -277,9 +235,7 @@ export function usePictureBatch({
     const several = images.length > 1;
     const controller = begin('正在移入隐私空间', '正在移入', images.length, several);
     if (!controller) return;
-    const outcome = await settled(
-      moveToPrivacy(token, images, { signal: controller.signal, onProgress: step('正在移入') }),
-    );
+    const outcome = await settled(moveToPrivacy(token, images, { signal: controller.signal, onProgress: step }));
     await end(
       controller,
       several && outcome.ok ? runSummary('已移入', outcome.value.succeeded.length, outcome.value.failed.length) : null,
@@ -317,13 +273,22 @@ export function usePictureBatch({
   };
 
   const download = async (images: PonyImage[]) => {
-    if (running.current || images.length === 0) return;
+    if (run.current || images.length === 0) return;
     if (images.length === 1) {
       const image = images[0];
       const controller = begin('正在下载', '正在下载', 1, false);
       if (!controller) return;
       const outcome = await settled(
-        downloadOriginal({ id: image.id, url: originalMediaSource(image), format: image.format }, controller.signal),
+        downloadOriginal(
+          {
+            id: image.id,
+            url: originalMediaSource(image),
+            format: image.format,
+            size: image.size,
+            sha512_hash: image.sha512_hash,
+          },
+          controller.signal,
+        ),
       );
       await end(controller, null);
       if (readToken() !== token || controller.signal.aborted) return;
@@ -333,12 +298,11 @@ export function usePictureBatch({
     }
     const controller = begin('正在打包下载', '正在下载', images.length, true);
     if (!controller) return;
-    const progressed = step('正在下载');
     const stamp = Date.now();
     const outcome = await settled(
       packArchives(images, {
         signal: controller.signal,
-        onProgress: (done, _failed, total) => progressed(done, total),
+        onProgress: (done, _failed, total) => step(done, total),
         /* Each archive is saved as soon as it is packed and let go, so a whole space never sits in
            memory at once (G3-013). */
         onArchive: (archive, part, parts) => {
@@ -368,15 +332,14 @@ export function usePictureBatch({
     }
   };
 
-  const shareOne = (image: PonyImage) =>
-    share({ kind: 'image', imageId: image.id, thumbUrl: shareThumbUrl(image.representations) });
+  const shareOne = (image: PonyImage) => share(imageShareTarget(image));
 
   const targets = source.kind === 'folder' ? folders.filter((folder) => folder.id !== source.folderId) : folders;
 
   return {
     busy,
     openTransfer: (mode: TransferMode, images: PonyImage[]) => {
-      if (!running.current && images.length > 0 && source.kind !== 'shared-privacy') setTransfer({ mode, images });
+      if (!run.current && images.length > 0 && source.kind !== 'shared-privacy') setTransfer({ mode, images });
     },
     remove,
     toPrivacy,

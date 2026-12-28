@@ -42,7 +42,7 @@ Springs settle at 1/512 of their travel. Do not shorten that tail with a call-si
 2. Use spatial for movement, effects for colour/opacity and corner morphs. Use `layout` when bounds follow layout.
 3. Otherwise choose fast/default/slow by control, partial-screen surface or full-screen surface.
 4. Split arriving transform and opacity tracks with `surfaceArrival`.
-5. Anchored surfaces keep their spatial scale spring on exit. Sheets, side panels and modal drawers leave on `fastEffects`; their scrims retain the assigned effects role.
+5. Command menus and tooltips keep their spatial scale spring on exit. Attached lists use the menu’s `fastSpatial` entrance and `defaultEffects` on exit, inheriting the interrupted speed. The moving edge, chevron, adjoining corners and option group share the same spring sample, not the same displacement. Reduced motion keeps only the overlay fade. Sheets, side panels and modal drawers leave on `fastEffects`; their scrims retain the assigned effects role.
 6. Use `HANDOFF_MS` for a follower waiting on the leading surface. Do not invent a delay.
 
 A screen-edge surface keeps its spatial spring and an `edge-skirt-*` for overshoot; it is not a layout follower.
@@ -65,7 +65,7 @@ A `Collapse` marked `data-collapse-enter` uses `@starting-style` as progressive 
 
 | Axis | Choices | Effect |
 | --- | --- | --- |
-| Motion | `off` / `reduced` / `standard` / `custom` | Kind of motion |
+| Motion | `system` / `off` / `reduced` / `standard` / `custom` | System preference or explicit mode |
 | Speed | `fast` / `default` / `slow` / `custom` | Clock scale: 0.7 / 1 / 1.4 |
 | Entrance | `blocking` / `non-blocking` / `off` | Unrequested entrances and splash behaviour |
 
@@ -75,16 +75,18 @@ Use `motionTier(category)`, `motionScale(category)` and their hooks. Pass the sa
 
 - Keep unscaled CSS base durations. A disabled feedback category must not disable other categories through a shared multiplier.
 - GSAP's global clock carries feedback speed; category ratios apply once.
-- `data-motion-spring="overlay"` scopes surface timing without changing its child controls.
+- Set `data-motion-spring` on the moving element: `overlay` for surfaces, `tabs` for selection ink, `list` for placement and batch bars. A surface must not retime feedback on its child controls.
 - Built CSS durations use the appropriate motion scale, except documented indeterminate indicators and third-party stylesheets.
-- System reduced motion resolves to `reduced`. App-specific settings take precedence over the media query.
+- `跟随系统` displays the resolved tier and observes system preference changes. The other options select explicit modes and take precedence over the media query. The stored setting, not the resolved tier, is the selected option.
 - `no-motion:` is the off-tier variant; do not substitute Tailwind's media-query-only `motion-reduce:`.
 
 ### Reduced and off behaviour
 
 Reduced motion keeps fades, short travel, state layers, ripple and indicators. It removes Hero/container flights, full-window travel, stagger, overshoot, decorative loops and all Lottie playback; a navigation glyph's own gesture — a drawer row's arrival drum or the app bar's strike — goes whole as well, so `glyphMotion()` is false at both 减弱 and 关闭 and the glyph takes its row's style without moving. On `/about` (`logoNonParallel.json`) and in `AuthModal` (`login.json`), the Lottie illustration renders statically on its last frame without playback when ambient motion is below `standard` (and on `/about` when entrance motion is off); other Lottie call sites keep their static fallbacks.
 
-Use `TRAVEL_PX.small` / `--motion-travel-small` for the shared 8 px reduced travel. Standard entrance travel uses `TRAVEL_PX.standard`. Reduced spatial springs retain their duration but use the critically damped shape. Skeleton shimmer slows calmly (1.5× cadence) under reduced motion and pauses inside concealed tab panes, `inert` overlays and `hidden` subtrees.
+Use `TRAVEL_PX.small` / `--motion-travel-small` for the shared 8 px reduced travel. Standard entrance travel uses `TRAVEL_PX.standard`. Reduced spatial springs retain their duration but use the critically damped shape. Skeleton shimmer slows to 1.5× its normal period under reduced motion.
+
+Pause loading loops in concealed tab panes, `inert` or `hidden` subtrees, galleries covered by image detail (`data-scroll-hidden`) and detail surfaces in flight. This includes the CSS-only indicators below. The shared morph clock paints only active indicators and stops when none remain.
 
 The off tier removes transitions but preserves:
 

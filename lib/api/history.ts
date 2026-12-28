@@ -1,4 +1,5 @@
 import { parseBackendTime } from '@/lib/format';
+import { stillThumbnail } from '@/lib/mediaSize';
 import { randomId } from '@/lib/utils';
 import { ApiError } from './errors';
 import { api, seg } from './http';
@@ -22,7 +23,7 @@ import { api, seg } from './http';
 /** One row: the picture, and when it was last opened. */
 export interface HistoryEntry {
   id: number;
-  /** The thumbnail the viewer stored when it opened the picture; `FadeInImage` puts it on the line. */
+  /** Legacy thumbnail retained for undo only. The list renders verified records, never this URL. */
   previewUrl: string | null;
   uploader: string | null;
   /** ISO 8601 with `Z`, or `null` when the row carries no readable time. */
@@ -54,7 +55,7 @@ export interface HistoryRow {
 export function historyEntryOf(row: HistoryRow): HistoryEntry {
   return {
     id: row.image_id,
-    previewUrl: row.preview_url || null,
+    previewUrl: stillThumbnail(row.preview_url) || null,
     uploader: row.uploader || null,
     viewedAt: utcStamp(row.viewed_at),
   };

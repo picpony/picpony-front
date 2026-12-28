@@ -1,15 +1,6 @@
 'use client';
 
-import {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type ReactNode,
-} from 'react';
+import { forwardRef, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { MdAdd, MdSearch } from 'react-icons/md';
 import IconButton from '@/components/IconButton';
 import { Input } from '@/components/Input';
@@ -21,11 +12,8 @@ import { SKIP, useResource } from '@/lib/resource';
 import { tagSuggestions } from '@/lib/resources';
 import { tagCategory, tagCategoryDot } from '@/lib/tagCategories';
 import { lookupTerm, splitTags } from '@/lib/tagInput';
-import { useCombobox } from '@/lib/useCombobox';
+import { useCombobox, useSuggestionQuery } from '@/lib/useCombobox';
 import { cn } from '@/lib/utils';
-
-/** Long enough that a word typed at speed asks once, short enough to feel immediate. */
-const LOOKUP_DEBOUNCE_MS = 300;
 
 /** The ordinary autocomplete row, at 56dp: each one is a name over its English tag. */
 const ROW = suggestionRow({ variant: 'menu', lines: 2 });
@@ -36,6 +24,15 @@ export interface TagComboFieldHandle {
   focus: () => void;
 }
 
+/** Keep suggestion colours in the form, not in the tag strings saved to the server. */
+export function usePickedTagCategories() {
+  const [categories, setCategories] = useState<Record<string, string>>({});
+  const remember = (tag: string, category: string) => {
+    if (category) setCategories((current) => ({ ...current, [tag]: category }));
+  };
+  return { categories, remember };
+}
+
 interface TagComboFieldProps {
   label: string;
   placeholder?: string;
@@ -43,6 +40,7 @@ interface TagComboFieldProps {
   chosen: ReadonlySet<string>;
   /** One or more tags to add — a pick, or the typed text (a comma separates tags). */
   onAdd: (tags: string[]) => void;
+  onPickCategory: (tag: string, category: string) => void;
   disabled?: boolean;
   /** The list's own complaint (full, a duplicate), shown under the field. */
   error?: ReactNode;
@@ -64,17 +62,15 @@ interface TagComboFieldProps {
  * a name nothing is tagged with.
  */
 const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(function TagComboField(
-  { label, placeholder = '输入标签，回车添加', chosen, onAdd, disabled = false, error, helper },
+  { label, placeholder = '输入标签，回车添加', chosen, onAdd, onPickCategory, disabled = false, error, helper },
   ref,
 ) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
-  const [keyword, setKeyword] = useState('');
+  const { keyword, lookup, cancel } = useSuggestionQuery();
   const [listOpen, setListOpen] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
 
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
 
@@ -87,20 +83,14 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
   );
 
   const lookUp = (value: string) => {
-    clearTimeout(timer.current);
     const term = lookupTerm(value);
-    if (!term) {
-      setKeyword('');
-      return;
-    }
-    setListOpen(true);
-    timer.current = setTimeout(() => setKeyword(term), LOOKUP_DEBOUNCE_MS);
+    lookup(term);
+    if (term) setListOpen(true);
   };
 
   const reset = () => {
-    clearTimeout(timer.current);
     setText('');
-    setKeyword('');
+    lookup('');
     setListOpen(false);
   };
 
@@ -117,7 +107,10 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
   };
 
   const box = useCombobox({
+    completeOnTab: true,
     options,
+    getOptionKey: (tag) => tag.en.toLowerCase(),
+    disabled,
     open: listOpen,
     onOpenChange: setListOpen,
     onSelect: (tag) => {
@@ -126,11 +119,14 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
       const earlier = splitTags(text)
         .slice(0, -1)
         .filter((typed) => !HAN.test(typed));
-      onAdd([...earlier, tag.en.toLowerCase()]);
+      const name = tag.en.toLowerCase();
+      onPickCategory(name, tag.category);
+      onAdd([...earlier, name]);
       reset();
       setHint(null);
     },
     onEnterWithoutActive: addTyped,
+    onCompositionStart: cancel,
     onCompositionEnd: (committed) => lookUp(committed),
     resetKey: keyword,
   });
@@ -144,45 +140,45 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
 
   return (
     <div>
-      <div ref={wrapRef}>
-        <Input
-          ref={inputRef}
-          type="text"
-          label={label}
-          icon={<MdSearch size={ICON.standard} />}
-          value={text}
-          onChange={handleChange}
-          placeholder={placeholder}
-          disabled={disabled}
-          error={hint ?? error}
-          helper={helper}
-          /* A tag is a name, not prose: no capitalising, no correction, no form history laid
+      <Input
+        shellRef={wrapRef}
+        ref={inputRef}
+        type="text"
+        label={label}
+        icon={<MdSearch size={ICON.standard} />}
+        value={text}
+        onChange={handleChange}
+        placeholder={placeholder}
+        disabled={disabled}
+        error={hint ?? error}
+        helper={helper}
+        /* A tag is a name, not prose: no capitalising, no correction, no form history laid
              over the dictionary's own list. */
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          enterKeyHint="done"
-          {...box.inputProps}
-          onBlur={() => setListOpen(false)}
-          trailing={
-            /* Enter's twin, for a keyboard without one in reach and for anyone who does not
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        enterKeyHint="done"
+        {...box.inputProps}
+        onBlur={() => setListOpen(false)}
+        trailing={
+          /* Enter's twin, for a keyboard without one in reach and for anyone who does not
                think to press it. It adds what was typed; a suggestion is added by its row. */
-            <IconButton
-              aria-label="添加标签"
-              icon={<MdAdd />}
-              disabled={disabled || splitTags(text).length === 0}
-              /* The field keeps the caret, and a phone its keyboard. */
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={addTyped}
-            />
-          }
-        />
-      </div>
+          <IconButton
+            aria-label="添加标签"
+            icon={<MdAdd />}
+            disabled={disabled || splitTags(text).length === 0}
+            /* The field keeps the caret, and a phone its keyboard. */
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={addTyped}
+          />
+        }
+      />
       <Popover
-        open={box.isOpen && !disabled}
+        open={box.isOpen}
         onClose={() => setListOpen(false)}
         anchorRef={wrapRef}
+        variant="field"
         maxHeight={288}
         estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
         {...box.listboxProps}
@@ -191,12 +187,14 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
         {options.map((tag, index) => (
           <div key={tag.en} {...box.getOptionProps(index)} className={cn(ROW.className, box.optionClassName(index))}>
             <span className="grid size-6 shrink-0 place-items-center" aria-hidden="true">
-              <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category))} />
+              <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category, tag.en))} />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-label-l text-on-surface">{tag.cn || tag.en}</span>
               <span className="block truncate text-body-s text-on-surface-variant">
-                {tag.cn ? `${tag.en} · ${tagCategory(tag.category).label}` : tagCategory(tag.category).label}
+                {tag.cn
+                  ? `${tag.en} · ${tagCategory(tag.category, tag.en).label}`
+                  : tagCategory(tag.category, tag.en).label}
               </span>
             </span>
             <span className="shrink-0 text-label-m tabular-nums text-on-surface-variant">

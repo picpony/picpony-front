@@ -21,7 +21,7 @@ import { readToken, useMediaQuery, useSession } from '@/lib/hooks';
 import { addPendingTag, MAX_PENDING } from '@/lib/pendingTags';
 import { SKIP, useResource } from '@/lib/resource';
 import { tagEntry } from '@/lib/resources';
-import { tagCategory } from '@/lib/tagCategories';
+import { tagCategory, tagChipColors } from '@/lib/tagCategories';
 import { cn } from '@/lib/utils';
 
 type SendOutcome = { ok: true } | { ok: false; message: string };
@@ -151,7 +151,7 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
   };
 
   const chineseNames = entry ? [entry.cn, ...entry.aliases.filter((alias) => alias !== entry.cn)].filter(Boolean) : [];
-  const swap = switched && 'animate-page-transition';
+  const swap = switched && 'animate-overlay-swap';
   /* The headline swaps with the view, on the body's clock — keyed, so the arriving words fade in
      rather than replacing the leaving ones in a frame. Empty, there is no headline at all, and the
      dialog keeps its fallback name. */
@@ -287,7 +287,9 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
               {entry.category && (
                 <div>
                   <p className="text-label-m text-on-surface-variant">分类</p>
-                  <p className="mt-1 text-body-m text-on-surface">{tagCategory(entry.category).label}</p>
+                  <Badge className="mt-1" colors={tagChipColors(entry.en, entry.category)}>
+                    {tagCategory(entry.category, entry.en).label}
+                  </Badge>
                 </div>
               )}
             </div>

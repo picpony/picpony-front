@@ -1,19 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { MdAdd, MdSearch } from 'react-icons/md';
+import { MdAdd } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import FollowHeight from '@/components/FollowHeight';
-import { Input } from '@/components/Input';
 import Modal from '@/components/Modal';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
+import SearchInput from '@/components/SearchInput';
 import { SKIP, useResource } from '@/lib/resource';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatCount } from '@/lib/format';
-import { ICON } from '@/lib/icons';
 import { tagCategoryChip } from '@/lib/tagCategories';
 import { derpiTagSearch } from './resources';
 import type { DerpiTagRow } from './model';
@@ -24,10 +23,6 @@ import type { DerpiTagRow } from './model';
  * (R9-037), and the dialog's own body scrolls them: no second scroller inside it. They sit one
  * container step above the dialog (`highest` on its `high`), as every list in a dialog does — on
  * `low` they read as a hole two steps down (G4-009).
- *
- * The field is a magnifier search box, so it takes the search box's shape (`shape="pill"`)
- * rather than the filled field's 8dp — the same corner `SearchInput` wears, and concentric
- * with its own 40dp submit beside it.
  */
 export default function DerpiSearchDialog({
   open,
@@ -57,18 +52,15 @@ export default function DerpiSearchDialog({
             else setQuery(term);
           }}
         >
-          <Input
-            size="sm"
-            shape="pill"
+          <SearchInput
             aria-label="搜索原站标签"
-            icon={<MdSearch size={ICON.control} />}
             placeholder="输入英文标签名…"
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            fieldClassName="min-w-0 flex-1"
+            onChange={setDraft}
+            className="min-w-0 flex-1"
             data-autofocus=""
           />
           <Button type="submit" variant="filled" loading={Boolean(query) && read.isLoading && read.data === undefined}>

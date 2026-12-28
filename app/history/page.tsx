@@ -20,18 +20,18 @@ import SectionHeading from '@/components/SectionHeading';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { clearBrowsingHistory, type HistoryEntry } from '@/lib/api/history';
 import { decodeDetailStill, detailStillPreview, prefetchImageDetail } from '@/lib/detail';
+import { canWarmDetail, useVerifiedPreviews } from '@/lib/detailAccess';
 import { findDetailOriginLink, rememberDetailOrigin } from '@/lib/detailTransit';
 import { prefetchRoutePayload } from '@/lib/routePayload';
 import { focusLanding } from '@/lib/focusLanding';
 import { openFromSequence, type ImageSequenceSource } from '@/lib/imageSequence';
-import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { formatClock, formatDate, formatDateTime, formatDayLabel } from '@/lib/format';
 import { readToken, useNow, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
-import { MEDIA_SIZES } from '@/lib/mediaSize';
+import { MEDIA_SIZES, microImageSource } from '@/lib/mediaSize';
 import { SKIP, useResource } from '@/lib/resource';
 import { browsingHistory } from '@/lib/resources';
-import { useScreenState } from '@/lib/screenState';
+import { usePageState, useScreenPage } from '@/lib/screenState';
 import { todayOnBeijingCalendar } from '@/lib/settingsSync';
 import { clamp, cn } from '@/lib/utils';
 import { settle } from '@/lib/settle';
@@ -50,35 +50,19 @@ function HistorySkeleton() {
 
 function HistoryRow({
   entry,
+  preview,
   presenceKey,
   sequence,
   onDelete,
 }: {
   entry: HistoryEntry;
+  preview: string;
   presenceKey: string;
   /** The list 上一张 / 下一张 walk once this row opens its picture (`useHistorySequence`). */
   sequence: ImageSequenceSource | undefined;
   onDelete: (entry: HistoryEntry) => void;
 }) {
-  /* The picture's route, its record and the still it shows first, warmed ahead of the open: the
-     overlay then mounts as soon as the press lands rather than a round trip later
-     (`lib/routePayload.ts`), complete rather than on its skeleton, and with its picture painted
-     in the frame it mounts, so the row's container carries the picture from its first frame
-     instead of an empty well that the picture popped into as the container landed
-     (`lib/detailTransitPlay.ts`). The record and the still on the intent ladder — the same ladder,
-     and the same background priority, as a gallery card's — and at the click, at the overlay's
-     own priority, beside the route's round trip rather than after it. */
   const href = `/pic/${entry.id}`;
-  const warmDetail = (priority: 'background' | 'immediate') => {
-    /* A warm that fails is the detail's own read to retry; nothing here waits on it. */
-    prefetchImageDetail(entry.id, { priority })
-      .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
-      .catch(() => {});
-  };
-  const intent = useIntentPrefetch(() => {
-    prefetchRoutePayload(href);
-    warmDetail('background');
-  });
   return (
     /* `data-detail-origin`: the row is what the picture grows out of and shrinks back into — a
        history row has no shared picture to fly (its thumbnail is a 56px crop of a picture of
@@ -91,13 +75,9 @@ function HistoryRow({
       <Link
         scroll={false}
         href={href}
-        {...intent}
+        prefetch={false}
         onPointerDown={(event) => {
-          /* The route at the press itself, under a finger as well as a mouse — a finger has no
-             hover, and the ladder waits a tap's length under one. It is the server's render of a
-             client page, and reads nothing. */
-          if (event.button === 0) prefetchRoutePayload(href);
-          intent.onPointerDown(event);
+          if (event.pointerType === 'mouse' && event.button === 0) prefetchRoutePayload(href);
         }}
         onClick={(event) => {
           if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -106,16 +86,21 @@ function HistoryRow({
                A modified click opens a new tab and leaves this one's list alone. */
             if (sequence) openFromSequence(sequence);
             rememberDetailOrigin(entry.id);
-            warmDetail('immediate');
+            // Start the record alongside navigation, never for a row the pointer merely crossed.
+            void prefetchImageDetail(entry.id)
+              .then(({ image }) => {
+                if (canWarmDetail(image)) decodeDetailStill(detailStillPreview(image));
+              })
+              .catch(() => {});
           }
         }}
         data-ripple=""
         className="flex items-center gap-4 rounded-[inherit] p-4 pr-16 transition-ui state-layer focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset"
       >
         <span className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-surface-container-high">
-          {entry.previewUrl ? (
+          {preview ? (
             /* The box is 56px; without `sizes`, `fill` resolves to the viewport's width. */
-            <FadeInImage src={entry.previewUrl} alt="" fill sizes={MEDIA_SIZES.micro} className="object-cover" />
+            <FadeInImage src={preview} alt="" fill sizes={MEDIA_SIZES.micro} className="object-cover" />
           ) : (
             <span className="flex size-full items-center justify-center text-on-surface-variant">
               <MdImage size={ICON.standard} aria-hidden="true" />
@@ -226,8 +211,8 @@ function DateFilter({
 export default function HistoryPage() {
   const { token, ready } = useSession();
   /* Both survive a remount: leaving page 3 of one day for a picture lands back on it. */
-  const [page, setPage] = useScreenState('history:page', 1);
-  const [date, setDate] = useScreenState<string>('history:date', '');
+  const { page, setPage, turnPage } = useScreenPage('history:page');
+  const [date, setDate] = usePageState('history:date', '');
   const { confirm, confirmDialog } = useConfirm();
   const [clearing, setClearing] = useState(false);
   const now = useNow();
@@ -272,6 +257,8 @@ export default function HistoryPage() {
   }, [deletes.hidden]);
 
   const data = read.data;
+  // Key the batch to the page, not undoable removals, so deleting one row does not reload the rest.
+  const previews = useVerifiedPreviews(data?.entries.map((entry) => entry.id) ?? []);
   const entries = useMemo(
     () => (data?.entries ?? []).filter((entry) => !deletes.hidden.has(entry.id)),
     [data, deletes.hidden],
@@ -456,8 +443,9 @@ export default function HistoryPage() {
             <div className="relative">
               <div
                 ref={ref}
+                inert={(read.isPrevious && read.isLoading) || undefined}
                 className={cn(
-                  'flex flex-col gap-6 transition-opacity spring-default-effects',
+                  'flex flex-col gap-section transition-opacity spring-default-effects',
                   /* The paging dim over a list whose next page is on its way: one value, everywhere. */
                   read.isPrevious && read.isLoading ? 'paging-dim' : 'opacity-100',
                 )}
@@ -476,6 +464,7 @@ export default function HistoryPage() {
                               key={rowKey}
                               presenceKey={rowKey}
                               entry={entry}
+                              preview={microImageSource(previews.get(entry.id))}
                               sequence={sequence}
                               onDelete={deletes.remove}
                             />
@@ -494,7 +483,7 @@ export default function HistoryPage() {
                   rootRef.current?.querySelector<HTMLElement>('[data-detail-origin] a[href]') ?? null
                 }
               >
-                <div ref={emptyRef} className={cn(hadRows && 'animate-page-transition')}>
+                <div ref={emptyRef} className={cn(hadRows && 'animate-list-swap')}>
                   {empty}
                 </div>
               </PresenceBlock>
@@ -505,9 +494,9 @@ export default function HistoryPage() {
           <Pagination
             currentPage={page}
             totalPages={totalPages}
-            onPageChange={setPage}
+            onPageChange={turnPage}
+            disabled={read.isPrevious && read.isLoading}
             onPrefetchPage={(next) => token && browsingHistory.prefetch({ token, page: next, date: date || null })}
-            className="mt-8"
           />
         )}
       </div>

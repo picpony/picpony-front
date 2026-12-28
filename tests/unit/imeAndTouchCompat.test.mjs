@@ -636,7 +636,7 @@ test('applyPullTouchAction and resolvePullTouchAction degrade safely when CSS gl
 
 /* ----- 6. Sheet vertical bounce guard & keyboard inset --------------------------------------- */
 
-test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while preserving upward scroll and inner scrollers', () => {
+async function sheetFixture(tier = 'off') {
   const panelHub = createEventHub();
   class FakeElement {
     constructor(parent = null, scrollTop = 0, noDrag = false) {
@@ -664,42 +664,51 @@ test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while 
     ...panelHub,
     offsetHeight: 400,
   });
-  const body = new FakeElement(panel, 0);
+  const body = Object.assign(new FakeElement(panel), createEventHub());
   const innerScroller = new FakeElement(body, 0);
   const child = new FakeElement(innerScroller, 0);
   const composerDock = new FakeElement(body, 0, true);
   const composerInput = new FakeElement(composerDock, 0);
 
-  let observerConfig = null;
-  let observerKilled = false;
-  const gsapCallbacks = [];
-  const gsapCleanups = [];
+  const scrim = {};
+  const frames = new Set();
+  const tweens = new Set();
+  const motion = { rendering: true, sets: 0, closes: 0, exits: 0 };
+  let observer;
   const harness = createReactHarness({
     extraDependencies: {
-      'react-dom': { createPortal: (node) => node },
+      'react-dom': { createPortal: (node) => node, flushSync: (fn) => fn() },
       '@/lib/motion': {
         Observer: {
           create(config) {
-            observerConfig = config;
-            return {
+            assert.ok(!observer?.isEnabled, 'only one gesture observer at a time');
+            observer = {
+              ...config,
+              isEnabled: true,
               kill() {
-                observerKilled = true;
+                this.isEnabled = false;
               },
             };
+            return observer;
           },
         },
         gsap: {
-          set() {},
-          to() {},
-          killTweensOf() {},
-          utils: { clamp: (min, max, val) => Math.min(max, Math.max(min, val)) },
+          set(target, values) {
+            motion.sets++;
+            Object.assign(target, values);
+          },
+          quickSetter: (target, key) => (value) => {
+            target[key] = value;
+          },
+          to(target, vars) {
+            const tween = { target, vars, kill: () => tweens.delete(tween) };
+            tweens.add(tween);
+            return tween;
+          },
         },
-        spring: () => ({ duration: 0.2 }),
-        useGSAP(fn) {
-          gsapCallbacks.push(fn);
-        },
+        spring: (role, category) => ({ role, category }),
       },
-      '@/lib/appearance': { motionTier: () => 'off' },
+      '@/lib/appearance': { motionTier: () => tier },
       '@/lib/spring': { SPRING_MS: { defaultEffects: 200 } },
       '@/lib/utils': {
         clamp: (val, min, max) => Math.min(max, Math.max(min, val)),
@@ -707,7 +716,7 @@ test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while 
       },
       './ScrollArea': { default: 'ScrollArea' },
       '@/lib/overlay': {
-        useExitAnimation: () => true,
+        useExitAnimation: () => motion.rendering,
         useOverlayLayer: () => ({ depth: 0 }),
         useMounted: () => true,
         useScrollLock() {},
@@ -719,6 +728,8 @@ test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while 
     },
   });
 
+  // This harness normally returns a new callback every render. Both edge callbacks have stable dependencies.
+  harness.react.useCallback = (callback) => harness.react.useRef(callback).current;
   const { default: Sheet } = loadTsModule('components/Sheet.tsx', {
     overrides: harness.dependencies,
     globals: {
@@ -729,20 +740,58 @@ test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while 
       DOMMatrixReadOnly: class {
         m42 = 0;
       },
-      requestAnimationFrame: () => 1,
-      cancelAnimationFrame() {},
+      requestAnimationFrame(callback) {
+        frames.add(callback);
+        return callback;
+      },
+      cancelAnimationFrame: (callback) => frames.delete(callback),
     },
-    resolveImports: false,
   });
 
-  const tree = harness.render(() =>
-    Sheet({
-      isOpen: true,
-      onClose() {},
-      title: '测试面板',
-      children: null,
-    }),
-  );
+  const render = async (props) => {
+    const tree = harness.render(() =>
+      Sheet({
+        isOpen: true,
+        onClose: () => motion.closes++,
+        onExited: () => motion.exits++,
+        title: '测试面板',
+        children: null,
+        ...props,
+      }),
+    );
+    if (tree) {
+      findElement(tree, (el) => el.props?.role === 'dialog').props.ref.current = panel;
+      findElement(tree, (el) => el.props?.className?.includes('bg-scrim-veil')).props.ref.current = scrim;
+      findElement(tree, (el) => el.type === 'ScrollArea').props.viewportRef.current = body;
+    }
+    await harness.effects();
+    return tree;
+  };
+  const drag = (distance) => {
+    observer.onDragStart({ isEnabled: observer.isEnabled, event: { target: child } });
+    observer.onDrag({ axis: 'y', startY: 0, y: distance });
+  };
+  return {
+    tree: await render(),
+    render,
+    dispose: harness.dispose,
+    panel,
+    scrim,
+    child,
+    innerScroller,
+    composerInput,
+    motion,
+    frames,
+    tweens,
+    drag,
+    get observer() {
+      return observer;
+    },
+  };
+}
+
+test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while preserving upward scroll and inner scrollers', async () => {
+  const { tree, panel: panelHub, child, innerScroller, composerInput, observer, dispose } = await sheetFixture();
 
   // Verify keyboard inset layout on Sheet wrapper + panel maxHeight + compact bottom spacer.
   const overlayWrapper = findElement(tree, (el) => el.type === 'div' && el.props?.style?.paddingBottom === '300px');
@@ -750,12 +799,11 @@ test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while 
   const panelEl = findElement(tree, (el) => el.props?.role === 'dialog');
   assert.equal(panelEl.props.style.maxHeight, '484px', 'Sheet panel caps maxHeight to visualViewport height - 16');
 
-  // Attach panelRef and bodyRef and run the second useGSAP (drag + touch bounce guard).
-  panelEl.props.ref.current = panel;
-  const scrollArea = findElement(tree, (el) => el.type === 'ScrollArea');
-  scrollArea.props.viewportRef.current = body;
-  const dragCleanup = gsapCallbacks[1]({}, (fn) => fn);
-  if (typeof dragCleanup === 'function') gsapCleanups.push(dragCleanup);
+  assert.notEqual(observer.target, panelHub, 'GSAP must not cache the portal as a scroll target');
+  assert.equal(observer.ignoreCheck({ type: 'touchstart', target: child }), false);
+  assert.equal(observer.ignoreCheck({ type: 'pointerdown', target: composerInput }), true);
+  assert.equal(observer.ignoreCheck({ type: 'touchstart', target: {} }), true);
+  assert.equal(observer.ignoreCheck({ type: 'touchend', target: composerInput }), false);
 
   const touchMoveEntry = panelHub.entries.find((e) => e.type === 'touchmove');
   assert.ok(touchMoveEntry && touchMoveEntry.passive === false, 'Sheet attaches non-passive touchmove');
@@ -767,8 +815,8 @@ test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while 
   assert.equal(pullDown.defaultPrevented, true);
 
   // 2. Upward swipe inside body at scrollTop === 0 leaves native scrolling unblocked and cancels observer pending.
-  observerConfig.onDragStart({ event: { target: child } });
-  observerConfig.onDrag({ axis: 'y', startY: 200, y: 185 });
+  observer.onDragStart({ isEnabled: true, event: { target: child } });
+  observer.onDrag({ axis: 'y', startY: 200, y: 185 });
   panelHub.dispatch('touchstart', { target: child, touches: [{ identifier: 2, clientX: 100, clientY: 200 }] });
   const scrollUp = makeEvent({ target: child, touches: [{ identifier: 2, clientX: 100, clientY: 185 }] });
   panelHub.dispatch('touchmove', scrollUp);
@@ -788,12 +836,83 @@ test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while 
   panelHub.dispatch('touchmove', inNoDrag);
   assert.equal(inNoDrag.defaultPrevented, false);
 
-  for (const cleanup of gsapCleanups) cleanup();
-  assert.equal(observerKilled, true);
+  dispose();
+  assert.equal(observer.isEnabled, false);
   assert.equal(panelHub.count('touchstart'), 0);
   assert.equal(panelHub.count('touchmove'), 0);
   assert.equal(panelHub.count('touchend'), 0);
   assert.equal(panelHub.count('touchcancel'), 0);
+});
+
+test('Sheet tracks without per-frame tweens and restores cancelled, disabled or refused dismissals', async () => {
+  const sheet = await sheetFixture();
+  const { panel, scrim, drag, motion } = sheet;
+  const end = (type) => sheet.observer.onDragEnd({ event: { type }, velocityY: 900 });
+  for (const type of ['touchcancel', 'pointercancel']) {
+    drag(100);
+    const sets = motion.sets;
+    sheet.observer.onDrag({ axis: 'y', startY: 0, y: 300 });
+    assert.equal(motion.sets, sets);
+    assert.deepEqual([panel.yPercent, panel.y, scrim.opacity], [0, 300, 0.25]);
+    end(type);
+    assert.deepEqual([motion.closes, panel.y, scrim.opacity], [0, 0, 1]);
+  }
+
+  drag(240);
+  await sheet.render({ closeOnSwipe: false });
+  assert.equal(sheet.observer.isEnabled, false);
+  assert.equal(panel.count('touchmove'), 0);
+  end('touchend');
+  assert.deepEqual([motion.closes, panel.y, scrim.opacity], [0, 0, 1]);
+  await sheet.render();
+  drag(240);
+  end('touchend');
+  assert.deepEqual([motion.closes, panel.y, scrim.opacity], [1, 0, 1]);
+  assert.match(readRepoFile('components/favorites/FolderDialogs.tsx'), /closeOnSwipe={!busy}/);
+  sheet.dispose();
+});
+
+test('Edge panel motion interrupts pending frames and live tracks without reseeding a reversal', async () => {
+  const sheet = await sheetFixture('standard');
+  const { frames, tweens, motion, panel, scrim, render, drag } = sheet;
+  assert.deepEqual([panel.y, scrim.opacity, frames.size, tweens.size], ['100%', 0, 1, 0]);
+  await render({ isOpen: false });
+  assert.equal(frames.size, 0);
+  assert.deepEqual(
+    [...tweens].map(({ vars }) => vars.role),
+    ['fastEffects', 'defaultEffects'],
+  );
+  panel.y = '55%';
+  scrim.opacity = 0.45;
+  await render();
+  assert.deepEqual([panel.y, scrim.opacity, frames.size, tweens.size], ['55%', 0.45, 1, 0]);
+  const [start] = frames;
+  frames.clear();
+  start();
+  assert.deepEqual(
+    [...tweens].map(({ vars }) => vars.role),
+    ['defaultSpatial', 'defaultEffects'],
+  );
+  assert.ok([...tweens].every(({ vars }) => vars.category === 'overlay'));
+
+  drag(200);
+  assert.equal(tweens.size, 0);
+  sheet.observer.onDragEnd({ event: { type: 'touchend' }, velocityY: 0 });
+  const [dismissal] = tweens;
+  assert.ok(dismissal.vars.onComplete);
+  await render({ closeOnSwipe: false });
+  assert.ok(!tweens.has(dismissal));
+  assert.equal([...tweens][0].vars.y, 0, 'becoming busy during release restores the panel');
+  assert.equal(motion.closes, 0);
+  await render({ isOpen: false });
+  motion.rendering = false;
+  await render({ isOpen: false });
+  assert.deepEqual([frames.size, tweens.size, motion.exits], [0, 0, 1]);
+  motion.rendering = true;
+  await render();
+  assert.equal(panel.y, '100%');
+  sheet.dispose();
+  assert.equal(frames.size, 0);
 });
 
 /* ----- 7. Modal, SidePanel, Conversation, AssistantPanel, Share/Reply contracts -------------- */
@@ -828,7 +947,6 @@ test('Modal and SidePanel apply visualViewport keyboard insets cleanly and drop 
     const { default: Component } = loadTsModule(file, {
       overrides: harness.dependencies,
       globals: { document: { body: {} } },
-      resolveImports: false,
     });
     return harness.render(() => Component({ isOpen: true, onClose() {}, title: '标题', children: null }));
   };

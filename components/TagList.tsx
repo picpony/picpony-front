@@ -9,42 +9,31 @@ import { DETAIL_TAG_SECTIONS, DetailTagPlaceholder, DetailTagSection } from '@/c
 import { useTooltip } from '@/components/Tooltip';
 import { formatCount } from '@/lib/format';
 import { getImageHeroNavigation } from '@/lib/hero/runtime';
-import { ratingTagChip, ratingTagRank, tagCategoryChip } from '@/lib/tagCategories';
+import { tagCategory, tagCategoryChip, tagChipColors } from '@/lib/tagCategories';
 import { tagTranslationKey } from '@/lib/tagTranslations';
 
 const TAG_BATCH_SIZE = 80;
 const RELATION_TAG_BATCH_SIZE = 32;
 
-/** Infer categorical colour for rating and namespaced regular tags so key tags stand out. */
-function regularTagColors(tag: string): string | undefined {
-  const rating = ratingTagChip(tag);
-  if (rating) return rating;
-  const lower = tag.toLowerCase();
-  if (lower.startsWith('origin:')) return tagCategoryChip('origin');
-  if (lower.startsWith('species:')) return tagCategoryChip('species');
-  if (lower.startsWith('character:')) return tagCategoryChip('character');
-  return undefined;
-}
-
 export type TagGroups = { artists: string[]; ocs: string[]; regularTags: string[] };
 export const EMPTY_TAG_GROUPS: TagGroups = { artists: [], ocs: [], regularTags: [] };
 
-export function groupTags(tags: string[] | undefined): TagGroups {
+/** Bucket the entire list before slicing it. Preserve source order within each category. */
+export function groupTags(tags: string[] | undefined, categories?: Record<string, string>): TagGroups {
   if (!tags?.length) return EMPTY_TAG_GROUPS;
   const artists: string[] = [];
   const ocs: string[] = [];
-  const ratings: string[] = [];
-  const others: string[] = [];
+  const buckets: string[][] = [];
   tags.forEach((tag) => {
-    if (tag.startsWith('artist:')) artists.push(tag.slice(7));
-    else if (tag.startsWith('oc:')) ocs.push(tag.slice(3));
-    else if (!tag.startsWith('spoiler:') && !tag.startsWith('suggestion:')) {
-      if (ratingTagRank(tag) >= 0) ratings.push(tag);
-      else others.push(tag);
+    const lower = tag.toLowerCase();
+    if (lower.startsWith('artist:')) artists.push(tag.slice(7));
+    else if (lower.startsWith('oc:')) ocs.push(tag.slice(3));
+    else if (!lower.startsWith('spoiler:') && !lower.startsWith('suggestion:')) {
+      const { order } = tagCategory(categories?.[tagTranslationKey(tag)], tag);
+      (buckets[order] ??= []).push(tag);
     }
   });
-  if (ratings.length > 1) ratings.sort((a, b) => ratingTagRank(a) - ratingTagRank(b));
-  return { artists, ocs, regularTags: [...ratings, ...others] };
+  return { artists, ocs, regularTags: buckets.flat() };
 }
 
 export type TagSection = 'artists' | 'ocs' | 'regular';
@@ -81,6 +70,8 @@ interface TagListProps {
    * them), or `undefined` when the reader turned them off.
    */
   translations?: Record<string, string | null>;
+  /** Colour can arrive independently of a name: it never changes the width of a chip. */
+  categories?: Record<string, string>;
   /** Picture counts per tag as far as they are known, or `undefined` when the reader hid them. */
   counts?: Record<string, number | null>;
   onTagClick: (tag: string) => void;
@@ -184,13 +175,13 @@ export default function TagList({
   pending = false,
   visibleTagLimits,
   translations,
+  categories,
   counts,
   onTagClick,
   onShowMore,
   preparing = null,
 }: TagListProps) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const { artists, ocs, regularTags } = useMemo(() => groupTags(tags), [tags]);
 
   /* Which chips, and in which mode: switching names or counts on or off is a new set, not a late
      arrival — it applies at once. */
@@ -198,13 +189,14 @@ export default function TagList({
   const [offscreen, setOffscreen] = useState(false);
   const [settledFor, setSettledFor] = useState<string | null>(null);
   const settling = settledFor !== chipSet;
-  const [applied, setApplied] = useState({ chipSet, translations, counts });
+  const [applied, setApplied] = useState({ chipSet, translations, categories, counts });
   if (
     !pending &&
     (applied.chipSet !== chipSet ||
-      ((offscreen || settling) && (applied.translations !== translations || applied.counts !== counts)))
+      ((offscreen || settling) &&
+        (applied.translations !== translations || applied.categories !== categories || applied.counts !== counts)))
   ) {
-    setApplied({ chipSet, translations, counts });
+    setApplied({ chipSet, translations, categories, counts });
   }
 
   useEffect(() => {
@@ -222,6 +214,8 @@ export default function TagList({
     return () => observer.disconnect();
   }, [pending]);
 
+  // Late colour can paint immediately, but moving a chip follows the same gate as resizing it.
+  const { artists, ocs, regularTags } = useMemo(() => groupTags(tags, applied.categories), [tags, applied.categories]);
   const appliedTranslations = applied.translations;
   const appliedCounts = applied.counts;
   const limitArtists = visibleTagLimits.artists;
@@ -270,7 +264,7 @@ export default function TagList({
                     tag={tag}
                     label={labelOf(tag, appliedTranslations)}
                     count={isRegular ? appliedCounts?.[tag] : undefined}
-                    colors={colors ?? regularTagColors(tag)}
+                    colors={colors ?? tagChipColors(tag, categories?.[tagTranslationKey(tag)])}
                     onClick={() => (section.prefix ? navigateToTagSearch(section.prefix + tag) : onTagClick(tag))}
                   />
                 ))}

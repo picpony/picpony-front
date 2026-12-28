@@ -7,6 +7,8 @@ import {
   clearPublicBlacklistMemo,
 } from '@/lib/blockFilters.server';
 import { COOKIE_KEYS, SITE_STATUS_CACHE_TAG } from '@/lib/constants';
+import { ADMIN_ROUTES, mediaPolicyResponse, splitMediaControl } from '@/lib/mediaControl.server';
+import type { MediaControlPatch } from '@/lib/mediaControl';
 import {
   clientAddressHeaders,
   forwardableResponseHeaders,
@@ -42,6 +44,8 @@ const UPSTREAM_PATH = '/api/v1';
  * turn a slow answer into an upstream timeout.
  */
 const UPSTREAM_TIMEOUT_MS = 30_000;
+/** A vision call may run for 60 s after the file arrives, plus decoding and cache coordination. */
+const AUTO_TAG_TIMEOUT_MS = 80_000;
 
 /**
  * A request **body** is not bounded by `UPSTREAM_TIMEOUT_MS` (review P1-F1). The backend answers only
@@ -99,22 +103,24 @@ const SKIP_REQUEST_HEADERS = new Set([
   'accept-encoding',
 ]);
 
-/**
- * The app's own cookies, which the backend never reads. They are this origin's (theme, motion,
- * the hidden-tag fingerprint, the spoiler list…), and forwarding them sent a visitor's hidden
- * tags upstream with every API call and put kilobytes on requests the backend only needs
- * `auth_bind` from. Everything else in the header passes through untouched.
- */
+/** Preference cookies stay in Next. PonyGuard state only travels on the POSTs that use it,
+ * so a logged-out browser does not turn every anonymous media read into a private request. */
 const APP_COOKIES = new Set<string>(Object.values(COOKIE_KEYS));
 
-function backendCookies(header: string): string {
+function backendCookies(header: string, method: string, suffix: string): string {
+  const auth = method === 'POST' && suffix.startsWith('/auth/');
+  const device =
+    auth && (suffix === '/auth/session' || suffix === '/auth/challenges' || suffix.startsWith('/auth/challenges/'));
+  const challenge = auth || (method === 'POST' && suffix === '/search/feedback');
   return header
     .split(';')
     .map((part) => part.trim())
-    .filter(
-      (part) =>
-        part && !APP_COOKIES.has(part.slice(0, part.indexOf('=') === -1 ? part.length : part.indexOf('=')).trim()),
-    )
+    .filter((part) => {
+      const name = part.split('=', 1)[0].trim();
+      if (name === 'picpony_device') return device;
+      if (name === 'picpony_challenge') return challenge;
+      return name && !APP_COOKIES.has(name);
+    })
     .join('; ');
 }
 
@@ -141,9 +147,9 @@ function downgradeCookie(cookie: string): string {
 /**
  * The incoming body, re-streamed so its pace can be watched: aborts `controller` when no chunk
  * arrives for `BODY_IDLE_MS`, and once the last chunk is through, gives the upstream
- * `UPSTREAM_TIMEOUT_MS` to answer. `done()` clears whichever timer is pending.
+ * `answerMs` to answer. `done()` clears whichever timer is pending.
  */
-function pacedBody(body: ReadableStream<Uint8Array>, controller: AbortController) {
+function pacedBody(body: ReadableStream<Uint8Array>, controller: AbortController, answerMs: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const arm = (ms: number, reason: string) => {
     clearTimeout(timer);
@@ -157,7 +163,7 @@ function pacedBody(body: ReadableStream<Uint8Array>, controller: AbortController
         sink.enqueue(chunk);
       },
       flush() {
-        arm(UPSTREAM_TIMEOUT_MS, 'upstream did not answer');
+        arm(answerMs, 'upstream did not answer');
       },
     }),
   );
@@ -291,7 +297,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   request.headers.forEach((value, key) => {
     if (SKIP_REQUEST_HEADERS.has(key) || connectionHeaders.has(key)) return;
     if (key === 'cookie') {
-      const forwarded = backendCookies(value);
+      const forwarded = backendCookies(value, request.method, suffix);
       if (forwarded) {
         hasBackendCookie = true;
         headers.set(key, forwarded);
@@ -347,12 +353,23 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     }
   }
 
+  let mediaPatch: MediaControlPatch | undefined;
+  if (suffix === ADMIN_ROUTES && request.method === 'PUT' && buffered) {
+    const edit = splitMediaControl(buffered);
+    if (edit instanceof Response) return edit;
+    if (edit) {
+      mediaPatch = edit.patch;
+      buffered = edit.body;
+    }
+  }
+
   /* Bounded: without a signal the handler inherits the platform's socket timeout, so a hung
      upstream hangs this route with it, holding a Node connection open. A bodyless or buffered
      request gets one budget; a streamed body gets a pace instead (see `BODY_IDLE_MS`). */
   const streamed = hasBody && buffered === null;
   const paceController = streamed ? new AbortController() : null;
-  const paced = streamed && paceController ? pacedBody(overflowBody ?? request.body!, paceController) : null;
+  const answerMs = request.method === 'POST' && suffix === '/me/auto-tags' ? AUTO_TAG_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS;
+  const paced = streamed && paceController ? pacedBody(overflowBody ?? request.body!, paceController, answerMs) : null;
   /* A streamed body with a declared length (every browser upload, XHR or fetch with FormData)
      keeps that length upstream, so it is not sent chunked either. Without one it has to be. */
   const declaredLength = request.headers.get('content-length');
@@ -465,6 +482,13 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   }
 
   const nullBody = request.method === 'HEAD' || isNullBodyStatus(upstream.status);
+  if (upstream.status === 200 && !upstream.redirected) {
+    const policyRead = request.method === 'GET' && suffix === '/routing-policy';
+    const adminRead = request.method === 'GET' && suffix === ADMIN_ROUTES && headers.has('authorization');
+    if (policyRead || adminRead || mediaPatch) {
+      return mediaPolicyResponse(upstream, responseHeaders, !policyRead, mediaPatch);
+    }
+  }
   if (nullBody && upstream.body) {
     void upstream.body.cancel().catch(() => {});
   }

@@ -4,13 +4,7 @@ import { defaultSearchSort, searchSort } from '@/lib/searchState';
 import { currentBlockFilters, currentPublicBlacklist } from '@/lib/blockFilters';
 import { ApiError, toApiError } from './errors';
 import { deadlineSignal } from './http';
-import {
-  API_RETRY_STATUSES,
-  applyApiLineToWrite,
-  buildApiLineUrl,
-  ensureRoutePolicy,
-  resolveApiLine,
-} from '@/lib/route';
+import { applyApiLineToWrite, buildApiLineUrl, ensureRoutePolicy, resolveApiLine } from '@/lib/route';
 
 /**
  * What the user asked to *see*. The API line preferences are not here — `lib/route.ts`
@@ -123,14 +117,7 @@ function getSortParams(isSearch: boolean): string {
 
 /** In-place attempts per request on the active API line. */
 const MAX_ATTEMPTS = 3;
-
-/**
- * One attempt's ceiling, and the whole request's. There were none: the only bounds were the
- * route handlers' 30s, so three in-place attempts could hold a skeleton — and a scheduler slot —
- * for ~91s, and a blocked direct connection hung for the OS's TCP timeout. An attempt that times
- * out is treated like a network failure; the budget stops retries from spending more than this in
- * total, pauses included.
- */
+const RETRY_STATUSES = [500, 502, 503, 504];
 export const DERPI_ATTEMPT_DEADLINE_MS = 12_000;
 export const DERPI_TOTAL_BUDGET_MS = 25_000;
 
@@ -154,14 +141,11 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
 
 /** One caller leaving must stop waiting without aborting the shared policy read for others. */
 function waitForRoutePolicy(signal?: AbortSignal | null): Promise<void> {
+  signal?.throwIfAborted();
   const ready = ensureRoutePolicy();
   if (!signal) return ready;
   return new Promise((resolve, reject) => {
     const cancel = () => reject(signal.reason);
-    if (signal.aborted) {
-      cancel();
-      return;
-    }
     signal.addEventListener('abort', cancel, { once: true });
     ready.then(
       () => {
@@ -176,32 +160,31 @@ function waitForRoutePolicy(signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-/**
- * Send a Derpibooru request on whichever line is in force, after awaiting the route policy —
- * resolved, that await costs a microtask; before then it is what keeps the first request of a
- * cold load off the default host while an administrator has the site pinned elsewhere.
- *
- * Every line (`picpony_api`, `direct`, `third_party`) retries in place up to `MAX_ATTEMPTS` times
- * and never silently changes origin on the client — server-side Relay origin alerts own switching
- * the site to a `third_party` fallback. 429 never retries (rate limits surface immediately), a
- * caller's cancellation is rethrown as it came, a 403 carrying a key is a credential failure, and
- * 400/404 are answers rather than transport failures.
- *
- * A GET resolves only with an OK response. Every failure is an `ApiError` carrying the last
- * status, including when retries run out — so a screen can tell a rate limit from an outage from
- * a missing record.
- */
-export async function proxyFetch(url: string, options?: RequestInit, contentFilter?: string): Promise<Response> {
-  const callerSignal = options?.signal;
-  callerSignal?.throwIfAborted();
-  await waitForRoutePolicy(callerSignal);
+type DerpiOptions = RequestInit & { requiresKey?: boolean };
+
+/** Queries that depend on the public rules build their URL only after this wait. */
+export async function prepareDerpiRead(signal?: AbortSignal) {
+  await waitForRoutePolicy(signal);
+  return (url: string, contentFilter?: string) => fetchOnLine(url, { cache: 'no-store', signal }, contentFilter);
+}
+
+/** Wait for the site policy before selecting a destination. See docs/request-lines.md#failure-and-recovery. */
+export async function proxyFetch(url: string, options: DerpiOptions = {}, contentFilter?: string): Promise<Response> {
+  await waitForRoutePolicy(options.signal);
+  return fetchOnLine(url, options, contentFilter);
+}
+
+async function fetchOnLine(
+  url: string,
+  { requiresKey, ...options }: DerpiOptions,
+  contentFilter?: string,
+): Promise<Response> {
+  const callerSignal = options.signal;
   callerSignal?.throwIfAborted();
 
-  const method = (options?.method ?? 'GET').toUpperCase();
+  const method = (options.method ?? 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'HEAD') {
-    /* A body cannot travel through the GET-only relay; `applyApiLineToWrite` picks between
-       a key-approved third-party origin and Derpibooru itself. No deadline: aborting an upload
-       does not stop the server accepting it. */
+    // Writes bypass the read relay and are never replayed, even on a transport error.
     try {
       return await fetch(applyApiLineToWrite(url), options);
     } catch (error) {
@@ -210,35 +193,20 @@ export async function proxyFetch(url: string, options?: RequestInit, contentFilt
     }
   }
 
-  // A keyed resource supplies its filter snapshot; waiting for policy must not change its answer.
+  const line = resolveApiLine(requiresKey);
   url = withDerpiContentFilter(url, contentFilter ?? getBrowsingSettings().contentFilter);
-  const carriesKey = /[?&]key=/.test(url);
-  const startedAt = Date.now();
+  const target = buildApiLineUrl(url, line);
+  const end = Date.now() + DERPI_TOTAL_BUDGET_MS;
+  let lastError: ApiError;
 
-  let attempts = 0;
-  let lastError: ApiError = new ApiError('network');
-
-  const remaining = () => DERPI_TOTAL_BUDGET_MS - (Date.now() - startedAt);
-  /* Waits before the next attempt, unless the budget cannot afford the wait plus a useful
-     attempt — then the last failure is the answer. */
-  const pause = async (ms: number) => {
-    if (remaining() - ms < 1_000) throw lastError;
-    await sleep(ms, callerSignal);
-  };
-
-  for (;;) {
-    const line = resolveApiLine();
-    const target = buildApiLineUrl(url, line);
-    const deadline = deadlineSignal(callerSignal, Math.min(DERPI_ATTEMPT_DEADLINE_MS, Math.max(remaining(), 1_000)));
-
-    let status: number | undefined;
+  for (let attempt = 1; ; attempt++) {
+    const deadline = deadlineSignal(callerSignal, Math.min(DERPI_ATTEMPT_DEADLINE_MS, end - Date.now()));
     try {
       const res = await fetch(target, { ...options, signal: deadline.signal });
       /* The deadline stays armed for the body: a stalled body read is as stuck as a stalled
          connection, and the adapter's decoder turns our abort into a `timeout`. */
       if (res.ok) return res;
       deadline.dispose();
-      status = res.status;
       lastError = new ApiError('http', { status: res.status });
       /* An unused failure body still owns its upstream connection until it is consumed or
          cancelled. A retry must release it before opening another connection. */
@@ -249,18 +217,18 @@ export async function proxyFetch(url: string, options?: RequestInit, contentFilt
          signal, so the loop would just burn its budget and throw something other than AbortError. */
       if (callerSignal?.aborted) throw err;
       const failure = toApiError(err, deadline.timedOut());
-      if (!(failure instanceof ApiError)) throw failure;
+      if (!(failure instanceof ApiError) || (failure.kind !== 'network' && failure.kind !== 'timeout')) throw failure;
       lastError = failure;
     }
 
-    /* A 404 or a 400 is an answer, not a broken line. Only a network throw, our own timeout
-       and transient upstream/relay statuses are worth another attempt. */
-    if (status !== undefined && !API_RETRY_STATUSES.includes(status)) throw lastError;
-    if (status === 403 && carriesKey) throw lastError;
-
-    attempts += 1;
-    if (attempts >= MAX_ATTEMPTS) throw lastError;
-    await pause(300 * attempts);
+    if (lastError.status !== undefined && !RETRY_STATUSES.includes(lastError.status)) throw lastError;
+    const delay = 300 * attempt;
+    if (attempt >= MAX_ATTEMPTS || end - Date.now() < delay + 1_000) throw lastError;
+    await sleep(delay, callerSignal);
+    callerSignal?.throwIfAborted();
+    // A backgrounded tab can wake after the budget expires. Never replay a key after permission changes.
+    if (end - Date.now() < 1_000) throw lastError;
+    if (line === 'third_party' && (resolveApiLine() !== line || buildApiLineUrl(url, line) !== target)) throw lastError;
   }
 }
 
@@ -279,16 +247,15 @@ export async function fetchDerpiImages(
   signal?: AbortSignal,
   contentFilter?: string,
 ): Promise<Response> {
-  await waitForRoutePolicy(signal);
+  const read = await prepareDerpiRead(signal);
   const query = buildSearchQuery(params.query || undefined, contentFilter);
   const sortStr = params.sortField
     ? sortQuery(searchSort(params.sortField), params.sortDir)
     : getSortParams(!!params.query || (params.isSearch ?? false));
 
   try {
-    return await proxyFetch(
+    return await read(
       `${baseUrl}/search/images?q=${query}&page=${params.page || 1}&per_page=${params.perPage || 50}&${sortStr}`,
-      { cache: 'no-store', signal },
       contentFilter,
     );
   } catch (error) {

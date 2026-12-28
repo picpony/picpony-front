@@ -85,7 +85,7 @@ const flights = new Set<Flight>();
 /**
  * Keeps `@container page (...)` queries inside a route container's visual clones answering as
  * they do on the live page (`docs/transitions.md#route-ownership`). The layer sits outside
- * `[data-page-content]` as a sibling of `[data-route-crossfade-layer]`, so without this a cloned
+ * `[data-page-content]` as a sibling of `[data-route-crossfade-window]`, so without this a cloned
  * `.page-back-room-7xl` folder column loses the `page` container and reverts from `0` to `3rem`
  * top padding on wide viewports, landing its header 48px low. Matching the live page's content-box
  * inline-size with `padding-right` leaves the layer's padding box (the containing block for its
@@ -121,8 +121,9 @@ export function flyOnRoute(
   },
 ): Flight | null {
   const crossFade = crossFadeLayer();
+  const crossFadeWindow = crossFade?.parentElement;
   const scroller = getAppScroller();
-  if (!crossFade || !scroller) {
+  if (!crossFade || !crossFadeWindow || !scroller) {
     reveal(run.hidden);
     return null;
   }
@@ -131,8 +132,9 @@ export function flyOnRoute(
     category: 'page',
     mount: (layer) => {
       layer.setAttribute(`data-${how.kind}-transform`, '');
-      /* Above the cross-fade, and above any flight still fading off there: the newest on top. */
-      let anchor: Element = crossFade;
+      // Mount beside the moving crop window, never inside it: a flight keeps a fixed
+      // origin even when the destination footer rises. The latest flight stays on top.
+      let anchor: Element = crossFadeWindow;
       while (anchor.nextElementSibling?.hasAttribute('data-container-transform')) anchor = anchor.nextElementSibling;
       anchor.after(layer);
       mirrorPageContainer(layer, crossFade);

@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -11,6 +12,22 @@ import {
   type MouseEvent,
 } from 'react';
 import { popoverScrollerOf, revealRow } from '@/lib/overlay';
+
+const SUGGESTION_PAUSE_MS = 240;
+
+/** Keep a single pending tag lookup. Clearing the field, picking or starting an IME cancels it. */
+export function useSuggestionQuery() {
+  const [keyword, setKeyword] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const cancel = useCallback(() => clearTimeout(timer.current), []);
+  useEffect(() => cancel, [cancel]);
+  const lookup = (next: string) => {
+    cancel();
+    if (!next) setKeyword('');
+    else timer.current = setTimeout(() => setKeyword(next), SUGGESTION_PAUSE_MS);
+  };
+  return { keyword, lookup, cancel };
+}
 
 /**
  * One combobox contract — WAI-ARIA 1.2's editable combobox with a listbox popup
@@ -51,9 +68,8 @@ import { popoverScrollerOf, revealRow } from '@/lib/overlay';
  *   form's own submission when that is omitted).
  * - **ArrowDown / ArrowUp** move the cursor, wrapping, skipping disabled options; on a
  *   closed list they open it at the first / last option.
- * - **Enter** on an active option picks it. **Tab** picks the active option too, then lets
- *   focus move on — it never traps focus in the field. With no active option it only
- *   closes the list.
+ * - **Enter** confirms. **Tab** and **Shift+Tab** leave without executing a command.
+ *   A draft-only autocomplete can opt in to completion on forward Tab.
  * - **Escape** closes an open list and consumes the key (so a surrounding dialog stays
  *   open); on a closed list it is left alone.
  * - **Home / End** belong to the text caret; they drop the cursor back into the field.
@@ -76,14 +92,20 @@ import { popoverScrollerOf, revealRow } from '@/lib/overlay';
 export interface ComboboxConfig<T> {
   /** The options offered now, already filtered. Keep the array stable between renders. */
   options: readonly T[];
+  /** Keep the keyboard cursor on the same item when rows change within one query. */
+  getOptionKey?: (option: T) => string;
   /** Whether the caller wants the list shown. It is open when this is true *and* there
    *  is something to show. */
   open: boolean;
+  /** Prevent opening and committing, including when the editor becomes read-only mid-pick. */
+  disabled?: boolean;
   onOpenChange: (open: boolean) => void;
-  /** An option was picked — Enter or Tab on the cursor, or a press. */
+  /** Only for local draft completion; never enable for commands, navigation or writes. */
+  completeOnTab?: boolean;
   onSelect: (option: T, index: number) => void;
   /** Enter with no active option. Omit to let the key reach the form (a search submits). */
   onEnterWithoutActive?: () => void;
+  onCompositionStart?: () => void;
   /** The text an IME committed — run the lookup the composition skipped. */
   onCompositionEnd?: (value: string) => void;
   isOptionDisabled?: (option: T, index: number) => boolean;
@@ -133,9 +155,13 @@ export interface ComboboxResult {
 
 export function useCombobox<T>({
   options,
+  getOptionKey,
   open,
+  disabled = false,
   onOpenChange,
   onSelect,
+  completeOnTab = false,
+  onCompositionStart,
   onEnterWithoutActive,
   onCompositionEnd,
   isOptionDisabled,
@@ -145,9 +171,18 @@ export function useCombobox<T>({
   const listboxId = `${baseId}-listbox`;
   const optionId = useCallback((index: number) => `${baseId}-option-${index}`, [baseId]);
   const composing = useRef(false);
-  const [active, setActive] = useState(-1);
+  const [active, setActive] = useState<number | string>(-1);
+  const setActiveIndex = useCallback(
+    (index: number) => {
+      setActive(getOptionKey && index >= 0 && index < options.length ? getOptionKey(options[index]) : index);
+    },
+    [getOptionKey, options],
+  );
 
-  const isOpen = open && options.length > 0;
+  const isOpen = !disabled && open && options.length > 0;
+  useEffect(() => {
+    if (disabled && open) onOpenChange(false);
+  }, [disabled, open, onOpenChange]);
 
   /* A new query or a list that closed clears the cursor — during render, the documented
      pattern for state that follows a prop, so no frame shows a stale row. Opening does
@@ -162,11 +197,15 @@ export function useCombobox<T>({
     setSeenOpen(isOpen);
     if ((closed || newQuery) && active !== -1) setActive(-1);
   }
-  const activeIndex = isOpen && active < options.length ? active : -1;
+  /* Auto-tagging can filter suggestions while the user is navigating them. A removed
+     choice loses the cursor; neither its successor nor a later reappearance inherits it. */
+  const index = typeof active === 'string' ? options.findIndex((option) => getOptionKey?.(option) === active) : active;
+  if (typeof active === 'string' && index < 0) setActive(-1);
+  const activeIndex = isOpen && index < options.length ? index : -1;
 
   const enabled = useCallback(
-    (index: number) => !isOptionDisabled?.(options[index], index),
-    [isOptionDisabled, options],
+    (index: number) => !disabled && !isOptionDisabled?.(options[index], index),
+    [disabled, isOptionDisabled, options],
   );
 
   /** The next enabled index from `from` in direction `step`, wrapping; −1 if none. */
@@ -205,6 +244,7 @@ export function useCombobox<T>({
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
+      if (disabled) return;
       // Never interrupt an IME: its keys choose candidates, not options.
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       switch (event.key) {
@@ -215,10 +255,10 @@ export function useCombobox<T>({
           const step = event.key === 'ArrowDown' ? 1 : -1;
           if (!isOpen) {
             onOpenChange(true);
-            setActive(seek(step === 1 ? -1 : 0, step));
+            setActiveIndex(seek(step === 1 ? -1 : 0, step));
             return;
           }
-          setActive(seek(activeIndex < 0 ? (step === 1 ? -1 : 0) : activeIndex, step));
+          setActiveIndex(seek(activeIndex < 0 ? (step === 1 ? -1 : 0) : activeIndex, step));
           return;
         }
         case 'Enter':
@@ -235,7 +275,7 @@ export function useCombobox<T>({
           return;
         case 'Tab':
           // Never `preventDefault`: Tab always moves on.
-          if (isOpen && activeIndex >= 0) pick(activeIndex);
+          if (isOpen && completeOnTab && !event.shiftKey && activeIndex >= 0) pick(activeIndex);
           else if (isOpen) onOpenChange(false);
           return;
         case 'Escape':
@@ -253,13 +293,24 @@ export function useCombobox<T>({
           return;
       }
     },
-    [options.length, isOpen, activeIndex, seek, pick, onOpenChange, onEnterWithoutActive],
+    [
+      disabled,
+      options.length,
+      isOpen,
+      activeIndex,
+      setActiveIndex,
+      seek,
+      pick,
+      completeOnTab,
+      onOpenChange,
+      onEnterWithoutActive,
+    ],
   );
 
   return {
     isOpen,
     activeIndex,
-    setActiveIndex: setActive,
+    setActiveIndex,
     isComposing: () => composing.current,
     listboxId,
     optionId,
@@ -271,11 +322,13 @@ export function useCombobox<T>({
       'aria-activedescendant': activeIndex >= 0 ? optionId(activeIndex) : undefined,
       onKeyDown,
       onCompositionStart: () => {
+        if (disabled) return;
         composing.current = true;
+        onCompositionStart?.();
       },
       onCompositionEnd: (event) => {
         composing.current = false;
-        onCompositionEnd?.(event.currentTarget.value);
+        if (!disabled) onCompositionEnd?.(event.currentTarget.value);
       },
     },
     listboxProps: { id: listboxId, role: 'listbox' },

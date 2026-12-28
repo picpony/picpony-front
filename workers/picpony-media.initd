@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+
+description="PicPony Taiwan media relay"
+supervisor="supervise-daemon"
+command="/usr/bin/node"
+command_args="--max-old-space-size=48 /opt/picpony-media/relay.mjs"
+command_user="picpony-media:picpony-media"
+directory="/var/lib/picpony-media"
+respawn_delay=5
+respawn_max=5
+respawn_period=60
+export HOST="${media_host:-127.0.0.1}"
+export PORT="${media_port:-8787}"
+
+depend() {
+    need net
+}

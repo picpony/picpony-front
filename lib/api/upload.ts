@@ -1,6 +1,7 @@
 import { readUserInfo, updateUserInfo } from '@/lib/hooks';
+import { isRatingTag } from '@/lib/tagCategories';
 import { ApiError, FAILURE_MESSAGES, statusMessage, toApiError } from './errors';
-import { API_V1, apiErrorBody, apiRequest } from './http';
+import { API_V1, api, apiErrorBody, apiRequest } from './http';
 
 /**
  * 发布图片 — a picture goes to Derpibooru in two steps:
@@ -19,7 +20,8 @@ import { API_V1, apiErrorBody, apiRequest } from './http';
  */
 
 /** What the form takes, matching Derpibooru's accepted media types. */
-export const UPLOAD_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/webm', 'video/mp4'] as const;
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
+export const UPLOAD_TYPES = [...IMAGE_TYPES, 'video/webm', 'video/mp4'] as const;
 export const UPLOAD_ACCEPT = UPLOAD_TYPES.join(',');
 export const UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
 
@@ -32,11 +34,58 @@ export const RATING_TAGS = [
 ] as const;
 export type RatingTag = (typeof RATING_TAGS)[number]['tag'];
 
+export function isUploadRating(tag: string): tag is RatingTag {
+  return RATING_TAGS.some((rating) => rating.tag === tag);
+}
+
 /** Minimum tag count required on upload (including the rating tag). */
 export const MIN_UPLOAD_TAGS = 3;
 
 /** This app's hop to the relay. */
 export const UPLOAD_SUBMIT_PATH = '/api/upload/submit';
+
+/** This optional step neither stages the work nor sends a Derpibooru credential. */
+export function canAutoTag(file: File | null): boolean {
+  return !!file && file.size > 0 && file.size <= UPLOAD_MAX_BYTES && IMAGE_TYPES.some((type) => type === file.type);
+}
+
+export async function getAutoTagStatus(token: string, signal?: AbortSignal): Promise<boolean> {
+  const data = await api<{ available: boolean }>('GET', '/me/auto-tags/status', { token, signal });
+  if (typeof data?.available !== 'boolean') throw new ApiError('invalid');
+  return data.available;
+}
+
+interface AutoTagResult {
+  tags: string[];
+  cached: boolean;
+  image_sha256: string;
+  first_frame_only?: boolean;
+}
+
+export async function createAutoTags(token: string, file: File, signal?: AbortSignal): Promise<AutoTagResult> {
+  if (!canAutoTag(file)) {
+    throw new ApiError('invalid', {
+      message: '自动打标仅支持不超过 50 MB 的 PNG、JPG、GIF 或 WebP 图片',
+      retryable: false,
+    });
+  }
+  const body = new FormData();
+  body.append('file', file);
+  /* Send the original bytes: the server owns the content hash and reuse window. Like staging,
+     allow the transfer to take longer than a read; the proxy bounds the wait after upload. */
+  const data = await api<AutoTagResult>('POST', '/me/auto-tags', { token, body, signal });
+  if (
+    !Array.isArray(data?.tags) ||
+    data.tags.some((tag) => typeof tag !== 'string' || !tag.trim() || tag.includes(',')) ||
+    typeof data.cached !== 'boolean' ||
+    typeof data.image_sha256 !== 'string' ||
+    (data.first_frame_only !== undefined && typeof data.first_frame_only !== 'boolean')
+  ) {
+    throw new ApiError('invalid');
+  }
+  /* A first frame cannot establish a rating for the whole animation, even on a cache hit. */
+  return data.first_frame_only ? { ...data, tags: data.tags.filter((tag) => !isRatingTag(tag)) } : data;
+}
 
 // ---------------------------------------------------------------------------
 // A multipart write with upload progress

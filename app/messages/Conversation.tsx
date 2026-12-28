@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { MdArrowBack, MdRefresh } from '@/components/icons/common';
-import { MdOutlineEmojiEmotions, MdSend } from '@/components/icons/messages';
+import { EmojiGlyph, SendGlyph } from '@/components/icons/composerGlyphs';
 import Avatar from '@/components/Avatar';
 import IconButton from '@/components/IconButton';
 import Popover from '@/components/Popover';
@@ -225,6 +225,8 @@ export default function Conversation({
      popover off its button. */
   const docked = layout === 'screen' && !wide;
   const [emojiOpen, setEmojiOpen] = useState(false);
+  // An exiting conversation is inert, but its popover portal and Back entry are siblings.
+  if (!active && emojiOpen) setEmojiOpen(false);
   const emojiButtonRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<EmojiPickerHandle>(null);
   const panelId = useId();
@@ -300,11 +302,12 @@ export default function Conversation({
       </header>
 
       <Thread
+        active={active}
         entries={entries}
         isOwn={isOwn}
         me={me}
         contact={{ name: contact.username, avatar: contact.avatar }}
-        loading={first.data === undefined && first.error === undefined}
+        loading={thread.source === undefined && first.error === undefined}
         error={first.data === undefined ? first.error : undefined}
         onRetry={first.refresh}
         older={{
@@ -340,7 +343,7 @@ export default function Conversation({
           shape="square"
           variant="tonal"
           className="touch-size rounded-l-lg rounded-r-xs"
-          icon={<MdOutlineEmojiEmotions />}
+          icon={<EmojiGlyph />}
         />
         {!docked && (
           <Popover
@@ -395,7 +398,7 @@ export default function Conversation({
           className="touch-size rounded-r-lg rounded-l-xs"
           disabled={blank}
           aria-label="发送"
-          icon={<MdSend />}
+          icon={<SendGlyph />}
         />
       </div>
 

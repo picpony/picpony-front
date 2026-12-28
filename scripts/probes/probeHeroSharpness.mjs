@@ -170,7 +170,10 @@ await withNextFixtureServer(
             else fulfil();
           });
           await cdp.send('Fetch.enable', {
-            patterns: [{ urlPattern: '*derpicdn.net*', requestStage: 'Request' }],
+            patterns: ['derpicdn.net', 'derpicdn.muyni.dpdns.org'].map((host) => ({
+              urlPattern: `https://${host}/img/*`,
+              requestStage: 'Request',
+            })),
           });
         }
 

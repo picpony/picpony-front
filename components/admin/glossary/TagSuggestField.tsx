@@ -1,18 +1,16 @@
 'use client';
 
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { Input } from '@/components/Input';
 import Popover, { estimateMenuHeight, suggestionRow } from '@/components/Popover';
 import { SKIP, useResource } from '@/lib/resource';
 import { tagCategoryDot } from '@/lib/tagCategories';
-import { useCombobox } from '@/lib/useCombobox';
+import { useCombobox, useSuggestionQuery } from '@/lib/useCombobox';
 import { formatCount } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { derpiTagSearch } from './resources';
 import type { DerpiTagRow } from './model';
 
-/** Long enough that a tag typed at speed asks Derpibooru once (R9-031). */
-export const SUGGEST_DEBOUNCE_MS = 300;
 const MIN_QUERY = 2;
 
 /** One line — the tag's own name — so the row keeps the dense density step. */
@@ -42,10 +40,8 @@ export default function TagSuggestField({
   label?: string;
 }) {
   const anchorRef = useRef<HTMLDivElement>(null);
-  const [query, setQuery] = useState('');
+  const { keyword: query, lookup, cancel } = useSuggestionQuery();
   const [open, setOpen] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
 
   const read = useResource(derpiTagSearch, query ? { query } : SKIP, {
     keepPrevious: 'glossary-suggest',
@@ -53,25 +49,21 @@ export default function TagSuggestField({
   const options = query ? (read.data ?? []) : [];
 
   const lookUp = (text: string) => {
-    clearTimeout(timer.current);
     const term = text.trim();
-    if (term.length < MIN_QUERY) {
-      setQuery('');
-      return;
-    }
-    setOpen(true);
-    timer.current = setTimeout(() => setQuery(term), SUGGEST_DEBOUNCE_MS);
+    lookup(term.length >= MIN_QUERY ? term : '');
+    if (term.length >= MIN_QUERY) setOpen(true);
   };
 
   const box = useCombobox({
     options,
+    disabled: readOnly,
     open,
     onOpenChange: setOpen,
     onSelect: (tag) => {
-      clearTimeout(timer.current);
-      setQuery('');
+      lookup('');
       onPick(tag);
     },
+    onCompositionStart: cancel,
     onCompositionEnd: (committed) => lookUp(committed),
     resetKey: query,
   });
@@ -83,8 +75,9 @@ export default function TagSuggestField({
   };
 
   return (
-    <div ref={anchorRef}>
+    <>
       <Input
+        shellRef={anchorRef}
         id={id}
         label={label}
         required
@@ -103,9 +96,10 @@ export default function TagSuggestField({
         onBlur={() => setOpen(false)}
       />
       <Popover
-        open={box.isOpen && !readOnly}
+        open={box.isOpen}
         onClose={() => setOpen(false)}
         anchorRef={anchorRef}
+        variant="field"
         maxHeight={288}
         estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
         {...box.listboxProps}
@@ -114,7 +108,7 @@ export default function TagSuggestField({
         {options.map((tag, index) => (
           <div key={tag.name} {...box.getOptionProps(index)} className={cn(ROW.className, box.optionClassName(index))}>
             <span className="grid size-6 shrink-0 place-items-center" aria-hidden="true">
-              <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category))} />
+              <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category, tag.name))} />
             </span>
             <span className="min-w-0 flex-1 truncate font-mono text-label-l text-on-surface">{tag.name}</span>
             <span className="shrink-0 text-label-m tabular-nums text-on-surface-variant">
@@ -123,6 +117,6 @@ export default function TagSuggestField({
           </div>
         ))}
       </Popover>
-    </div>
+    </>
   );
 }

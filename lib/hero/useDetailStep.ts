@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { motionTier } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
 import { cancelImageDetailPrefetch, peekImageDetail, prefetchImageDetail } from '@/lib/detail';
+import { canWarmDetail } from '@/lib/detailAccess';
 import { isEditableTarget } from '@/lib/hooks';
 import { speculationAllowed } from '@/lib/resource';
 import { springTiming } from '@/lib/springTiming';
@@ -526,6 +527,8 @@ export function useDetailStep({
         flush: () => commitSwap(true),
       });
       if (synced === false) return imageHeroController.hasForeground() ? 'busy' : 'refused';
+      // A page read can land under a second drag. The exit takes its pose, not its later moves or release.
+      draggingRef.current = false;
       const generation = ++stepGenerationRef.current;
       viewRef.current = { ...viewRef.current, target: toId, stepping: true };
       readAhead(toId, direction);
@@ -788,6 +791,7 @@ export function useDetailStep({
           }
         },
         onRelease: ({ speed, direction }) => {
+          if (!draggingRef.current || !mountedRef.current) return;
           draggingRef.current = false;
           const element = contentRef.current;
           if (direction === null) {
@@ -795,9 +799,10 @@ export function useDetailStep({
             return;
           }
           void runStep(direction, speed, true).then((started) => {
-            if (!started && contentRef.current && phaseRef.current === 'idle') {
+            if (started || !mountedRef.current || draggingRef.current) return;
+            if (contentRef.current && phaseRef.current === 'idle') {
               startReturnMotion(contentRef.current, speed);
-            } else if (!started) {
+            } else {
               syncStepAnimating();
             }
           });
@@ -823,7 +828,8 @@ export function useDetailStep({
       const source = activeImageSequence();
       for (const id of ids) {
         void prefetchImageDetail(id, { priority: 'background' }).catch(() => undefined);
-        warmImageHeroSource(source?.preview?.(id) ?? peekImageDetail(id)?.image);
+        const preview = source?.preview?.(id) ?? peekImageDetail(id)?.image;
+        if (preview && canWarmDetail(preview)) warmImageHeroSource(preview);
       }
     });
     return () => {

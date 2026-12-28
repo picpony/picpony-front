@@ -174,9 +174,8 @@ function DetailHeaderMarkup({
           <Dot />
           <div className="shrink-0 text-on-surface-variant">
             <span className="sr-only">上传日期</span>
-            {/* The date is the widest field. Driven off the detail frame's container width
-                (globals.css) so narrow frames beside an open desktop sidebar also switch to
-                the compact shape rather than crowding out the uploader's name. */}
+            {/* Split headers measure the space left beside the arrows. Stacked headers
+                use the detail frame, which already excludes the desktop sidebar. */}
             <MetaValue
               value={
                 created && (

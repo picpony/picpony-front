@@ -25,21 +25,10 @@ interface ToggleSwitchProps {
   'aria-label'?: string;
 }
 
-/* The handle's geometry uses FastSpatial; its material uses FastEffects like
-   the other selection controls. A single transition pair cannot express both.
-
-   Written as arbitrary properties, these are the one form the reduced-motion
-   enumeration missed for months — see the note at the bottom of globals.css. Both
-   bracket shapes are matched now, so the handle stops resizing under the
-   preference while its colours keep changing. */
-
-/** Handle geometry: `FastSpatial` — the travel, the press swell and the release all on this one
- *  spring, so they always land together. **A deliberate divergence on the press**: `Switch.kt`
- *  snaps the thumb to its pressed size (`if (isPressed) SnapSpec else animationSpec`), and on a
- *  mouse press that read as abrupt (owner, 2026-10-21), so the swell springs too. Colour is not
- *  geometry, so it keeps its own short clock. */
+/* Scale only the disc, never its grid or check. The press fills the track’s
+   inner diameter without overshooting it. Travel retains FastSpatial. */
 const HANDLE_TRANSITION =
-  '[transition:width_var(--duration-spring-fast-spatial)_var(--ease-spring-fast-spatial),height_var(--duration-spring-fast-spatial)_var(--ease-spring-fast-spatial),background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]';
+  '[transition:scale_var(--duration-spring-default-effects)_var(--ease-spring-effects),background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]';
 /** The check crosses while the handle is still travelling, so it takes the fastest
  *  *effects* spring (ζ1 k3800) rather than a hand-counted 33ms. */
 const ICON_TRANSITION = '[transition:opacity_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]';
@@ -60,31 +49,18 @@ const TRACK_TRANSITION =
  *
  * The spec's `selected-icon` variant: a check on the selected state, nothing on
  * the unselected one (M3 gives the plain switch an empty handle and lets position
- * and colour say it). That resize is why the handle needs two clocks — a state
- * change and a press cannot share one when the sizes differ.
+ * and colour say it).
  *
  * The 40dp state layer is wider and taller than the track and is meant to bleed
  * past it — that overhang is what the press reads as. Nothing in the chain may
  * clip it.
  *
- * The handle grows about its own centre, so the travel is a plain ±10px
- * `translate` on the shell (the spec animates margin on a handle-sized container;
- * centred in a flex track the two are equivalent, and translate does not relayout).
+ * The fixed 28dp shell docks against the actual inside edge of the border.
+ * At fractional zoom the border snaps to whole device pixels; translating
+ * from the centre by 10dp can leave a one-pixel gap. The check stays 16dp.
  *
- * Travel and release use the same FastSpatial spring, so the handle reaches
- * its resting size as it reaches its position; the press swell springs on it too (a
- * deliberate divergence from `Switch.kt`'s snap — see `HANDLE_TRANSITION`). Reduced motion substitutes the
- * critically damped response through the shared spring tokens.
- *
- * And two palette notes. The spec paints the selected icon `on-primary-container`,
- * which assumes that token flips with the scheme; this palette deliberately holds
- * `primary`/`on-primary` constant across schemes, so the check stays `primary` — the
- * documented pair, solved to ≥4.5:1 for every built-in (`primary-ink` on the handle
- * measured 2.0–2.9:1 once `on-primary` became the dark ink of the light fills). And
- * the selected track carries a `primary-ink` edge: on the pale-coated palettes the
- * fill measures ~1:1 against the row it sits on (小蝶 light 1.01:1, 露娜 dark 1.32:1),
- * so "on" was readable only from the handle. Where ink and fill are the same tone the
- * edge is simply invisible.
+ * The selected check uses `primary` over `on-primary`. A primary-ink outline on the
+ * selected track separates even a very pale fill from the row.
  */
 export default function ToggleSwitch({
   checked,
@@ -107,9 +83,9 @@ export default function ToggleSwitch({
    * and holds it for a minimum period after release. The visible result on a tap
    * was the handle still at its 28dp pressed width *after* it had finished
    * travelling — the grip cue outliving the grip. Off a real `pointerup` the shrink
-   * and the travel start in the same frame and, both being the same spring, land
-   * together. `startCenteredRipple` tracks `pointerup`, `pointercancel`, `blur` and
-   * touch scroll slop on `window`, matching `Checkbox` and `Radio` across the whole label.
+   * and the travel start in the same frame. `startCenteredRipple` tracks
+   * `pointerup`, `pointercancel`, `blur` and touch scroll slop on `window`,
+   * matching `Checkbox` and `Radio` across the whole label.
    */
   const [pressed, setPressed] = useState(false);
   const isPressed = pressed && !disabled;
@@ -175,18 +151,16 @@ export default function ToggleSwitch({
           aria-hidden="true"
           data-switch-track={checked ? 'checked' : 'unchecked'}
           data-selection-host=""
-          className={`flex h-8 w-13 items-center justify-center rounded-full border-2 peer-focus-visible:ring-2 peer-focus-visible:focus-ring forced-colors:peer-focus-visible:outline-solid forced-colors:peer-focus-visible:outline-2 forced-colors:peer-focus-visible:outline-offset-2 forced-colors:peer-focus-visible:outline-[color:Highlight] ${TRACK_TRANSITION} ${
+          className={`relative block h-8 w-13 rounded-full border-2 peer-focus-visible:ring-2 peer-focus-visible:focus-ring forced-colors:peer-focus-visible:outline-solid forced-colors:peer-focus-visible:outline-2 forced-colors:peer-focus-visible:outline-offset-2 forced-colors:peer-focus-visible:outline-[color:Highlight] ${TRACK_TRANSITION} ${
             checked
               ? 'border-primary-ink bg-primary forced-mark forced-colors:border-[color:Highlight]'
               : 'border-outline bg-surface-container-highest'
           }`}
         >
-          {/* Shell — carries the travel, nothing else. Same spring as the handle's
-              resize: the two are one movement, and two clocks read as the switch
-              arriving in two instalments. */}
+          {/* The shell moves the centred ripple, disc and check together. */}
           <span
-            className={`spring-fast-spatial flex items-center justify-center transition-[translate] ${
-              checked ? 'translate-x-2.5' : '-translate-x-2.5'
+            className={`absolute inset-y-0 flex w-7 items-center justify-center spring-fast-spatial transition-[left] ${
+              checked ? 'left-[calc(100%_-_--spacing(7))]' : 'left-0'
             }`}
           >
             {/* State layer: the 40dp circle that clips the centred wave (matching `Checkbox` and
@@ -194,7 +168,7 @@ export default function ToggleSwitch({
             <span
               ref={stateLayerRef}
               data-switch-state={checked ? 'checked' : 'unchecked'}
-              className={`ripple-primary pointer-events-none relative isolate grid h-10 w-10 place-items-center overflow-hidden rounded-full ${
+              className={`ripple-primary pointer-events-none relative isolate grid size-10 shrink-0 place-items-center overflow-hidden rounded-full ${
                 checked ? 'text-primary-ink' : 'text-on-surface'
               }`}
             >
@@ -215,31 +189,22 @@ export default function ToggleSwitch({
                 }`}
               />
 
-              {/* Handle. `z-10` keeps it above the ripple, which the global
-                  RippleLayer appends after it.
-                  The pressed width comes from `pressed` rather than an active
-                  variant — see the press-state note. The size classes are spelled
-                  per branch so only one size class is ever emitted: `cn` is a
-                  plain join and would leave Tailwind's output order to pick. */}
               <span
                 data-switch-handle={checked ? 'checked' : 'unchecked'}
                 className={cn(
-                  'relative z-10 grid place-items-center rounded-full',
+                  'absolute inset-0 z-10 m-auto size-7 rounded-full forced-color-adjust-none',
                   HANDLE_TRANSITION,
-                  isPressed ? 'size-7' : checked ? 'size-6' : 'size-4',
+                  isPressed ? '[scale:1]' : checked ? '[scale:calc(6/7)]' : '[scale:calc(4/7)]',
                   checked ? 'bg-on-primary' : 'bg-outline',
                   !checked && !disabled && 'group-hover/switch:bg-on-surface-variant',
-                  'forced-color-adjust-none',
                   checked ? 'forced-colors:bg-[color:HighlightText]' : 'forced-colors:bg-[color:CanvasText]',
                 )}
-              >
-                {/* Only the selected state carries a mark. */}
-                <CheckGlyph
-                  className={`switch-check absolute inset-0 m-auto size-4 text-primary forced-colors:text-[color:Highlight] ${ICON_TRANSITION} ${
-                    checked ? 'opacity-100' : 'opacity-0'
-                  }`}
-                />
-              </span>
+              />
+              <CheckGlyph
+                className={`switch-check absolute inset-0 z-10 m-auto size-4 text-primary forced-color-adjust-none forced-colors:text-[color:Highlight] ${ICON_TRANSITION} ${
+                  checked ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
             </span>
           </span>
         </span>

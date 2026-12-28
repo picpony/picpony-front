@@ -13,12 +13,13 @@ import ToggleSwitch from '@/components/ToggleSwitch';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
 import { formatDateTime } from '@/lib/format';
+import { scrollAppToElement } from '@/lib/scrollTo';
 import * as adminApi from '@/lib/api/admin';
 import { bannerAnnouncements } from '@/lib/resources';
 import type { AdminBannerAnnouncement, BannerTone } from '@/lib/types/message';
 import { AdminForm, AdminNote, FormActions, FormGrid } from '../AdminForm';
 import { AdminListAnchor } from '../paging';
-import { defineAdminQuery, tableError, useAdminQuery } from '../queries';
+import { defineAdminQuery, tableError, type useAdminQuery } from '../queries';
 import { useAdminMutation } from '../useAdminMutation';
 
 export const bannerAnnouncementsQuery = defineAdminQuery('banner-announcements', (token, signal) =>
@@ -96,14 +97,20 @@ function payload(draft: Draft): adminApi.BannerAnnouncementBody {
   };
 }
 
-function BannerAnnouncementsPane({ token }: { token: string }) {
-  const read = useAdminQuery(bannerAnnouncementsQuery, token);
+function BannerAnnouncementsPane({
+  token,
+  read,
+}: {
+  token: string;
+  read: ReturnType<typeof useAdminQuery<AdminBannerAnnouncement[]>>;
+}) {
   const rows = read.data ?? EMPTY_ROWS;
   const createMutation = useAdminMutation(token);
   const updateMutation = useAdminMutation(token);
   const deleteMutation = useAdminMutation(token);
   const { confirmThen, confirmDialog } = useConfirm();
   const formRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [editing, setEditing] = useState<AdminBannerAnnouncement | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -155,7 +162,8 @@ function BannerAnnouncementsPane({ token }: { token: string }) {
     setEditing(row);
     setDraft(draftOf(row));
     setErrors({});
-    formRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    titleRef.current?.focus({ preventScroll: true });
+    scrollAppToElement(formRef.current, { offset: 16 });
   };
 
   const remove = (row: AdminBannerAnnouncement) => {
@@ -210,7 +218,7 @@ function BannerAnnouncementsPane({ token }: { token: string }) {
             href={row.link_url}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-primary underline underline-offset-2"
+            className="prose-link focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
           >
             {row.link_text || '查看详情'}
           </a>
@@ -234,13 +242,14 @@ function BannerAnnouncementsPane({ token }: { token: string }) {
           <IconButton
             size="sm"
             icon={<MdEdit />}
+            selected={editing?.id === row.id}
             aria-label={`编辑横幅公告「${row.title}」`}
             disabled={busy || deleteMutation.pendingKeys.has(row.id)}
             onClick={() => edit(row)}
           />
           <IconButton
             size="sm"
-            variant="danger-text"
+            variant="danger-quiet"
             icon={<MdDeleteOutline />}
             aria-label={`删除横幅公告「${row.title}」`}
             loading={deleteMutation.pendingKeys.has(row.id)}
@@ -254,14 +263,16 @@ function BannerAnnouncementsPane({ token }: { token: string }) {
 
   return (
     <div className="space-y-6">
-      <AdminNote>
-        横幅公告显示在全站页面顶部，访客可关闭；关闭状态按版本记住，修改后会重新显示。内容为纯文本。
-      </AdminNote>
-      <div ref={formRef} className="scroll-mt-4">
-        <AdminForm aria-label="横幅公告表单" onSubmit={submit}>
+      <div ref={formRef}>
+        <AdminForm panel aria-label="横幅公告表单" onSubmit={submit}>
           <SectionHeading as="h3">{editing ? `编辑「${editing.title}」` : '添加横幅公告'}</SectionHeading>
-          <FormGrid>
+          <AdminNote>
+            横幅公告显示在全站页面顶部，访客可关闭；关闭状态按版本记住，修改后会重新显示。内容为纯文本。
+          </AdminNote>
+          <FormGrid from="sm" className="@xl/form:grid-cols-3">
             <Input
+              ref={titleRef}
+              fieldClassName="@xl/form:col-span-2"
               label="标题"
               required
               autoComplete="off"
@@ -283,6 +294,7 @@ function BannerAnnouncementsPane({ token }: { token: string }) {
             />
             <Input
               label="链接地址"
+              fieldClassName="@xl/form:col-span-2"
               helper="可选，http:// 或 https:// 地址"
               autoComplete="off"
               spellCheck={false}
@@ -348,10 +360,10 @@ function BannerAnnouncementsPane({ token }: { token: string }) {
         </AdminForm>
       </div>
       <AdminListAnchor>
+        <SectionHeading as="h3">横幅公告列表</SectionHeading>
         <DataTable<AdminBannerAnnouncement>
           columns={columns}
           rows={rows}
-          listKey={`banner-announcements:${rows.length}`}
           rowKey={(row) => row.id}
           loading={read.loading}
           {...tableError('横幅公告加载失败', read.error)}

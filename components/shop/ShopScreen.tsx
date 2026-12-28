@@ -183,13 +183,14 @@ export default function ShopScreen() {
       onAdd: () => {
         if (addToCart(account, item, limit) === null) {
           showToast(CART_STORAGE_REFUSED, 'error');
-          return;
+          return false;
         }
         showToast(
           '已加入购物车',
           'success',
           docked ? undefined : { action: { label: '查看', onClick: () => setSheetOpen(true) } },
         );
+        return true;
       },
     };
   };

@@ -251,7 +251,7 @@ function CartFooter({
 
 /**
  * Placeholder while item prices and availability for the cart are unresolved.
- * No `data-page-loading`: the item list's own placeholder holds the footer.
+ * No `data-page-loading`: the item list's own placeholder marks the pending page.
  */
 function CartSkeleton() {
   return <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载购物车…" className="min-h-36" />;
@@ -270,7 +270,7 @@ function CartSkeleton() {
  * **Lines come and go in place** (M1-015): a removed line fades where it stood while the lines
  * under it and the footer glide up, an added one fades in where it lands (`PresenceList`); the
  * last line leaving fades the list and its footer out over the empty state arriving on the
- * pane-swap clock, and the first line arriving does the same the other way (`PresenceBlock`).
+ * list clock, and the first line arriving does the same the other way (`PresenceBlock`).
  * The surface follows: the docked card's edge and the sheet's top travel with the content
  * (`FollowHeight`) instead of snapping to it.
  *
@@ -308,7 +308,7 @@ export default function CartPanel({
     return (title ? document.getElementById(title) : null) ?? dialog;
   };
 
-  /* A face that replaces the other in answer to a change arrives on the pane-swap clock; the one
+  /* The list and empty state hand over on the same list clock; the one
      the cart lands on when the shop's answer comes is simply there. */
   const [shownFace, setShownFace] = useState(face);
   const [arrived, setArrived] = useState<'list' | 'empty' | null>(null);
@@ -327,7 +327,7 @@ export default function CartPanel({
     body = (
       <>
         <PresenceBlock show={entries.length > 0} fallbackFocus={landing}>
-          <div className={cn(arrived === 'list' && 'animate-page-transition')}>
+          <div className={cn(arrived === 'list' && 'animate-list-swap')}>
             <PresenceList items={entries} getKey={(entry) => entry.line.id} variant="list" fallbackFocus={landing}>
               {(rows, ref) => (
                 <ul ref={ref} aria-label="购物车中的商品" className={DIVIDED}>
@@ -348,9 +348,9 @@ export default function CartPanel({
           </div>
         </PresenceBlock>
         <PresenceBlock show={entries.length === 0}>
-          <div className={cn(arrived === 'empty' && 'animate-page-transition')}>
+          <div className={cn(arrived === 'empty' && 'animate-list-swap')}>
             {/* Its entrance stands down where it replaces the list: that swap is the press's
-                answer, faded on the pane-swap clock, not an entrance the app volunteers. */}
+                answer, not an entrance the app volunteers. */}
             <EmptyState
               size="inline"
               entrance={arrived !== 'empty'}

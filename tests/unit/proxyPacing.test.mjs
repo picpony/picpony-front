@@ -196,6 +196,26 @@ test('P1-F1: a body is bounded by its pace, then the answer by 30s, never by one
   assert.equal(signal.aborted, false);
 });
 
+test('auto-tagging grants time for vision inference only after the image finishes streaming', async () => {
+  const proxy = loadProxy(async (_url, init) => {
+    await new Response(init.body).arrayBuffer();
+    assert.deepEqual(
+      proxy.live().map((timer) => timer.ms),
+      [80_000],
+    );
+    return Response.json({ tags: [] });
+  });
+  const body = new FormData();
+  body.set('file', new Blob(['image']), 'work.png');
+  const result = await proxy.exports.POST(
+    request('https://app.invalid/api/v1/me/auto-tags', { method: 'POST', body }),
+    context('me', 'auto-tags'),
+  );
+  assert.equal(result.status, 200);
+  assert.equal(proxy.timers[0].ms, 30_000);
+  assert.equal(proxy.live().length, 0);
+});
+
 test('P1-F1 / P4-O2: a stalled body aborts the upstream call and answers 408, not an outage', async () => {
   const body = new ReadableStream({ start() {} });
   const proxy = loadProxy(
@@ -565,6 +585,8 @@ test('P1-F2: security headers skip exactly the handlers with their own sandbox p
     '/api/search/',
     '/api/search/api/upload-search',
     '/api/search/api/reverse-search',
+    '/api/media/img/view/2014/8/18/702641.png',
+    '/API/MEDIA/img/2024/1/1/1/large.png',
     '/s/',
     '/s/abc123',
     '/s/AbCdEfGhIjKlMnOpQrStUvWx',
@@ -582,6 +604,8 @@ test('P1-F2: security headers skip exactly the handlers with their own sandbox p
     '/api/upload/submitx',
     '/api/search',
     '/api/searchx',
+    '/api/media',
+    '/api/mediax/',
     '/api.php',
     '/relay',
     '/relayX',

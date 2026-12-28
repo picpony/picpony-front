@@ -4,7 +4,7 @@ import { useId, useState, type ComponentType, type ReactNode } from 'react';
 import Button from '@/components/Button';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
-import { Field, Input, Textarea } from '@/components/Input';
+import { Input, Textarea } from '@/components/Input';
 import Select from '@/components/Select';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
@@ -73,6 +73,13 @@ export function ReadState({
 export function fieldErrors(error: unknown): Record<string, string> {
   return error instanceof FormProblem ? error.fields : { form: apiErrorMessage(error) };
 }
+export interface EditorFields {
+  values: Values;
+  onChange: (next: Values) => void;
+  errors: Record<string, string>;
+  busy: boolean;
+}
+
 export function SettingsFields({
   fields,
   values,
@@ -124,9 +131,16 @@ export function SettingsFields({
                 disabled={locked}
               />
             ) : f.options ? (
-              <Field helper={f.helper} error={errors[f.key]}>
-                <Select label={f.label} value={stringValue} options={f.options} onChange={set} disabled={locked} />
-              </Field>
+              <Select
+                label={f.label}
+                value={stringValue}
+                options={f.options}
+                onChange={set}
+                disabled={locked}
+                fieldWidth={fullSpan[index] ? 'medium' : 'full'}
+                helper={f.helper}
+                error={errors[f.key]}
+              />
             ) : multiline ? (
               <Textarea
                 label={f.label}
@@ -170,6 +184,7 @@ export function ConfigEditor<R extends object = Record<string, unknown>>({
   save,
   refresh,
   confirmation,
+  extraFields,
   headerActions,
   children,
   saved = '已保存设置',
@@ -183,6 +198,7 @@ export function ConfigEditor<R extends object = Record<string, unknown>>({
   save: (v: Values) => Promise<R>;
   refresh: (data: R, values: Values) => void;
   confirmation?: (v: Values) => string;
+  extraFields?: (editor: EditorFields) => ReactNode;
   headerActions?: ReactNode;
   children?: ReactNode;
   saved?: string;
@@ -196,6 +212,15 @@ export function ConfigEditor<R extends object = Record<string, unknown>>({
   const { confirmThen, confirmDialog } = useConfirm();
   /* The form is named by its heading, not by an `aria-label` restating it (G4-031). */
   const heading = useId();
+  const editor: EditorFields = {
+    values,
+    busy: mutation.busy || readOnly,
+    errors,
+    onChange: (next) => {
+      setDraft({ values: next });
+      setErrors({});
+    },
+  };
   const submit = () => {
     if (mutation.isPending() || readOnly) return;
     try {
@@ -226,21 +251,13 @@ export function ConfigEditor<R extends object = Record<string, unknown>>({
   };
   return (
     <>
-      <AdminForm onSubmit={submit} aria-labelledby={heading}>
+      <AdminForm panel onSubmit={submit} aria-labelledby={heading}>
         <SectionHeading as="h3" id={heading} actions={headerActions}>
           {title}
         </SectionHeading>
         {children}
-        <SettingsFields
-          fields={fields}
-          values={values}
-          busy={mutation.busy || readOnly}
-          errors={errors}
-          onChange={(v) => {
-            setDraft({ values: v });
-            setErrors({});
-          }}
-        />
+        <SettingsFields fields={fields} {...editor} />
+        {extraFields?.(editor)}
         {errors.form && (
           <p role="alert" className="text-body-s text-error">
             {errors.form}

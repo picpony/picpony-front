@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { MdClose, MdDeleteSweep, MdHistory, MdImageSearch, MdSearch, MdWarningAmber } from 'react-icons/md';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { MdDeleteSweep, MdHistory, MdWarningAmber } from 'react-icons/md';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
 import { SearchGlyph } from '@/components/icons/SearchGlyph';
-import { Input } from '@/components/Input';
 import Popover, { estimateMenuHeight, suggestionRow } from '@/components/Popover';
+import SearchInput from '@/components/SearchInput';
 import type { TagSuggestion } from '@/lib/api/semantic';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
@@ -14,7 +14,7 @@ import { SKIP, useResource } from '@/lib/resource';
 import { tagSuggestions } from '@/lib/resources';
 import { hasCjk } from '@/lib/searchQuery';
 import { tagCategory, tagCategoryDot } from '@/lib/tagCategories';
-import { useCombobox } from '@/lib/useCombobox';
+import { useCombobox, useSuggestionQuery } from '@/lib/useCombobox';
 import { cn } from '@/lib/utils';
 import { clearSearchHistory, readSearchHistory } from './searchHistory';
 
@@ -46,9 +46,6 @@ function keywordAt(value: string, caret: number): string {
     .trim();
   return tag.length >= 2 || hasCjk(tag) ? tag : '';
 }
-
-/** Long enough that a word typed at speed asks once, short enough to feel immediate. */
-const LOOKUP_DEBOUNCE_MS = 300;
 
 /**
  * The search bar's own suggestion row — 56dp, 8dp inside the 28dp view, a 20dp corner, and
@@ -95,10 +92,8 @@ export default function SearchField({
   const ownRef = useRef<HTMLInputElement>(null);
   const inputRef = externalRef ?? ownRef;
   const [listOpen, setListOpen] = useState(false);
-  const [keyword, setKeyword] = useState('');
+  const { keyword, lookup, cancel } = useSuggestionQuery();
   const [recents, setRecents] = useState<string[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
 
   const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, {
     keepPrevious: 'search-field',
@@ -122,19 +117,10 @@ export default function SearchField({
 
   /** Schedule the lookup for the term at `caret`; a term too short to ask about closes the list. */
   const lookUp = (text: string, caret: number) => {
-    clearTimeout(timer.current);
-    if (text.trim() === '') {
-      setKeyword('');
-      openRecents();
-      return;
-    }
     const next = keywordAt(text, caret);
-    if (!next) {
-      setKeyword('');
-      return;
-    }
-    setListOpen(true);
-    timer.current = setTimeout(() => setKeyword(next), LOOKUP_DEBOUNCE_MS);
+    lookup(next);
+    if (text.trim() === '') openRecents();
+    else if (next) setListOpen(true);
   };
 
   const insertTag = (tag: TagSuggestion) => {
@@ -147,7 +133,7 @@ export default function SearchField({
     const inserted = `${term.prefix}${tag.en}${after.trim() === '' ? ', ' : ''}`;
     const next = `${before}${inserted}${after.trim() === '' ? '' : after}`;
     onValueChange(next);
-    setKeyword('');
+    lookup('');
     const position = before.length + inserted.length;
     requestAnimationFrame(() => {
       const field = inputRef.current;
@@ -158,9 +144,9 @@ export default function SearchField({
   };
 
   const pick = (option: FieldOption) => {
-    clearTimeout(timer.current);
+    cancel();
     if (option.kind === 'recent') {
-      setKeyword('');
+      lookup('');
       onRecentPick(option.query);
     } else if (option.kind === 'clear-recent') {
       clearSearchHistory();
@@ -178,115 +164,79 @@ export default function SearchField({
       setListOpen(open);
     },
     onSelect: pick,
+    onCompositionStart: cancel,
     onCompositionEnd: (committed) => lookUp(committed, inputRef.current?.selectionStart ?? committed.length),
     resetKey: empty ? '' : keyword,
   });
 
-  const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const next = event.target.value;
+  const handleChange = (next: string) => {
     onValueChange(next);
     /* Pinyin fragments are not words: the lookup waits for the committed text. */
     if (box.isComposing()) return;
-    lookUp(next, event.target.selectionStart ?? next.length);
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    box.inputProps.onKeyDown(event);
-    /* Escape with the list closed clears the text, as a search field's Escape does — the
-       list, when open, has already taken the key. Never during a composition: an IME's
-       cancel arrives as Escape. */
-    if (
-      event.key === 'Escape' &&
-      !event.defaultPrevented &&
-      value &&
-      !event.nativeEvent.isComposing &&
-      event.keyCode !== 229
-    ) {
-      event.preventDefault();
-      clearTimeout(timer.current);
-      setKeyword('');
-      onValueChange('');
-    }
+    lookUp(next, inputRef.current?.selectionStart ?? next.length);
   };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    clearTimeout(timer.current);
-    setKeyword('');
+    lookup('');
     setListOpen(false);
     onSubmit(value);
   };
 
-  const clear = () => {
-    clearTimeout(timer.current);
-    setKeyword('');
-    onValueChange('');
-    openRecents();
-    inputRef.current?.focus();
-  };
-
   return (
     <form role="search" onSubmit={handleSubmit} action="">
-      <div ref={wrapRef}>
-        <Input
-          ref={inputRef}
-          type="text"
-          size="lg"
-          icon={<MdSearch size={ICON.standard} />}
-          value={value}
-          onChange={handleChange}
-          placeholder={placeholder}
-          aria-label="搜索图片"
-          /* The app bar's 搜索 finds the field by this when /search is already on screen. */
-          data-search-field=""
-          /* The phone keyboard's return key says 搜索, and nothing second-guesses a tag name:
+      <SearchInput
+        shellRef={wrapRef}
+        ref={inputRef}
+        variant="search"
+        value={value}
+        onChange={handleChange}
+        onClear={(source) => {
+          lookup('');
+          onValueChange('');
+          if (source === 'button') openRecents();
+        }}
+        placeholder={placeholder}
+        aria-label="搜索图片"
+        /* The app bar's 搜索 finds the field by this when /search is already on screen. */
+        data-search-field=""
+        /* The phone keyboard's return key says 搜索, and nothing second-guesses a tag name:
              no capitalising, no autocorrect, no spellcheck underline, and no form history
              dropped over the app's own list. */
-          inputMode="search"
-          enterKeyHint="search"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          {...box.inputProps}
-          onKeyDown={handleKeyDown}
-          onPointerDown={() => {
-            if (empty) openRecents();
-          }}
-          /* Read, not opened: ArrowDown on an empty field opens the recent searches, and it can
+        inputMode="search"
+        enterKeyHint="search"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        {...box.inputProps}
+        onPointerDown={() => {
+          if (empty) openRecents();
+        }}
+        /* Read, not opened: ArrowDown on an empty field opens the recent searches, and it can
              only open a list that has rows. */
-          onFocus={() => setRecents(readSearchHistory())}
-          onBlur={() => setListOpen(false)}
-          /* Inside the box: the clear control while there is text (M3's search bar), then the
+        onFocus={() => setRecents(readSearchHistory())}
+        onBlur={() => setListOpen(false)}
+        /* Inside the box: the clear control while there is text (M3's search bar), then the
              two actions. Only the submit carries a container; the other two are glyphs at the
-             field's trailing-icon ink. Below `sm` the submit is its glyph alone. */
-          trailing={
-            <>
-              {value && (
-                <IconButton
-                  dismiss
-                  aria-label="清除"
-                  icon={<MdClose />}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={clear}
-                />
-              )}
-              <IconButton
-                variant="standard"
-                onClick={onImageSearch}
-                aria-label="以图搜图"
-                icon={<MdImageSearch />}
-                className={value ? 'max-sm:hidden' : undefined}
-              />
-              {/* The submit takes the app bar's own search glyph, so a press lifts the magnifier
+             field's trailing-icon ink. In a compact column the submit is its glyph alone. */
+        trailing={
+          <>
+            <IconButton
+              variant="standard"
+              onClick={onImageSearch}
+              aria-label="以图搜图"
+              icon={<SearchGlyph image />}
+              className={value ? 'compact:hidden' : undefined}
+            />
+            {/* The submit takes the app bar's own search glyph, so a press lifts the magnifier
                   and crosses the glint exactly as the header's 搜索 does. */}
-              <Button type="submit" variant="filled" icon={<SearchGlyph />} responsiveLabel>
-                搜索
-              </Button>
-            </>
-          }
-        />
-      </div>
+            <Button type="submit" variant="filled" icon={<SearchGlyph />} responsiveLabel>
+              搜索
+            </Button>
+          </>
+        }
+      />
       <Popover
         open={box.isOpen}
         onClose={() => setListOpen(false)}
@@ -338,13 +288,13 @@ function OptionRow({ option, safeMode }: { option: FieldOption; safeMode: boolea
     );
   }
   const { tag } = option;
-  const category = tagCategory(tag.category);
+  const category = tagCategory(tag.category, tag.en);
   const restricted = safeMode && tag.restricted;
   return (
     <>
       {/* The category's ink tone at 10px: a container-weight dot is invisible on the view. */}
       <span className="grid size-6 shrink-0 place-items-center" aria-hidden="true">
-        <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category))} />
+        <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category, tag.en))} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-body-l text-on-surface">{tag.cn || tag.en}</span>

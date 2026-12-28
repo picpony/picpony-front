@@ -56,26 +56,11 @@ export function getHeroBoxTransform(
   };
 }
 
-/**
- * Transform for the media inside the flyer. The gallery thumbnail is
- * `object-cover` (cropped) while the detail media is `object-contain`, so the
- * inner layer must morph its own crop as the outer box changes aspect ratio.
- * Expressed relative to the already-scaled outer box.
- */
-export function getHeroCoverTransform(
-  base: HeroRect,
-  display: HeroRect,
-  host: HeroHost,
-  precomputedOuter?: HeroBoxTransform,
-): HeroBoxTransform {
-  const outer = precomputedOuter ?? getHeroBoxTransform(base, display, host);
-  const cover = Math.max(outer.scaleX, outer.scaleY);
-  return {
-    x: (display.width - base.width * cover) / (2 * outer.scaleX),
-    y: (display.height - base.height * cover) / (2 * outer.scaleY),
-    scaleX: cover / outer.scaleX,
-    scaleY: cover / outer.scaleY,
-  };
+/** The inner scale makes the outer box cover uniformly. Its fixed transform origin matches
+ *  the thumbnail’s object-position, including when the same track plays in reverse. */
+export function formatHeroCoverScale({ scaleX, scaleY }: HeroBoxTransform) {
+  const cover = Math.max(scaleX, scaleY);
+  return `scale(${cover / scaleX}, ${cover / scaleY})`;
 }
 
 export function formatHeroTransform({ x, y, scaleX, scaleY }: HeroBoxTransform) {
@@ -544,7 +529,7 @@ function sampledCropRetrace(
 
 /**
  * The fraction of the flyer's frame that is on screen: `min(a / aBase, aBase / a)`. Falls out
- * of `getHeroCoverTransform` — the canvas is object-cover, so it reduces to a function of the
+ * of `formatHeroCoverScale` — the canvas is object-cover, so it reduces to a function of the
  * box's aspect alone. This is what to measure: it is what the viewer actually sees.
  */
 export function heroArcCoverFraction(rect: HeroRect, baseAspect: number) {

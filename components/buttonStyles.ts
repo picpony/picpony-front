@@ -92,11 +92,11 @@ const SIZES: Record<ButtonSize, string> = {
   lg: 'h-14 gap-2 px-6 text-title-m [&>svg]:size-6 [&>span>svg]:size-6',
 };
 
-/** Icon-only footprint per size, used when the label collapses on mobile. */
+/** Icon-only footprint per size, used when the containing column runs short of room. */
 const ICON_ONLY: Record<ButtonSize, string> = {
-  xs: 'max-sm:w-8 max-sm:px-0',
-  md: 'max-sm:w-10 max-sm:px-0',
-  lg: 'max-sm:w-14 max-sm:px-0',
+  xs: 'compact:w-8 compact:px-0',
+  md: 'compact:w-10 compact:px-0',
+  lg: 'compact:w-14 compact:px-0',
 };
 
 /* A long label must stay inside its enclosure; an explicit cap still wins. */
@@ -174,7 +174,7 @@ export function buttonClasses({
     loading ? 'cursor-wait' : disabled ? 'cursor-not-allowed' : 'cursor-pointer',
     /* Material changes share FastEffects with the icon button and text field; the corner morph
        is on DefaultEffects, as `Button.kt` (no bounce in a shape morph). */
-    '[transition:color_var(--duration-spring-fast-effects)_var(--ease-spring-effects),background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects),box-shadow_var(--duration-spring-fast-effects)_var(--ease-spring-effects),border-radius_var(--duration-spring-default-effects)_var(--ease-spring-effects)]',
+    'transition-button',
     variant === 'on-fill' ? 'focus-visible:inset-ring-2' : 'focus-visible:ring-2',
     /* Hover/focus/press are the shared M3 state layer. No press scale: a transforming
        button is one more thing the hero flight's rect read can catch mid-change (a corner

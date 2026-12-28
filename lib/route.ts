@@ -1,18 +1,12 @@
 /**
- * Request lines: which host answers a Derpibooru API request, and who decides.
- *
- * Applies only to Derpibooru `/api/` calls; PicPony's own API base, avatars, banners and
- * Derpibooru media (`derpicdn.net`, direct) are not part of it. A line is a server-pushed
- * policy, not a user preference: only when it says `auto` does the visitor's own PicPony API
- * toggle get a vote — and when it is forced, settings hide the API switch and report the forced
- * value. The line is applied per request over the canonical URL (the base constants stay immutable
- * string literals — a bundler folds an `export const` into every call site, so reassigning the
- * module binding changes nothing), and the policy is inlined into the document (read by
- * `lib/bootstrap.server.ts` and serialized by `lib/route.server.ts`) so `proxyFetch` never waits
- * on a client round trip for it.
+ * The API and media policies share a bootstrap snapshot but are resolved independently.
+ * Only an `auto` API policy consults the visitor’s API preference. Media acceleration has
+ * a separate override that never changes the stored preference or canonical image records.
+ * See docs/request-lines.md.
  */
 
 import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
+import { isMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
 import type { SeasonalThemePublic, SiteStatusResponse, WebsiteRoutingPolicy } from '@/lib/types/site';
 import { installSeasonalThemes } from '@/lib/seasonalThemes';
 import {
@@ -42,9 +36,7 @@ const API_LINE_LABELS: Record<ApiLine, string> = {
 /** Read straight from `localStorage` per call, like `getBrowsingSettings` does. */
 function readUseHongKongRelay(): boolean {
   try {
-    return typeof localStorage === 'undefined'
-      ? true
-      : (localStorage.getItem(LS_KEYS.useHongKongRelay) ?? 'true') !== 'false';
+    return localStorage.getItem(LS_KEYS.useHongKongRelay) !== 'false';
   } catch {
     return true;
   }
@@ -56,6 +48,8 @@ const policy = {
   api: 'auto' as ApiPolicy,
   thirdPartyUrl: '',
   thirdPartyPassApiKey: false,
+  forceMediaAcceleration: false,
+  forcedMediaMethod: null as MediaMethod | null,
 };
 
 // --- Subscription, for /settings' picker and status line --------------------
@@ -102,6 +96,11 @@ function validThirdPartyOrigin(raw: string): string {
   return '';
 }
 
+/** A missing or unrecognised pin leaves the choice to the device, not the default Worker. */
+function validForcedMediaMethod(forced: boolean | undefined, method: unknown): MediaMethod | null {
+  return forced === true && isMediaMethod(method) ? method : null;
+}
+
 function applyRoutePolicy(status: SiteStatusResponse) {
   const thirdParty = validThirdPartyOrigin(status.global_api_third_party_url ?? '');
   const api = status.global_api_route_policy ?? 'auto';
@@ -109,6 +108,8 @@ function applyRoutePolicy(status: SiteStatusResponse) {
   policy.api = usable ? (api as ApiPolicy) : 'auto';
   policy.thirdPartyUrl = thirdParty;
   policy.thirdPartyPassApiKey = status.global_api_third_party_pass_api_key === true;
+  policy.forceMediaAcceleration = status.global_force_media_acceleration === true;
+  policy.forcedMediaMethod = validForcedMediaMethod(policy.forceMediaAcceleration, status.global_forced_media_method);
 
   syncLinePrefs();
 }
@@ -116,22 +117,18 @@ function applyRoutePolicy(status: SiteStatusResponse) {
 let ready: Promise<void> | null = null;
 let policyReadGeneration = 0;
 
-/**
- * How long a request may wait for a policy the document did not carry. The client fetch has a
- * 10s ceiling of its own, and every `proxyFetch` awaits this — so a failed server read used to hold
- * the first Derpibooru request of the page for up to ten seconds. Past this the request goes out
- * on the defaults, and the policy re-routes everything after it the moment it lands.
- */
+/** A late policy governs subsequent requests without holding up this one. */
 const POLICY_WAIT_MS = 2_000;
 
 function boundedWait(load: Promise<void>): Promise<void> {
   if (typeof window === 'undefined') return load;
   return new Promise((resolve) => {
     const timer = window.setTimeout(resolve, POLICY_WAIT_MS);
-    void load.finally(() => {
+    const done = () => {
       window.clearTimeout(timer);
       resolve();
-    });
+    };
+    void load.then(done, done);
   });
 }
 
@@ -143,6 +140,8 @@ declare global {
       api?: string;
       thirdPartyUrl?: string;
       thirdPartyPassApiKey?: boolean;
+      forceMediaAcceleration?: boolean;
+      forcedMediaMethod?: MediaMethod | null;
       blockFilters?: BlockFilters;
       /** The public image blacklist, sorted ids (`lib/blockFilters.ts`). */
       blacklist?: number[];
@@ -152,21 +151,9 @@ declare global {
   }
 }
 
-/**
- * Resolve the policy once, before anything is allowed to pick a line.
- *
- * `proxyFetch` awaits this on every call — that await is what stops the first cold-load request
- * going out on the wrong host, and it cannot be left to a boundary whose mount order varies.
- * The document normally already carries the answer (`lib/bootstrap.server.ts` reads it during SSR
- * and `app/layout.tsx` inlines it via `lib/route.server.ts`), in which case this sends nothing;
- * the client fetch is the fallback for a server read that timed out or failed.
- *
- * **It never rejects**: any failure leaves the `auto` defaults in place, because a rejection
- * would lock every Derpibooru request behind one dead fetch. And it never holds a request longer
- * than `POLICY_WAIT_MS` for a policy the document lacked (see there).
- */
+/** Prefer the inline snapshot. A failed bootstrap also needs the public search rules. */
 export function ensureRoutePolicy(): Promise<void> {
-  ready ??= adoptInlinePolicy() ?? boundedWait(loadRoutePolicy());
+  ready ??= adoptInlinePolicy() ?? boundedWait(loadRoutePolicy(true));
   return ready;
 }
 
@@ -184,17 +171,19 @@ function adoptInlinePolicy(): Promise<void> | null {
     global_api_route_policy: inline.api,
     global_api_third_party_url: inline.thirdPartyUrl,
     global_api_third_party_pass_api_key: inline.thirdPartyPassApiKey,
+    global_force_media_acceleration: inline.forceMediaAcceleration,
+    global_forced_media_method: inline.forcedMediaMethod,
   });
   return Promise.resolve();
 }
 
-/** Re-read the policy for /settings' refresh control — always a real request, since the inlined
- *  document is up to `BOOTSTRAP_REVALIDATE_S` old (`lib/bootstrap.server.ts`). The global is
- *  dropped so nothing can later adopt the value this call just superseded. */
+/** Only the refresh control waits for the full read. Gallery requests keep their 2s bound. */
 export function refreshRoutePolicy(): Promise<void> {
+  const needsBootstrap = !ready && !adoptInlinePolicy();
+  const refresh = loadRoutePolicy(needsBootstrap);
   if (typeof window !== 'undefined') delete window.__picponyRoutePolicy;
-  ready = loadRoutePolicy();
-  return ready;
+  ready = boundedWait(refresh);
+  return refresh;
 }
 
 /** Apply only the acknowledged fields, superseding older reads. */
@@ -207,6 +196,8 @@ export function applySavedRoutePolicy(patch: Partial<SiteStatusResponse>): void 
     global_api_route_policy: policy.api,
     global_api_third_party_url: policy.thirdPartyUrl,
     global_api_third_party_pass_api_key: policy.thirdPartyPassApiKey,
+    global_force_media_acceleration: policy.forceMediaAcceleration,
+    global_forced_media_method: policy.forcedMediaMethod,
   };
   for (const key of ['global_api_route_policy', 'global_api_third_party_url'] as const) {
     if (typeof patch[key] === 'string') merged[key] = patch[key];
@@ -214,16 +205,16 @@ export function applySavedRoutePolicy(patch: Partial<SiteStatusResponse>): void 
   if (typeof patch.global_api_third_party_pass_api_key === 'boolean') {
     merged.global_api_third_party_pass_api_key = patch.global_api_third_party_pass_api_key;
   }
+  if (typeof patch.global_force_media_acceleration === 'boolean') {
+    merged.global_force_media_acceleration = patch.global_force_media_acceleration;
+    // A legacy boolean-only save clears the pin. An API-only save leaves it alone.
+    merged.global_forced_media_method = null;
+  }
+  if (patch.global_forced_media_method !== undefined) {
+    merged.global_forced_media_method = patch.global_forced_media_method;
+  }
   applyRoutePolicy(merged);
   ready = Promise.resolve();
-}
-
-/** `AbortSignal.timeout` where the engine has it; older Safari simply waits (the read still
- *  cannot hold a request past `POLICY_WAIT_MS`). */
-function timeout(ms: number): AbortSignal | undefined {
-  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-    ? AbortSignal.timeout(ms)
-    : undefined;
 }
 
 /**
@@ -237,56 +228,54 @@ export function routePolicyFromWire(data: WebsiteRoutingPolicy): SiteStatusRespo
     global_api_route_policy: data.policy.api_policy,
     global_api_third_party_url: data.policy.third_party_url ?? '',
     global_api_third_party_pass_api_key: data.policy.third_party_pass_api_key,
+    global_force_media_acceleration: data.policy.force_media_acceleration === true,
+    global_forced_media_method: validForcedMediaMethod(
+      data.policy.force_media_acceleration,
+      data.policy.forced_media_method,
+    ),
   };
 }
 
-/** The browser's path to the backend (`app/api/v1/[...path]`); spelled here rather than imported
- *  from `lib/api/http`, which would pull the session layer into the request-line module. */
-const API_V1 = '/api/v1';
+/** Public reads stay independent of the session transport. */
+async function publicJson<T>(path: string): Promise<T | null> {
+  try {
+    const response = await fetch(`/api/v1${path}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout?.(10_000),
+    });
+    return response.ok ? ((await response.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
 
-async function loadRoutePolicy(): Promise<void> {
+async function loadPublicRules() {
+  const inline = window.__picponyRoutePolicy;
+  await Promise.allSettled([
+    !inline?.blockFilters &&
+      publicJson('/filters/block-tags').then((raw) => {
+        const filters = parseBlockFilters(raw);
+        if (filters) installBlockFilters(filters);
+      }),
+    !inline?.blacklist &&
+      readWholeBlacklist((page) =>
+        publicJson(`/image-blocklist?page=${page}&limit=${PUBLIC_BLACKLIST_PAGE_LIMIT}`),
+      ).then((ids) => {
+        if (ids) installPublicBlacklist(ids);
+      }),
+  ]);
+}
+
+async function loadRoutePolicy(needsBootstrap: boolean): Promise<void> {
   if (typeof window === 'undefined') return;
   const generation = ++policyReadGeneration;
-  try {
-    /* No `Authorization` header: all three resources are public. The filter and blacklist
-       bodies are read by `lib/blockFilters.ts`, as on the server. */
-    const inlineFilters = window.__picponyRoutePolicy?.blockFilters;
-    const inlineBlacklist = window.__picponyRoutePolicy?.blacklist;
-    /* Each read settles on its own — started inside a promise, so even a transport that throws
-       synchronously cannot abort its siblings and settle the policy before its own read lands. */
-    const settle = <T>(read: () => Promise<T | null>): Promise<T | null> =>
-      Promise.resolve()
-        .then(read)
-        .catch(() => null);
-    const json = async <T>(path: string): Promise<T | null> => {
-      const response = await fetch(`${API_V1}${path}`, {
-        cache: 'no-store',
-        signal: timeout(10_000),
-      });
-      return response.ok ? ((await response.json()) as T) : null;
-    };
-    const [data, filters, blacklist] = await Promise.all([
-      settle(() => json<WebsiteRoutingPolicy>('/routing-policy')),
-      inlineFilters
-        ? Promise.resolve(inlineFilters)
-        : settle(async () => parseBlockFilters(await json<unknown>('/filters/block-tags'))),
-      Array.isArray(inlineBlacklist)
-        ? Promise.resolve(inlineBlacklist)
-        : settle(() =>
-            readWholeBlacklist((page) =>
-              json<unknown>(`/image-blocklist?page=${page}&limit=${PUBLIC_BLACKLIST_PAGE_LIMIT}`),
-            ),
-          ),
-    ]);
-    if (filters && generation === policyReadGeneration) installBlockFilters(filters);
-    if (blacklist && generation === policyReadGeneration) installPublicBlacklist(blacklist);
-    if (data && generation === policyReadGeneration) applyRoutePolicy(routePolicyFromWire(data));
-  } catch {
-    /* Offline or an unreadable body — all mean "no policy", which is what the defaults already
-       say. Swallowed rather than logged loudly; this runs on every cold load. */
+  const rules = needsBootstrap && loadPublicRules();
+  const data = await publicJson<WebsiteRoutingPolicy>('/routing-policy');
+  // A slow blocklist must not hold a valid forced line past the policy deadline.
+  if (generation === policyReadGeneration && typeof data?.policy?.api_policy === 'string') {
+    applyRoutePolicy(routePolicyFromWire(data));
   }
-  /* Unconditional, so the failure path still notifies `/settings` to re-read stored prefs. */
-  if (generation === policyReadGeneration) syncLinePrefs();
+  await rules;
 }
 
 // --- Resolution -------------------------------------------------------------
@@ -294,15 +283,34 @@ async function loadRoutePolicy(): Promise<void> {
 export const apiPolicy = () => policy.api;
 export const isApiForced = () => policy.api !== 'auto';
 
+/** Hydration can read the effective line before the shell adopts the inline snapshot. */
+function mediaPolicy() {
+  if (!ready && typeof window !== 'undefined' && window.__picponyRoutePolicy?.api) {
+    return window.__picponyRoutePolicy;
+  }
+  return policy;
+}
+
+export function isMediaForced(): boolean {
+  return mediaPolicy().forceMediaAcceleration === true;
+}
+
+export function forcedMediaMethod(): MediaMethod | null {
+  const active = mediaPolicy();
+  return validForcedMediaMethod(active.forceMediaAcceleration, active.forcedMediaMethod);
+}
+
 /** Notify subscribers (such as `/settings`) after the policy or stored preference changes. */
 export function syncLinePrefs() {
   emit();
 }
 
-export function resolveApiLine(): ApiLine {
+export function resolveApiLine(requiresKey = false): ApiLine {
   /* The window test comes first: the relay line is a browser-relative URL that Node's
      `fetch` rejects outright, and a *forced* `picpony_api` would otherwise slip past it. */
   if (typeof window === 'undefined') return 'direct';
+  // Never send account-only reads anonymously or attach their key to an untrusted mirror.
+  if (requiresKey && policy.api === 'third_party' && !policy.thirdPartyPassApiKey) return 'picpony_api';
   if (policy.api !== 'auto') return policy.api;
   return readUseHongKongRelay() ? 'picpony_api' : 'direct';
 }
@@ -351,25 +359,21 @@ export function canonicalDerpiUrl(url: string): string {
   return parsed.toString();
 }
 
-/**
- * Rewrite a Derpibooru URL for one line. Every line starts from the canonical `derpibooru.org`
- * spelling: `trixiebooru.org` is the same site, and the relay keys its cache on the canonical one.
- */
+/** Only the relay cache uses the canonical hostname. Direct requests keep the supplied origin. */
 export function buildApiLineUrl(url: string, line: ApiLine): string {
-  const derpiUrl = canonicalDerpiUrl(url);
   switch (line) {
     case 'picpony_api': {
       /* Our own path, not `cdn.picpony.top` — `app/api/relay/route.ts` explains why the browser
          cannot reach the relay directly. `xp_user` is the relay's per-user accounting,
          absent for a signed-out visitor. */
-      let out = `${PICPONY_RELAY_PATH}?url=${encodeURIComponent(derpiUrl)}`;
+      let out = `${PICPONY_RELAY_PATH}?url=${encodeURIComponent(canonicalDerpiUrl(url))}`;
       const user = currentUsername();
       if (user) out += `&xp_user=${encodeURIComponent(user)}`;
       return out;
     }
     case 'third_party': {
       try {
-        const from = new URL(derpiUrl);
+        const from = new URL(url);
         const to = new URL(policy.thirdPartyUrl);
         to.pathname = from.pathname;
         to.search = from.search;
@@ -385,17 +389,13 @@ export function buildApiLineUrl(url: string, line: ApiLine): string {
   }
 }
 
-/**
- * The write path's line: a POST cannot travel through the GET-only relay, so an upload has
- * exactly two possibilities — a third-party origin that speaks the whole Philomena API, or
- * Derpibooru itself.
- */
+/** Non-read requests cannot use the read relay. Publication has its own /api/upload/submit path. */
 export function applyApiLineToWrite(url: string): string {
   /* A write is the key's whole point: a third-party line that is not trusted with keys would strip
      it and turn every write into a certain 401 (review P2-O1). Such a write goes to Derpibooru
      itself — the policy withholds the key from the third party, not from Derpibooru. */
-  if (policy.api !== 'third_party') return url;
-  if (!policy.thirdPartyPassApiKey && carriesApiKey(url)) return url;
+  const line = resolveApiLine();
+  if (line !== 'third_party' || (!policy.thirdPartyPassApiKey && carriesApiKey(url))) return url;
   return buildApiLineUrl(url, 'third_party');
 }
 
@@ -407,16 +407,6 @@ export function carriesApiKey(url: string): boolean {
     return /[?&]key=/.test(url);
   }
 }
-
-// --- Retryable API statuses -------------------------------------------------
-
-/**
- * Statuses that indicate a transient upstream or relay failure worth retrying in place.
- *
- * 429 is deliberately excluded (rate limits surface immediately), and `proxyFetch` never retries
- * a 403 on a request that carried an API key (a revoked credential will not change on retry).
- */
-export const API_RETRY_STATUSES: readonly number[] = [500, 502, 504, 403, 503, 501];
 
 // --- Image reachability probe (used by admin service-line checks) -----------
 

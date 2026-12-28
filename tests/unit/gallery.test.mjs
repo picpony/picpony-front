@@ -23,6 +23,7 @@ const { describeImage } = await import('@/lib/imageDescription.ts');
 const { descriptionTeaser } = await import('@/lib/plainText.ts');
 const { isWithheldBy } = await import('@/lib/imageFilters.ts');
 const masonry = await import('@/lib/masonry.ts');
+const paneVisibility = await import('@/lib/tabPaneVisibility.ts');
 const { featuredKey, homeFeedKey } = await import('@/lib/feedKeys.ts');
 const gallery = await import('@/lib/api/gallery.ts');
 const { ApiError } = await import('@/lib/api/errors.ts');
@@ -77,7 +78,7 @@ test('direct retries wait with exponential backoff and cache-bust, then give up'
     }
   }
   assert.ok(attempt.giveUp, 'the ladder ends');
-  assert.equal(waits.length, 4, 'four direct retries');
+  assert.equal(waits.length, 2, 'two direct retries');
   for (let i = 1; i < waits.length; i += 1) {
     assert.ok(waits[i] > waits[i - 1] * 1.1, `the backoff grows (${waits.join(', ')})`);
   }
@@ -115,6 +116,8 @@ test('getRawImageUrl strips only retry cache-busters and retired proxy hosts are
   assert.equal(loader.getRawImageUrl(`${RAW}?retry=123`), RAW);
   assert.equal(loader.getRawImageUrl(`${RAW}?a=1&retry=456`), `${RAW}?a=1`);
   assert.equal(loader.isResilientImageUrl(RAW), true);
+  assert.equal(loader.isResilientImageUrl(`https://example.org/?url=${RAW}`), false);
+  assert.equal(loader.isResilientImageUrl('https://derpicdn.net.example/img/1.jpg'), false);
   assert.equal(loader.isResilientImageUrl('https://147052.xyz/?url=x'), false);
   assert.equal(loader.isResilientImageUrl('https://wsrv.nl/?url=x'), false);
 });
@@ -258,6 +261,111 @@ test('a card’s width follows the container column thresholds beside the docked
   assert.equal(masonry.clampedCardAspect(1000, 100), masonry.MASONRY_MIN_RATIO);
 });
 
+function gridFixture(useDeferredValue = (value) => value) {
+  const harness = createReactHarness();
+  const { default: Grid } = loadTsModule('components/MasonryGrid.tsx', {
+    fallbackProxy: true,
+    globals: { window: env.window, document: env.document },
+    overrides: {
+      ...harness.dependencies,
+      react: { ...harness.react, useDeferredValue, startTransition: (run) => run() },
+      '@/lib/appearance': { motionTier: () => 'standard' },
+      '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/imageSequence': { createPagedSequence: () => null },
+      '@/lib/masonry': masonry,
+      '@/lib/overlay': { useMounted: () => true },
+      '@/lib/resource': { useResource: () => ({}) },
+      '@/lib/tabPaneVisibility': paneVisibility,
+      '@/lib/utils': { cn: () => '' },
+    },
+  });
+  return { harness, Grid };
+}
+
+test('retained search cards are inert only while a different page is rendering', () => {
+  let retained;
+  const { harness, Grid } = gridFixture((next) => (retained ??= next));
+  const render = (page, id) => {
+    const tree = harness.render(() => Grid({ page, images: [{ id }], listKey: 'pony' }));
+    return findElement(tree, (node) => node.props?.['data-masonry-grid']).props;
+  };
+  assert.ok(!render(1, 17).inert);
+  assert.ok(!render(1, 17).inert, 'refreshing the current page must not steal focus');
+  const pending = render(2, 92);
+  assert.equal(pending.children[0].props['data-masonry-id'], 17);
+  assert.equal(pending.inert, true);
+  retained = undefined;
+  assert.ok(!render(2, 92).inert);
+});
+
+test('a concealed or boxless grid releases its height and drops every leaver without waiting for fades', async () => {
+  const { harness, Grid } = gridFixture();
+  const flags = new Set(['data-tab-pane', 'data-tab-pane-active', 'data-tab-pane-done']);
+  const grid = {
+    parentElement: { hasAttribute: (name) => flags.has(name) },
+    hasAttribute: () => false,
+    closest: () => null,
+    children: [],
+    style: { minHeight: '600px', setProperty: (key, value) => (grid.style[key] = value) },
+    getBoundingClientRect() {
+      assert.equal(flags.has('data-tab-pane-done'), false, 'never lay out the concealed pane');
+      return { width: 0 };
+    },
+    get offsetHeight() {
+      assert.fail('no layout flush without geometry');
+    },
+  };
+  const render = async (images) => {
+    const tree = harness.render(() => Grid({ images }));
+    const list = findElement(tree, (node) => node.props?.['data-masonry-grid']);
+    grid.children = list.props.children;
+    list.props.ref.current = grid;
+    await harness.effects();
+    return list.props.children.length;
+  };
+  const all = [1, 2, 3, 4].map((id) => ({ id }));
+  await render(all);
+  for (const remaining of [all.slice(0, 2), all.slice(0, 1)]) {
+    assert.ok((await render(remaining)) > remaining.length);
+    assert.equal(await render(remaining), remaining.length);
+    assert.equal(grid.style.minHeight, '');
+    for (const [key, value] of Object.entries(masonry.masonryLayout(remaining).grid)) {
+      assert.equal(grid.style[key], value);
+    }
+    flags.delete('data-tab-pane-done');
+  }
+  harness.dispose();
+});
+
+test('a skipped cascade in a retained pane never measures or queries its next page', async () => {
+  const harness = createReactHarness();
+  const { useStaggerGridOn } = loadTsModule('lib/motion/grid.ts', {
+    fallbackProxy: true,
+    overrides: {
+      react: harness.react,
+      '@/lib/appearance': { useMotionTier: () => 'standard', useEntranceMotion: () => true },
+      '@/lib/tabPaneVisibility': paneVisibility,
+    },
+  });
+  let hidden = true;
+  const root = {
+    hasAttribute: (name) => hidden && name === 'data-tab-pane',
+    querySelector() {
+      assert.ok(hidden);
+      return {};
+    },
+    querySelectorAll() {
+      assert.fail('never scan a skipped or previously settled page');
+    },
+  };
+  for (const page of [1, 2]) {
+    harness.render(() => useStaggerGridOn({ current: root }, '.image-card', [page]));
+    await harness.effects();
+    hidden = false;
+  }
+  harness.dispose();
+});
+
 // --- keys ------------------------------------------------------------------------------------
 
 test('the server’s seeds and the client’s resources build one key', () => {
@@ -319,6 +427,75 @@ test('PicPony comment counts: one POST per page', async () => {
 });
 
 // --- lib/feed.server.ts ----------------------------------------------------------------------
+
+test('direct details never serialize restricted records, even for a privileged browsing cookie', async () => {
+  const { readImageDetailSeed } = await import('@/lib/detail.server');
+  clearBlockFiltersMemo();
+  const rules = blockFiltersFixture();
+  const rows = { 71: ['pony', ' EXPLICIT '], 72: ['suggestive'], 73: ['safe', 'pony'], 74: [], 75: ['pony'] };
+  env.setFetch(async (url) => {
+    const { pathname } = new URL(String(url));
+    if (pathname.endsWith('/filters/block-tags')) return json(rules);
+    if (pathname.endsWith('/dictionary/translations')) return json({ translations: {} });
+    const id = Number(pathname.split('/').at(-1));
+    if (!rows[id]) return json({}, { status: 404 });
+    return json({
+      image: { id, tags: rows[id], view_url: RAW, representations: { large: RAW }, description: 'private' },
+    });
+  });
+  for (const fp of [undefined, 'spoilers|-|d|-|', 'developer|-|d|-|']) {
+    assert.deepEqual(await readImageDetailSeed(71, fp), { id: 71, requiredFilter: 'developer' });
+    assert.deepEqual(await readImageDetailSeed(72, fp), { id: 72, requiredFilter: 'spoilers' });
+    assert.deepEqual(await readImageDetailSeed(74, fp), { id: 74, requiredFilter: 'unrated' });
+    assert.deepEqual(await readImageDetailSeed(75, fp), { id: 75, requiredFilter: 'unrated' });
+  }
+  assert.equal((await readImageDetailSeed(73)).image.view_url, RAW);
+  assert.equal(await readImageDetailSeed(73, 'safe|-|d|-|pony'), null);
+  assert.equal(await readImageDetailSeed(73, 'unmirrorable'), null);
+  assert.equal((await readImageDetailSeed(76)).image, null, '404 is distinct from a gate');
+  rules.filters.safe.push('pony');
+  clearBlockFiltersMemo();
+  assert.deepEqual(await readImageDetailSeed(73), { id: 73, requiredFilter: 'spoilers' });
+  clearBlockFiltersMemo();
+});
+
+test('detail warmups need verified eligibility, not cached profile fields or local flags', async () => {
+  const { canWarmDetail } = await import('@/lib/detailAccess');
+  const token = 'detail-account';
+  const user = { birthday: '1990-01-01', developer_access: { active: true } };
+  const verify = async (data) => {
+    catalogue.sessionUser.write({ token }, { kind: 'ok', user: data, checkedAt: 1 });
+    await new Promise((resolve) => env.window.requestAnimationFrame(resolve));
+  };
+  const explicit = { tags: ['explicit'] };
+  const suggestive = { tags: ['suggestive'] };
+  env.localStorage.setItem(LS_KEYS.developer, 'true');
+  env.localStorage.setItem(LS_KEYS.contentFilter, 'developer');
+  assert.equal(canWarmDetail({ tags: ['safe'] }), true);
+  assert.equal(canWarmDetail({}), false);
+  assert.equal(canWarmDetail(explicit), false);
+  env.localStorage.setItem(LS_KEYS.userInfo, JSON.stringify({ token, ...user }));
+  assert.equal(canWarmDetail(explicit), false, 'before /me');
+  await verify({ ...user, developer_access: { active: false } });
+  assert.equal(canWarmDetail(explicit), false);
+  await verify({ ...user, developer_access: { active: true, maintenance_expires_at: '2001-01-01T00:00:00Z' } });
+  assert.equal(canWarmDetail(explicit), false, 'a grant cached before its expiry cannot still warm media');
+  await verify(user);
+  assert.equal(canWarmDetail(explicit), true);
+  env.localStorage.setItem(LS_KEYS.contentFilter, 'spoilers');
+  assert.equal(canWarmDetail(explicit), false);
+  assert.equal(canWarmDetail(suggestive), true);
+  await verify({ ...user, birthday: '2020-01-01' });
+  assert.equal(canWarmDetail(suggestive), false);
+  await verify({ ...user, birthday: null });
+  assert.equal(canWarmDetail(suggestive), false);
+  await verify(user);
+  env.localStorage.setItem(LS_KEYS.contentFilter, 'safe');
+  assert.equal(canWarmDetail(suggestive), false);
+  env.localStorage.setItem(LS_KEYS.contentFilter, 'developer');
+  env.localStorage.removeItem(LS_KEYS.userInfo);
+  assert.equal(canWarmDetail(explicit), false, 'logout must seal a cached picture');
+});
 
 test('the featured seed is anonymous, keyed like the resource, and carries the document’s verdict', async () => {
   clearBlockFiltersMemo();
@@ -393,11 +570,14 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
   };
 
   assert.equal(mediaSize.parseGalleryImageSize('small'), 'small');
-  assert.equal(mediaSize.parseGalleryImageSize('large'), 'large');
+  assert.equal(mediaSize.parseGalleryImageSize('medium'), 'medium');
   assert.equal(mediaSize.parseGalleryImageSize('invalid'), 'medium');
   assert.equal(mediaSize.parseDetailImageSize('medium'), 'medium');
-  assert.equal(mediaSize.parseDetailImageSize('full'), 'full');
+  assert.equal(mediaSize.parseDetailImageSize('large'), 'large');
   assert.equal(mediaSize.parseDetailImageSize('invalid'), 'large');
+  assert.equal(mediaSize.parseSlideshowImageSize('medium'), 'medium');
+  assert.equal(mediaSize.parseSlideshowImageSize('large'), 'large');
+  assert.equal(mediaSize.parseSlideshowImageSize('full'), 'large');
   assert.equal(mediaSize.parseDetailVideoSize('follow'), 'follow');
   assert.equal(mediaSize.parseDetailVideoSize('medium'), 'medium');
   assert.equal(mediaSize.parseDetailVideoSize('large'), 'large');
@@ -405,18 +585,13 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
   assert.equal(mediaSize.parseDetailVideoSize('invalid'), 'follow');
   assert.equal(mediaSize.resolveDetailVideoSize('follow', 'medium'), 'medium');
   assert.equal(mediaSize.resolveDetailVideoSize('follow', 'large'), 'large');
-  assert.equal(mediaSize.resolveDetailVideoSize('follow', 'full'), 'full');
   assert.equal(mediaSize.resolveDetailVideoSize('full', 'medium'), 'full');
-  assert.equal(mediaSize.resolveDetailVideoSize('medium', 'full'), 'medium');
+  assert.equal(mediaSize.resolveDetailVideoSize('full', 'large'), 'full');
+  assert.equal(mediaSize.resolveDetailVideoSize('medium', 'large'), 'medium');
 
-  /* Gallery still & optimizer bypass */
+  /* Gallery still sources */
   assert.equal(mediaSize.galleryStillSource(pic, 'small'), reps.small);
   assert.equal(mediaSize.galleryStillSource(pic, 'medium'), reps.medium);
-  assert.equal(mediaSize.galleryStillSource(pic, 'large'), reps.large);
-  assert.equal(mediaSize.shouldBypassGalleryOptimizer(false, 'small'), false);
-  assert.equal(mediaSize.shouldBypassGalleryOptimizer(false, 'medium'), false);
-  assert.equal(mediaSize.shouldBypassGalleryOptimizer(false, 'large'), true);
-  assert.equal(mediaSize.shouldBypassGalleryOptimizer(true, 'medium'), true);
 
   /* Animated gallery cards respect the gallery size cap */
   const gif = { ...pic, format: 'gif', animated: true };
@@ -430,39 +605,34 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
     reps.medium,
     'medium caps animated renditions at medium',
   );
-  assert.equal(
-    mediaSize.galleryImageSource(gif, { animated: true, targetWidth: 1000, size: 'large' }),
-    reps.large,
-    'large allows animated renditions up to large',
-  );
 
   /* Video cards & stage / detail video */
-  assert.equal(mediaSize.galleryVideoSource(pic, 'small'), reps.small);
-  assert.equal(mediaSize.galleryVideoSource(pic, 'medium'), reps.small);
-  assert.equal(mediaSize.galleryVideoSource(pic, 'large'), reps.medium);
+  assert.equal(mediaSize.galleryVideoSource(pic), reps.small);
   assert.equal(mediaSize.stageImageSource(pic), reps.large);
   assert.equal(mediaSize.stageVideoSource(pic), reps.medium);
   assert.equal(mediaSize.microImageSource(pic), reps.thumb);
   assert.equal(mediaSize.shareImageSource(reps), reps.small);
   assert.equal(mediaSize.originalMediaSource(pic), reps.full);
+  assert.equal(mediaSize.detailVideoSource(pic, 'medium'), reps.medium);
+  assert.equal(mediaSize.detailVideoSource(pic, 'large'), reps.large);
+  assert.equal(mediaSize.detailVideoSource(pic, 'full'), reps.full);
 
-  /* Detail image sizes, including oversized protection in default large mode vs explicit full */
+  /* Detail image sizes, including oversized protection in default large mode */
   assert.equal(mediaSize.detailImageSource(pic, 'medium'), reps.medium);
   assert.equal(mediaSize.detailImageSource(pic, 'large'), reps.large);
-  assert.equal(mediaSize.detailImageSource(pic, 'full'), reps.full);
 
   const huge = { ...pic, size: 20 * 1024 * 1024, width: 9000, height: 6000 };
   assert.equal(mediaSize.detailImageSource(huge, 'large'), reps.medium, 'default large protects against >16MB/>40MP');
   assert.equal(
-    mediaSize.detailImageSource(huge, 'full'),
-    reps.full,
-    'explicit full honors original even for huge files',
+    mediaSize.slideshowImageSource(huge),
+    reps.large,
+    'slides use the requested size even for large originals',
   );
+  assert.equal(mediaSize.slideshowImageSource(gif, 'medium'), reps.medium);
 
   /* mediaFacts forwards detailSize and independent detailVideoSize cleanly */
   assert.equal(detail.mediaFacts(pic, { detailSize: 'medium' }).imageSrc, reps.medium);
   assert.equal(detail.mediaFacts(pic, { detailSize: 'large' }).imageSrc, reps.large);
-  assert.equal(detail.mediaFacts(pic, { detailSize: 'full' }).imageSrc, reps.full);
   const webmPic = { ...pic, format: 'webm' };
   assert.equal(detail.mediaFacts(webmPic).videoSrc, reps.large, 'default follow + large plays large video');
   assert.equal(
@@ -471,19 +641,14 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
     'follow tracks detailSize=medium',
   );
   assert.equal(
-    detail.mediaFacts(webmPic, { detailSize: 'full', detailVideoSize: 'follow' }).videoSrc,
-    reps.full,
-    'follow tracks detailSize=full',
-  );
-  assert.equal(
     detail.mediaFacts(webmPic, { detailSize: 'large', detailVideoSize: 'full' }).videoSrc,
     reps.full,
     'independent video full overrides detailSize=large',
   );
   assert.equal(
-    detail.mediaFacts(webmPic, { detailSize: 'full', detailVideoSize: 'medium' }).videoSrc,
+    detail.mediaFacts(webmPic, { detailSize: 'large', detailVideoSize: 'medium' }).videoSrc,
     reps.medium,
-    'independent video medium overrides detailSize=full',
+    'independent video medium overrides detailSize=large',
   );
 
   /* Shared format, video and animation detection in lib/mediaSize.ts */
@@ -504,39 +669,44 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
   /* Direct standard-slot lookup: no cross-slot fallback; `full` also accepts `view_url`; hidden records return '' */
   const viewOnly = { id: 2, format: 'png', view_url: 'https://derpicdn.net/img/view/2026/1/1/2.png' };
   assert.equal(mediaSize.originalMediaSource(viewOnly), viewOnly.view_url);
-  assert.equal(mediaSize.detailImageSource(viewOnly, 'full'), viewOnly.view_url);
+  assert.equal(mediaSize.detailVideoSource(viewOnly, 'full'), viewOnly.view_url);
   assert.equal(mediaSize.detailImageSource(viewOnly, 'large'), '');
   assert.equal(mediaSize.galleryStillSource(viewOnly, 'medium'), '');
-  assert.equal(
-    mediaSize.galleryVideoSource({ id: 3, format: 'webm', representations: { large: reps.large } }, 'small'),
-    '',
-  );
+  assert.equal(mediaSize.galleryVideoSource({ id: 3, format: 'webm', representations: { large: reps.large } }), '');
   assert.equal(mediaSize.microImageSource({ id: 4, format: 'png' }), '');
   assert.equal(mediaSize.shareImageSource({ thumb: reps.thumb }), '');
 });
 
-test('mediaSizeStore persists device-only gallery/detail/video sizes and mirrors cookies for SSR', () => {
+test('mediaSizeStore persists independent device-only media sizes and mirrors cookies for SSR', () => {
   assert.equal(mediaSizeStore.readGalleryImageSize(), 'medium');
   assert.equal(mediaSizeStore.readDetailImageSize(), 'large');
   assert.equal(mediaSizeStore.readDetailVideoSize(), 'follow');
 
-  mediaSizeStore.changeGalleryImageSize('large');
-  mediaSizeStore.changeDetailImageSize('full');
+  mediaSizeStore.changeGalleryImageSize('small');
+  mediaSizeStore.changeDetailImageSize('medium');
   mediaSizeStore.changeDetailVideoSize('full');
-  assert.equal(env.localStorage.getItem(LS_KEYS.galleryImageSize), 'large');
-  assert.equal(env.localStorage.getItem(LS_KEYS.detailImageSize), 'full');
+  assert.equal(mediaSizeStore.readSlideshowImageSize(), 'large');
+  mediaSizeStore.changeSlideshowImageSize('medium');
+  assert.equal(env.localStorage.getItem(LS_KEYS.slideshowImageSize), 'medium');
+  assert.equal(env.cookies.get(COOKIE_KEYS.slideshowImageSize), 'medium');
+  assert.equal(env.localStorage.getItem(LS_KEYS.galleryImageSize), 'small');
+  assert.equal(env.localStorage.getItem(LS_KEYS.detailImageSize), 'medium');
   assert.equal(env.localStorage.getItem(LS_KEYS.detailVideoSize), 'full');
-  assert.equal(mediaSizeStore.readGalleryImageSize(), 'large');
-  assert.equal(mediaSizeStore.readDetailImageSize(), 'full');
+  assert.equal(mediaSizeStore.readGalleryImageSize(), 'small');
+  assert.equal(mediaSizeStore.readDetailImageSize(), 'medium');
   assert.equal(mediaSizeStore.readDetailVideoSize(), 'full');
-  assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'large');
-  assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'full');
+  assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'small');
+  assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'medium');
   assert.equal(env.cookies.get(COOKIE_KEYS.detailVideoSize), 'full');
 
   /* Resetting back to defaults clears storage and expires the SSR mirror cookie */
   mediaSizeStore.changeGalleryImageSize('medium');
   mediaSizeStore.changeDetailImageSize('large');
   mediaSizeStore.changeDetailVideoSize('follow');
+  assert.equal(mediaSizeStore.readSlideshowImageSize(), 'medium');
+  mediaSizeStore.changeSlideshowImageSize('large');
+  assert.equal(env.localStorage.getItem(LS_KEYS.slideshowImageSize), null);
+  assert.equal(env.cookies.has(COOKIE_KEYS.slideshowImageSize), false);
   assert.equal(env.localStorage.getItem(LS_KEYS.galleryImageSize), null);
   assert.equal(env.localStorage.getItem(LS_KEYS.detailImageSize), null);
   assert.equal(env.localStorage.getItem(LS_KEYS.detailVideoSize), null);
@@ -554,11 +724,11 @@ test('mediaSizeStore syncs cross-tab storage events and mirrors SSR cookies with
     notifications += 1;
   });
   try {
-    env.localStorage.setItem(LS_KEYS.galleryImageSize, 'large');
+    env.localStorage.setItem(LS_KEYS.galleryImageSize, 'small');
     env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.galleryImageSize });
     assert.equal(notifications, 1);
-    assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'large', 'storage event mirrors cookie immediately');
-    assert.equal(mediaSizeStore.readGalleryImageSize(), 'large');
+    assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'small', 'storage event mirrors cookie immediately');
+    assert.equal(mediaSizeStore.readGalleryImageSize(), 'small');
 
     env.localStorage.setItem(LS_KEYS.detailImageSize, 'medium');
     env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.detailImageSize });
@@ -572,12 +742,20 @@ test('mediaSizeStore syncs cross-tab storage events and mirrors SSR cookies with
     assert.equal(env.cookies.get(COOKIE_KEYS.detailVideoSize), 'full');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'full');
 
+    env.localStorage.setItem(LS_KEYS.slideshowImageSize, 'medium');
+    env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.slideshowImageSize });
+    assert.equal(notifications, 4);
+    assert.equal(env.cookies.get(COOKIE_KEYS.slideshowImageSize), 'medium');
+    assert.equal(mediaSizeStore.readSlideshowImageSize(), 'medium');
+
     env.window.dispatchEvent({ type: 'storage', key: 'unrelated_key' });
-    assert.equal(notifications, 3, 'unrelated storage keys do not notify subscribers');
+    assert.equal(notifications, 4, 'unrelated storage keys do not notify subscribers');
 
     env.localStorage.clear();
     env.window.dispatchEvent({ type: 'storage', key: null });
-    assert.equal(notifications, 4);
+    assert.equal(notifications, 5);
+    assert.equal(env.cookies.has(COOKIE_KEYS.slideshowImageSize), false, 'clear expires slideshow cookie');
+    assert.equal(mediaSizeStore.readSlideshowImageSize(), 'large');
     assert.equal(env.cookies.has(COOKIE_KEYS.galleryImageSize), false, 'clear expires gallery cookie');
     assert.equal(env.cookies.has(COOKIE_KEYS.detailImageSize), false, 'clear expires detail cookie');
     assert.equal(env.cookies.has(COOKIE_KEYS.detailVideoSize), false, 'clear expires detail video cookie');
@@ -590,11 +768,11 @@ test('mediaSizeStore syncs cross-tab storage events and mirrors SSR cookies with
 });
 
 test('mediaSizeStore falls back cleanly on corrupt localStorage values and expires stale cookies', () => {
-  mediaSizeStore.changeGalleryImageSize('large');
-  mediaSizeStore.changeDetailImageSize('full');
+  mediaSizeStore.changeGalleryImageSize('small');
+  mediaSizeStore.changeDetailImageSize('medium');
   mediaSizeStore.changeDetailVideoSize('medium');
-  assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'large');
-  assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'full');
+  assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'small');
+  assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'medium');
   assert.equal(env.cookies.get(COOKIE_KEYS.detailVideoSize), 'medium');
 
   env.localStorage.setItem(LS_KEYS.galleryImageSize, 'ultra');
@@ -627,14 +805,14 @@ test('mediaSizeStore keeps in-memory fallback values when localStorage throws', 
     assert.equal(mediaSizeStore.readDetailImageSize(), 'large');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'follow');
 
-    mediaSizeStore.changeGalleryImageSize('large');
-    mediaSizeStore.changeDetailImageSize('full');
+    mediaSizeStore.changeGalleryImageSize('small');
+    mediaSizeStore.changeDetailImageSize('medium');
     mediaSizeStore.changeDetailVideoSize('medium');
-    assert.equal(mediaSizeStore.readGalleryImageSize(), 'large', 'gallery choice survives disabled storage');
-    assert.equal(mediaSizeStore.readDetailImageSize(), 'full', 'detail choice survives disabled storage');
+    assert.equal(mediaSizeStore.readGalleryImageSize(), 'small', 'gallery choice survives disabled storage');
+    assert.equal(mediaSizeStore.readDetailImageSize(), 'medium', 'detail choice survives disabled storage');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'medium', 'detail video choice survives disabled storage');
-    assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'large');
-    assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'full');
+    assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'small');
+    assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'medium');
     assert.equal(env.cookies.get(COOKIE_KEYS.detailVideoSize), 'medium');
 
     /* QuotaExceededError: getItem still returns null while setItem throws */
@@ -649,11 +827,14 @@ test('mediaSizeStore keeps in-memory fallback values when localStorage throws', 
     mediaSizeStore.changeGalleryImageSize('small');
     mediaSizeStore.changeDetailImageSize('medium');
     mediaSizeStore.changeDetailVideoSize('full');
+    mediaSizeStore.changeSlideshowImageSize('medium');
+    assert.equal(mediaSizeStore.readSlideshowImageSize(), 'medium', 'slideshow choice survives quota failure');
     assert.equal(mediaSizeStore.readGalleryImageSize(), 'small', 'gallery choice survives quota failure');
     assert.equal(mediaSizeStore.readDetailImageSize(), 'medium', 'detail choice survives quota failure');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'full', 'detail video choice survives quota failure');
 
     mediaSizeStore.resetMediaSizeStoreForTests();
+    assert.equal(mediaSizeStore.readSlideshowImageSize(), 'large');
     assert.equal(mediaSizeStore.readGalleryImageSize(), 'medium');
     assert.equal(mediaSizeStore.readDetailImageSize(), 'large');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'follow');
@@ -664,7 +845,7 @@ test('mediaSizeStore keeps in-memory fallback values when localStorage throws', 
 
 test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladder and cache', () => {
   const cache = new Map();
-  const makeHarness = () => {
+  const makeHarness = (route = (src) => src) => {
     const harness = createReactHarness();
     const react = {
       ...harness.react,
@@ -677,12 +858,14 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
     };
     const { default: FadeInImage } = loadTsModule('components/FadeInImage.tsx', {
       resolveImports: false,
+      globals: { window: { clearTimeout, location: { origin: 'https://example.org' } } },
       overrides: {
         react,
         'react/jsx-runtime': harness.jsxRuntime,
         'next/image': { default: 'Image' },
         '@/components/icons/shell': { MdBrokenImage: 'MdBrokenImage' },
         '@/lib/imageLoader': loader,
+        '@/lib/mediaSizeContext': { useMediaUrl: () => route },
         '@/lib/loadedImages': {
           forgetLoadedImageSrc() {},
           getLoadedImageSrc: (key) => cache.get(key),
@@ -701,30 +884,52 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
     return { harness, FadeInImage };
   };
 
-  /* Seed an optimized cache entry for RAW under medium mode (`unoptimized: false`). */
+  /* Seed an optimized cache entry for RAW (`unoptimized: false`). */
   cache.set(`o:${RAW}`, '/_next/image?url=cached');
 
   const h1 = makeHarness();
-  const mediumEl = h1.FadeInImage({ src: RAW, alt: 'pony', unoptimized: false });
-  const largeEl = h1.FadeInImage({ src: RAW, alt: 'pony', unoptimized: true });
+  const optimizedEl = h1.FadeInImage({ src: RAW, alt: 'pony', unoptimized: false });
+  const directEl = h1.FadeInImage({ src: RAW, alt: 'pony', unoptimized: true });
   const staticEl = h1.FadeInImage({ src: { src: '/a.png', width: 10, height: 10 }, alt: 'static' });
 
-  assert.equal(mediumEl.key, `${RAW}:o`);
-  assert.equal(largeEl.key, `${RAW}:d`);
+  assert.equal(optimizedEl.key, `${RAW}:o`);
+  assert.equal(directEl.key, `${RAW}:d`);
   assert.equal(staticEl.key, 'static:o');
+  const poster = h1.FadeInImage({ src: RAW.replace('medium.png', 'thumb.gif'), alt: '' });
+  assert.equal(poster.props.unoptimized, true);
 
-  /* Rendering inner under medium hits the optimized cache; remounting under large drops it and goes direct. */
-  const mediumImg = findElement(
-    h1.harness.render(() => mediumEl.type(mediumEl.props)),
+  /* Rendering inner optimized hits the optimized cache; remounting unoptimized drops it and goes direct. */
+  const optimizedImg = findElement(
+    h1.harness.render(() => optimizedEl.type(optimizedEl.props)),
     (node) => node.type === 'Image',
   );
-  assert.equal(mediumImg.props.src, '/_next/image?url=cached');
+  assert.equal(optimizedImg.props.src, '/_next/image?url=cached');
+  optimizedImg.props.onError();
+  const fallback = findElement(
+    h1.harness.render(() => optimizedEl.type(optimizedEl.props)),
+    (node) => node.type === 'Image',
+  );
+  assert.equal(fallback.props.unoptimized, true, 'a stale cached candidate must not restart the optimizer');
+  assert.equal(fallback.props.src, RAW);
 
   const h2 = makeHarness();
-  const largeImg = findElement(
-    h2.harness.render(() => largeEl.type(largeEl.props)),
+  const directImg = findElement(
+    h2.harness.render(() => directEl.type(directEl.props)),
     (node) => node.type === 'Image',
   );
-  assert.equal(largeImg.props.unoptimized, true);
-  assert.equal(largeImg.props.src, RAW);
+  assert.equal(directImg.props.unoptimized, true);
+  assert.equal(directImg.props.src, RAW);
+
+  const origin = RAW.replace('medium.png', 'large.gif');
+  const relative = origin.replace('https://derpicdn.net', '/api/media');
+  cache.set(`d:${relative}`, 'https://example.org' + relative);
+  const h3 = makeHarness(() => relative);
+  const el = h3.FadeInImage({ src: origin, alt: '', accelerate: true, unoptimized: true });
+  const show = () =>
+    findElement(
+      h3.harness.render(() => el.type(el.props)),
+      (n) => n.type === 'Image',
+    );
+  show().props.onError();
+  assert.equal(show().props.src, origin, 'the failed absolute currentSrc already spent the relay attempt');
 });

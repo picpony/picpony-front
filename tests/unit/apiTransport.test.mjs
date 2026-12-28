@@ -174,6 +174,57 @@ test('file uploads retain their field names and let the browser set multipart bo
   }
 });
 
+test('PonyGuard sends the login hint in the body and accepts a server-required slider', async () => {
+  const challenge = { kind: 'slider', id: 'fallback' };
+  respond = () => Response.json({ challenge });
+  const controller = new AbortController();
+  assert.deepEqual(await picpony.guardChallenge(controller.signal, 'pony@example.test'), challenge);
+  assert.equal(calls.length, 1);
+  const [{ url, init }] = calls;
+  assert.equal(url.pathname + url.search, '/api/v1/auth/challenges?mode=auto');
+  assert.equal(init.method, 'POST');
+  assert.deepEqual(JSON.parse(init.body), { account: 'pony@example.test' });
+  assert.equal(init.cache, 'no-store');
+});
+
+test('PonyGuard uses the agreed browser work receipt on the same-origin verification endpoint', async () => {
+  const id = 'a'.repeat(32);
+  const challenge = { kind: 'browser', id, algorithm: 'sha256-12-v1', salt: '0123456789abcdef'.repeat(4) };
+  const proof = { proof: 'issued', expires_in: 120 };
+  respond = () => Response.json(proof);
+  assert.deepEqual(await picpony.guardVerify(challenge, new AbortController().signal), proof);
+  assert.equal(calls.length, 1);
+  const [{ url, init }] = calls;
+  assert.equal(url.pathname, `/api/v1/auth/challenges/${id}/verification`);
+  assert.equal(init.method, 'POST');
+  assert.equal(init.cache, 'no-store');
+  assert.equal(init.credentials, 'same-origin');
+  // Same protocol vector as the Rust verifier.
+  assert.deepEqual(JSON.parse(init.body), { nonce: 1784 });
+});
+
+test('PonyGuard never submits work for unknown algorithms, malformed responses or cancelled attempts', async () => {
+  const challenge = { kind: 'browser', id: 'a'.repeat(32), algorithm: 'sha256-12-v1', salt: 'b'.repeat(64) };
+  const controller = new AbortController();
+  for (const change of [{ id: 'bad' }, { salt: 'bad' }, { algorithm: 'unknown' }, { algorithm: undefined }]) {
+    await assert.rejects(picpony.guardVerify({ ...challenge, ...change }, controller.signal), /验证参数无效/);
+  }
+  const pending = picpony.guardVerify(challenge, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(calls.length, 0);
+});
+
+test('PonyGuard login leaves device recognition to the server', async () => {
+  await picpony.login({ account: 'pony', password: 'test-only', captchaProof: 'proof' });
+  assert.equal(calls.length, 1);
+  const [{ url, init }] = calls;
+  assert.equal(url.pathname, '/api/v1/auth/session');
+  assert.equal(init.method, 'POST');
+  assert.equal(init.credentials, 'same-origin');
+  assert.deepEqual(JSON.parse(init.body), { account: 'pony', password: 'test-only', captcha_proof: 'proof' });
+});
+
 test('bodyless mutations and captcha requests retain their distinct wire contracts', async () => {
   await favorites.lockPrivacySpace('session');
   await admin.adminRefreshDeveloperPassword('session', 4);

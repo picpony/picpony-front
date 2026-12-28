@@ -244,7 +244,7 @@ test('a measured scroll follower starts without reads and preserves a clamped ta
   scrolled.release();
 });
 
-test('scroll-driven follow animates multiple scrolling blocks on one timeline in split mode', () => {
+test('scroll-driven follow animates multiple scrolling blocks on one timeline', () => {
   const source = { scrollTop: 0, scrollHeight: 800, clientHeight: 400 };
   const target = { scrollTop: 0 };
   const records = [];
@@ -3693,10 +3693,16 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
           imageSrc: image.finalUrl ?? `https://cdn.test/${image.id}/large.png`,
         }),
       },
-      '@/lib/mediaSizeStore': { readDetailImageSize: () => 'large' },
+      '@/lib/mediaRoute': { isRelayMediaUrl: (src) => src.startsWith('/api/media/img/') },
+      '@/lib/mediaSizeStore': { currentMediaUrl: (src) => src, readDetailImageSize: () => 'large' },
     },
     globals,
   );
+
+  const relayed = { id: 100, finalUrl: '/api/media/img/2024/1/1/100/large.png' };
+  finalWarm.warmDetailFinal(relayed);
+  finalWarm.watchDetailFinalProbe(relayed, () => assert.fail())();
+  assert.equal(createdImages.length, 0, 'the no-store relay is only loaded by the mounted detail');
 
   // 1. warmDetailFinal + watchDetailFinalProbe reuse the SAME in-flight probe without double-fetching.
   const img1 = { id: 101 };
@@ -4368,16 +4374,14 @@ test('flight-first runOpening defers router.push until motion.landed + quiet scr
   assert.equal(slotPage.hasAttribute('data-image-hero-closing'), false);
 });
 
-test('useHeroLink prefetches full route payload on immediate press and stays AUTO on background hover', async () => {
+test('gallery intents warm only shared code until a picture is chosen', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync('lib/useHero.ts', 'utf8');
-  const fnStart = src.indexOf('const warmRouteAndMedia = useCallback(');
-  const fnSlice = src.slice(fnStart, fnStart + 1200);
-  assert.match(
-    fnSlice,
-    /if\s*\(\s*priority === 'immediate'\s*\)\s*\{\s*prefetchRoutePayload\(href\);\s*warmDetailFinal\(image\);/,
-  );
-  assert.match(fnSlice, /else\s*\{\s*getImageHeroNavigation\(\)\?\.prefetch\?\.\(href\);/);
+  assert.doesNotMatch(src, /onPointerEnter:|onFocus:|scheduleIntent|prefetch[?][.]/);
+  assert.doesNotMatch(src.slice(0, src.indexOf('export function useHeroLink')), /prefetchRoutePayload[(]/);
+  assert.match(src, /prefetchRoutePayload[(]href[)];\s*warmDetailFinal[(]image[)];/);
+  assert.match(src, /event[.]pointerType === 'mouse' && !isScrollMoving[(][)]/);
+  assert.match(src, /const activateOnRelease = .*\{\s*warmSelection[(][)];/);
 });
 
 test('HeroPullSurface.prime background will-change lease hands off cleanly and does not clobber active flights', async () => {

@@ -5,10 +5,11 @@ import Link from 'next/link';
 import { MdChatBubbleOutline, MdForum, MdImage } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { forumThread, siteComments, userComments } from '@/lib/resources';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { hiddenFromVisitors, tabVisible } from '@/lib/profiles';
 import { rememberForumOrigin, useForumReturn, warmForumTransition } from '@/lib/forumTransition';
 import { decodeDetailStill, detailStillPreview, prefetchImageDetail } from '@/lib/detail';
+import { canWarmDetail } from '@/lib/detailAccess';
 import { rememberDetailOrigin, warmDetailTransit } from '@/lib/detailTransit';
 import { prefetchRoutePayload } from '@/lib/routePayload';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
@@ -53,29 +54,10 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
   const when = formatCompactDateTime(comment.created_at, now);
   const isPost = comment.kind === 'post';
 
-  const warmImage = (priority: 'background' | 'immediate') => {
-    prefetchImageDetail(comment.target_id, { priority })
-      .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
-      .catch(() => {});
-  };
-
-  /* Post reads count a view, so only warm `forumThread` on press (`ForumPostList`); image records,
-     comments and route payloads warm on hover/focus/press intent (`app/history/page.tsx`). */
+  // Forum reads count a view. Image rows likewise wait for activation before reading data.
   const pressIntent = useIntentPrefetch(
     isPost ? () => forumThread.prefetch({ id: String(comment.target_id), page: 1, token }) : null,
   );
-  const hoverIntent = useIntentPrefetch(() => {
-    if (isPost) {
-      warmForumTransition();
-      prefetchRoutePayload(where.routeHref);
-    } else {
-      warmDetailTransit();
-      prefetchRoutePayload(where.routeHref);
-      warmImage('background');
-      siteComments.prefetch({ imageId: comment.target_id }, { priority: 'background' });
-    }
-  });
-
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainActivation(event)) return;
     const row = event.currentTarget.parentElement;
@@ -99,7 +81,11 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
       rememberForumOrigin(comment.target_id, row, warmed?.post && !knownLaterPage ? warmed.post : undefined, options);
     } else {
       rememberDetailOrigin(comment.target_id, row);
-      warmImage('immediate');
+      void prefetchImageDetail(comment.target_id)
+        .then(({ image }) => {
+          if (canWarmDetail(image)) decodeDetailStill(detailStillPreview(image));
+        })
+        .catch(() => {});
       siteComments.prefetch({ imageId: comment.target_id }, { priority: 'immediate' });
     }
   };
@@ -116,23 +102,16 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
         href={where.href}
         aria-label={`查看原${where.label}评论：${when}`}
         onClick={onClick}
-        onPointerEnter={hoverIntent.onPointerEnter}
-        onPointerLeave={hoverIntent.onPointerLeave}
-        onFocus={hoverIntent.onFocus}
-        onBlur={hoverIntent.onBlur}
+        prefetch={false}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
-          /* Touch has no hover and cancels `useIntentPrefetch`'s 100ms timer on a normal tap, so
-             warm the static playback chunk at pointerdown (zero API calls) ahead of `click`. */
-          if (isPost) warmForumTransition();
-          else warmDetailTransit();
-          hoverIntent.onPointerDown(event);
-          if (isPost) pressIntent.onPointerDown(event);
+          if (event.pointerType === 'mouse') prefetchRoutePayload(where.routeHref);
+          if (isPost) {
+            warmForumTransition();
+            pressIntent.onPointerDown(event);
+          } else warmDetailTransit();
         }}
-        onPointerCancel={() => {
-          pressIntent.onPointerCancel();
-          hoverIntent.onPointerCancel();
-        }}
+        onPointerCancel={pressIntent.onPointerCancel}
         data-ripple=""
         /* Under the content, the row's whole box: its corner is the row's own (the
            grouped list's), so the state layer and the ripple follow it. Inset ring: the
@@ -170,7 +149,7 @@ const MemoCommentRow = memo(CommentRow);
  */
 export default function CommentsPane({ profile, id, own, ready, active, token, now }: ProfilePaneProps) {
   const visited = useVisited(active);
-  const [page, setPage] = useScreenStateFor('profile:comments', id, 1);
+  const { page, turnPage } = useScreenPage('profile:comments', id);
   const visible = tabVisible(profile, 'comments', own);
   const read = useResource(userComments, ready && visited && visible ? { id, page, token } : SKIP, {
     keepPrevious: id,
@@ -210,7 +189,10 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
           />
         </div>
       )}
-      <div className={cn('transition-opacity spring-default-effects', read.isLoading ? 'paging-dim' : 'opacity-100')}>
+      <div
+        inert={read.isLoading || undefined}
+        className={cn('transition-opacity spring-default-effects', read.isLoading ? 'paging-dim' : 'opacity-100')}
+      >
         {data.comments.map((comment, index) => (
           <MemoCommentRow key={`${comment.kind}-${comment.id}-${index}`} comment={comment} token={token} now={now} />
         ))}
@@ -219,10 +201,9 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
         <Pagination
           currentPage={page}
           totalPages={data.totalPages}
-          onPageChange={setPage}
+          onPageChange={turnPage}
           onPrefetchPage={(next) => userComments.prefetch({ id, page: next, token })}
           disabled={read.isLoading}
-          className="mt-8"
         />
       )}
     </div>

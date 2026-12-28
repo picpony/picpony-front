@@ -160,10 +160,10 @@ function SettingsScreen({ initialSemantic }: { initialSemantic: SemanticSearchCo
     <div className="max-w-4xl mx-auto">
       <PageHeader
         title="设置"
-        /* 32dp, the title's own line height, so the header keeps its height when the action goes. */
+        /* The header reserves its action height even after sign-in. */
         actions={
           signedIn ? undefined : (
-            <Button size="xs" variant="tonal" onClick={() => openAuth('login')}>
+            <Button variant="tonal" onClick={() => openAuth('login')}>
               登录
             </Button>
           )
@@ -179,7 +179,14 @@ function SettingsScreen({ initialSemantic }: { initialSemantic: SemanticSearchCo
           />
         </div>
       )}
-      <Tabs tabs={settingsTabs(signedIn)} value={shown} onChange={select} label={TAB_ROW_LABEL} className="mb-6" />
+      <Tabs
+        activation="manual"
+        tabs={settingsTabs(signedIn)}
+        value={shown}
+        onChange={select}
+        label={TAB_ROW_LABEL}
+        className="mb-section"
+      />
       {/* Leaning: the three panes are static once mounted (docs/transitions.md#window-and-lean), and a pane still
           showing placeholders marks itself loading, which the lean stands down for. */}
       <TabPanes value={shown} lean>

@@ -12,7 +12,7 @@ import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { useResource } from '@/lib/resource';
 import { notificationPage } from '@/lib/resources';
-import { useScreenState } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { cn } from '@/lib/utils';
 import type { Notification } from '@/lib/types/message';
 import { NotificationBody } from './MessageBody';
@@ -53,7 +53,7 @@ type NotificationsPaneProps = {
  * became the account's) is the last page there is.
  */
 export default function NotificationsPane({ token, type, active, unread }: NotificationsPaneProps) {
-  const [page, setPage] = useScreenState(`messages:${type}-page`, 1);
+  const { page, setPage, turnPage } = useScreenPage(`messages:${type}-page`);
   const read = useResource(notificationPage, { token, type, page }, { keepPrevious: true });
   const now = useNow();
   const copy = COPY[type];
@@ -105,6 +105,7 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
     return <EmptyState size="pane" icon={<MdNotificationsNone size={ICON.display} />} title={copy.empty} />;
   }
 
+  const turning = read.isPrevious && read.isLoading;
   return (
     <div data-pagination-anchor aria-busy={read.isLoading || undefined}>
       {read.isPrevious && read.error !== undefined && (
@@ -116,7 +117,10 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
           onRetry={isRetryable(read.error) ? read.refresh : undefined}
         />
       )}
-      <ul>
+      <ul
+        inert={turning || undefined}
+        className={`transition-opacity spring-default-effects ${turning ? 'paging-dim' : 'opacity-100'}`}
+      >
         {data.notifications.map((item) => (
           <NotificationRow key={item.id} item={item} now={now} />
         ))}
@@ -125,9 +129,9 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
         <Pagination
           currentPage={page}
           totalPages={data.totalPages}
-          onPageChange={setPage}
+          onPageChange={turnPage}
+          disabled={turning}
           onPrefetchPage={(next) => notificationPage.prefetch({ token, type, page: next })}
-          className="mt-6"
         />
       )}
     </div>

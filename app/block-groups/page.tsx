@@ -317,7 +317,7 @@ export default function BlockGroupsPage() {
               ))}
             </ul>
             <PresenceBlock show={groups.length === 0}>
-              <div className={cn(emptyAfterRows && 'animate-page-transition')}>
+              <div className={cn(emptyAfterRows && 'animate-list-swap')}>
                 <EmptyState
                   entrance={!emptyAfterRows}
                   icon={<MdShield size={ICON.display} />}

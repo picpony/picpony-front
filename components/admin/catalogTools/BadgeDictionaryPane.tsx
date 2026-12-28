@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import Button from '@/components/Button';
 import DataTable, { type Column } from '@/components/DataTable';
-import { Field, Input, Textarea } from '@/components/Input';
+import { Input, Textarea } from '@/components/Input';
 import SectionHeading from '@/components/SectionHeading';
 import Select from '@/components/Select';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -65,6 +65,7 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
           <Button
             size="xs"
             variant="danger-text"
+            loading={mutation.busyRow === row.badge_name}
             disabled={mutation.busy || mutation.uncertain}
             onClick={() =>
               confirmThen(
@@ -75,6 +76,7 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
                     () => api.deleteBadgeDescription(token, row.badge_name),
                     () => showToast('已删除徽章简介', 'success'),
                     committed,
+                    row.badge_name,
                   ),
                 { tone: 'danger' },
               )
@@ -88,8 +90,8 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
   ];
   return (
     <div className="space-y-6">
-      <AdminNote>同名徽章共用一份简介，用户可在徽章墙查看。</AdminNote>
       <AdminForm
+        panel
         aria-label="徽章简介"
         onSubmit={() => {
           /* A blank name belongs on the field. Sent through the mutation it printed 操作未完成 for a
@@ -106,29 +108,29 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
           );
         }}
       >
+        <AdminNote>同名徽章共用一份简介，用户可在徽章墙查看。</AdminNote>
         {read.data?.names.length ? (
-          <Field error={nameError || undefined}>
-            <Select
-              label="选择已有徽章"
-              value={name}
-              options={[
-                { value: '', label: '选择徽章' },
-                ...[
-                  ...new Set([
-                    ...read.data.names,
-                    ...read.data.dicts.map((row) => row.badge_name),
-                    ...(name ? [name] : []),
-                  ]),
-                ].map((value) => ({ value, label: value })),
-              ]}
-              onChange={(value) => {
-                setName(value);
-                setNameError('');
-                setDescription(read.data?.dicts.find((row) => row.badge_name === value)?.description ?? '');
-              }}
-              disabled={mutation.busy}
-            />
-          </Field>
+          <Select
+            error={nameError || undefined}
+            label="选择已有徽章"
+            value={name}
+            options={[
+              { value: '', label: '选择徽章' },
+              ...[
+                ...new Set([
+                  ...read.data.names,
+                  ...read.data.dicts.map((row) => row.badge_name),
+                  ...(name ? [name] : []),
+                ]),
+              ].map((value) => ({ value, label: value })),
+            ]}
+            onChange={(value) => {
+              setName(value);
+              setNameError('');
+              setDescription(read.data?.dicts.find((row) => row.badge_name === value)?.description ?? '');
+            }}
+            disabled={mutation.busy}
+          />
         ) : (
           <Input
             label="徽章名称"
@@ -152,7 +154,12 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
         />
         <MutationResult mutation={mutation} />
         <FormActions>
-          <Button type="submit" variant="filled" loading={mutation.busy} disabled={mutation.uncertain}>
+          <Button
+            type="submit"
+            variant="filled"
+            loading={mutation.busy && mutation.busyRow === undefined}
+            disabled={mutation.uncertain || mutation.busy}
+          >
             保存简介
           </Button>
         </FormActions>

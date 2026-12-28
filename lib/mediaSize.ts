@@ -1,3 +1,5 @@
+import { derpiVideoPosterUrl } from '@/lib/videoFormat';
+
 /**
  * Unified media sizing rules, optimizer presets, and Derpibooru rendition selection.
  *
@@ -11,23 +13,28 @@
  * standard slot directly with no multi-slot fallback chain (`full` also accepts `view_url`).
  */
 
-export type GalleryImageSize = 'small' | 'medium' | 'large';
-export type DetailImageSize = 'medium' | 'large' | 'full';
-export type DetailVideoSize = 'follow' | DetailImageSize;
+export type GalleryImageSize = 'small' | 'medium';
+export type DetailImageSize = 'medium' | 'large';
+export type SlideshowImageSize = 'medium' | 'large';
+export type DetailVideoSize = 'follow' | 'medium' | 'large' | 'full';
+export type ResolvedDetailVideoSize = Exclude<DetailVideoSize, 'follow'>;
 
 export interface MediaSizePreferences {
   gallery: GalleryImageSize;
   detail: DetailImageSize;
+  slideshow: SlideshowImageSize;
   detailVideo: DetailVideoSize;
 }
 
 export const DEFAULT_GALLERY_IMAGE_SIZE: GalleryImageSize = 'medium';
 export const DEFAULT_DETAIL_IMAGE_SIZE: DetailImageSize = 'large';
+export const DEFAULT_SLIDESHOW_IMAGE_SIZE: SlideshowImageSize = 'large';
 export const DEFAULT_DETAIL_VIDEO_SIZE: DetailVideoSize = 'follow';
 
 export const DEFAULT_MEDIA_SIZE_PREFERENCES: MediaSizePreferences = {
   gallery: DEFAULT_GALLERY_IMAGE_SIZE,
   detail: DEFAULT_DETAIL_IMAGE_SIZE,
+  slideshow: DEFAULT_SLIDESHOW_IMAGE_SIZE,
   detailVideo: DEFAULT_DETAIL_VIDEO_SIZE,
 };
 
@@ -54,11 +61,15 @@ export const MEDIA_SIZES = {
 } as const;
 
 export function parseGalleryImageSize(raw: unknown): GalleryImageSize {
-  return raw === 'small' || raw === 'medium' || raw === 'large' ? raw : DEFAULT_GALLERY_IMAGE_SIZE;
+  return raw === 'small' || raw === 'medium' ? raw : DEFAULT_GALLERY_IMAGE_SIZE;
 }
 
 export function parseDetailImageSize(raw: unknown): DetailImageSize {
-  return raw === 'medium' || raw === 'large' || raw === 'full' ? raw : DEFAULT_DETAIL_IMAGE_SIZE;
+  return raw === 'medium' || raw === 'large' ? raw : DEFAULT_DETAIL_IMAGE_SIZE;
+}
+
+export function parseSlideshowImageSize(raw: unknown): SlideshowImageSize {
+  return raw === 'medium' || raw === 'large' ? raw : DEFAULT_SLIDESHOW_IMAGE_SIZE;
 }
 
 export function parseDetailVideoSize(raw: unknown): DetailVideoSize {
@@ -66,7 +77,10 @@ export function parseDetailVideoSize(raw: unknown): DetailVideoSize {
 }
 
 /** Resolve `'follow'` to the active detail image size; explicit video sizes stay independent. */
-export function resolveDetailVideoSize(videoSize: DetailVideoSize, imageSize: DetailImageSize): DetailImageSize {
+export function resolveDetailVideoSize(
+  videoSize: DetailVideoSize,
+  imageSize: DetailImageSize,
+): ResolvedDetailVideoSize {
   return videoSize === 'follow' ? imageSize : videoSize;
 }
 
@@ -160,15 +174,21 @@ function readSlot(image: MediaImageCandidate | null | undefined, slot: Rendition
   return typeof url === 'string' && url ? url : '';
 }
 
-/** Compact thumbnail (`thumb`) for list rows, browsing history, moderation reports and direct detail previews. */
-export function microImageSource(image: MediaImageCandidate | null | undefined): string {
-  return readSlot(image, 'thumb');
+/** Old history rows and messages may contain a video URL instead of a still. */
+export function stillThumbnail(url: string, representations?: MediaRepresentations): string {
+  if (!/\.(?:webm|mp4)(?:[?#]|$)/i.test(url)) return url;
+  return derpiVideoPosterUrl({ representations: representations ?? { thumb: url } }) ?? '';
 }
 
-/** Thumbnail embedded into message share cards (`small`). */
-export function shareImageSource(representations: Partial<MediaRepresentations> | null | undefined): string {
+/** Compact thumbnail for list rows, history and previews. */
+export function microImageSource(image: MediaImageCandidate | null | undefined): string {
+  return stillThumbnail(readSlot(image, 'thumb'), image?.representations);
+}
+
+/** Use a small still or a generated video poster for message cards. */
+export function shareImageSource(representations: MediaRepresentations | null | undefined): string {
   const url = representations?.small;
-  return typeof url === 'string' && url ? url : '';
+  return typeof url === 'string' ? stillThumbnail(url, representations ?? undefined) : '';
 }
 
 /** Still source for a gallery card or folder cover at the requested gallery size. */
@@ -179,26 +199,9 @@ export function galleryStillSource(
   return readSlot(image, size);
 }
 
-/** Video stream for a gallery card hover preview (`small` for small/medium, `medium` for large). */
-export function galleryVideoSource(
-  image: MediaImageCandidate,
-  size: GalleryImageSize = DEFAULT_GALLERY_IMAGE_SIZE,
-): string {
-  return readSlot(image, size === 'large' ? 'medium' : 'small');
-}
-
-/**
- * Whether a gallery card / folder cover bypasses `/_next/image`:
- * - Animated pictures always bypass (the optimizer passes animations through unresized).
- * - `large` (高清) bypasses so the card paints the full 1280px CDN derivative directly without
- *   downscaling it back to 384/640px or re-encoding it — also letting Hero transitions reuse
- *   the detail's exact `large` bitmap from the browser cache.
- */
-export function shouldBypassGalleryOptimizer(
-  animated: boolean,
-  size: GalleryImageSize = DEFAULT_GALLERY_IMAGE_SIZE,
-): boolean {
-  return animated || size === 'large';
+/** Video stream for a gallery card hover preview (`small`). */
+export function galleryVideoSource(image: MediaImageCandidate): string {
+  return readSlot(image, 'small');
 }
 
 /**
@@ -247,12 +250,20 @@ export function detailImageSource(
 /** Detail-page video source at the resolved video size (`medium` / `large` / `full`). */
 export function detailVideoSource(
   image: MediaImageCandidate | null | undefined,
-  size: DetailImageSize = DEFAULT_DETAIL_IMAGE_SIZE,
+  size: ResolvedDetailVideoSize = DEFAULT_DETAIL_IMAGE_SIZE,
 ): string {
   return readSlot(image, size);
 }
 
-/** Unscaled original file (`full` or `view_url`) for the fullscreen lightbox, slideshows and downloads. */
+/** Slides request the selected rendition even for oversized originals. Some previews only have a view URL. */
+export function slideshowImageSource(
+  image: MediaImageCandidate | null | undefined,
+  size: SlideshowImageSize = DEFAULT_SLIDESHOW_IMAGE_SIZE,
+): string {
+  return readSlot(image, image?.representations ? size : 'full');
+}
+
+/** Unscaled original file (`full` or `view_url`) for single pictures, slideshow videos and downloads. */
 export function originalMediaSource(image: MediaImageCandidate | null | undefined): string {
   return readSlot(image, 'full');
 }

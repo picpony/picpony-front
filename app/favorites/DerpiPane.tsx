@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MdCloudUpload, MdKey, MdStarBorder } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { derpiFaves, faveFolders } from '@/lib/resources';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
@@ -28,12 +29,7 @@ import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import { WithheldNotice, useDeviceRules } from '@/components/favorites/FaveGrid';
 import ImportDialog from '@/components/favorites/ImportDialog';
-import {
-  completeProgress,
-  progressLanding,
-  runSummary,
-  type ProgressState,
-} from '@/components/favorites/ProgressDialog';
+import { runSummary, useProgressRun } from '@/components/favorites/ProgressDialog';
 import { settingsHref } from '@/app/settings/tabs';
 
 /** Derpibooru's own page size: one search a page. */
@@ -66,7 +62,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
       ? user.derpiApiKey
       : null
     : undefined;
-  const [page, setPage] = useScreenStateFor('favorites:derpi', token, 1);
+  const { page, setPage, turnPage } = useScreenPage('favorites:derpi', token);
   const read = useResource(derpiFaves, apiKey ? { apiKey, page } : SKIP, {
     keepPrevious: apiKey ?? '',
   });
@@ -138,22 +134,36 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
   const folderRead = useResource(faveFolders, active ? { token } : SKIP);
   const folders = folderRead.data?.folders ?? [];
   const stored = useSyncedSetting('defaultFaveFolder');
-  const [importIds, setImportIds] = useState<number[] | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [progress, setProgress] = useState<ProgressState | null>(null);
-  const run = useRef<AbortController | null>(null);
-  useEffect(
+  const { progress, begin, step, stop, end } = useProgressRun();
+  const pathname = usePathname();
+  const scope =
+    active && pathname === '/favorites' && apiKey && !read.isPrevious && images?.length
+      ? JSON.stringify([token, apiKey, page, rules.fp, images.map((image) => image.id)])
+      : null;
+  // A retained pane can leave and return to the very same page before freshIndex answers.
+  // Invalidate the check and its confirmation by identity, never a write already in progress.
+  const [pending, setPending] = useState<{ scope: string; ids: number[] | null } | null>(null);
+  const importRef = useRef<typeof pending>(null);
+  const setImport = (next: typeof pending) => {
+    importRef.current = next;
+    setPending(next);
+  };
+  useLayoutEffect(
     () => () => {
-      run.current?.abort();
+      importRef.current = null;
     },
-    [],
+    [scope],
   );
+  if (pending && pending.scope !== scope && !progress) setPending(null);
+  const importIds = pending?.ids ?? null;
 
   const startImport = async () => {
-    if (!images || checking || progress) return;
-    setChecking(true);
+    if (!scope || !images || importRef.current || progress || readToken() !== token) return;
+    const request = { scope, ids: null };
+    setImport(request);
     const outcome = await settled(freshIndex(token));
-    setChecking(false);
+    if (importRef.current !== request) return;
+    setImport(null);
     if (readToken() !== token) return;
     if (!outcome.ok) {
       showToast(apiErrorMessage(outcome.error, '收藏加载失败'), 'error');
@@ -162,39 +172,30 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
     const known = new Set(outcome.value.ids);
     const missing = images.map((image) => image.id).filter((id) => !known.has(id));
     if (missing.length === 0) showToast('本页的图片都已收藏到云端', 'info');
-    else setImportIds(missing);
+    else setImport({ scope, ids: missing });
   };
 
   /* The confirm turns into the run in place (`ImportDialog`, M1-010); the dialog closes once the
      run is over — after its meter has landed, when it went to the end (M1-007). */
   const runImport = async (folderId: number) => {
-    const ids = importIds ?? [];
-    if (ids.length === 0 || run.current) {
-      setImportIds(null);
-      return;
-    }
-    const controller = new AbortController();
-    run.current = controller;
-    setProgress({ title: '正在导入到云端收藏', detail: '正在导入', done: 0, total: ids.length });
+    if (!importIds || importRef.current !== pending || readToken() !== token) return;
+    const controller = begin('正在导入到云端收藏', '正在导入', importIds.length);
+    if (!controller) return;
     const outcome = await settled(
-      importFavourites(token, ids, folderId, {
-        signal: controller.signal,
-        onProgress: (done, total) => setProgress((current) => (current ? { ...current, done, total } : current)),
-      }),
+      importFavourites(token, importIds, folderId, { signal: controller.signal, onProgress: step }),
     );
-    if (outcome.ok && !controller.signal.aborted) {
-      setProgress(completeProgress(runSummary('已导入', outcome.value.imported.length, outcome.value.failed.length)));
-      await progressLanding();
-    }
-    run.current = null;
-    setImportIds(null);
-    setProgress(null);
+    const stopped = controller.signal.aborted;
+    await end(
+      controller,
+      outcome.ok ? runSummary('已导入', outcome.value.imported.length, outcome.value.failed.length) : null,
+    );
+    setImport(null);
     if (readToken() !== token) return;
     if (!outcome.ok) {
       showToast(apiErrorMessage(outcome.error, '导入失败'), 'error');
       return;
     }
-    showToast(...importSentence(outcome.value, controller.signal.aborted));
+    showToast(...importSentence(outcome.value, stopped));
   };
 
   const defaultFolderId = folders.length > 0 ? resolveDefaultFolder(folders, stored).id : stored.id;
@@ -246,7 +247,13 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
       <div className="mb-4 flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-body-m text-on-surface-variant tabular-nums">共 {formatCount(data.total)} 张</p>
         {shown.images.length > 0 && (
-          <Button variant="tonal" icon={<MdCloudUpload />} loading={checking} onClick={() => void startImport()}>
+          <Button
+            variant="tonal"
+            icon={<MdCloudUpload />}
+            disabled={!scope}
+            loading={pending?.ids === null}
+            onClick={() => void startImport()}
+          >
             导入本页到云端
           </Button>
         )}
@@ -271,6 +278,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
       ) : (
         <div
           ref={setRows}
+          inert={turning || undefined}
           className={`transition-opacity spring-default-effects ${turning ? 'paging-dim' : 'opacity-100'}`}
         >
           <MasonryGrid images={shown.images} entrance={false} sequence={sequence} listKey={listKey} />
@@ -280,10 +288,9 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
         <Pagination
           currentPage={page}
           totalPages={totalPages}
-          onPageChange={setPage}
+          onPageChange={turnPage}
           onPrefetchPage={(next) => derpiFaves.prefetch({ apiKey, page: next })}
           disabled={turning}
-          className="mt-8"
         />
       )}
       <FailedTurnHold failed={failedTurn} rows={rows} failure={failureRef} />
@@ -296,11 +303,8 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
         onRetry={isRetryable(folderRead.error) ? folderRead.refresh : undefined}
         defaultFolderId={defaultFolderId}
         progress={progress}
-        onStop={() => {
-          run.current?.abort();
-          setProgress((current) => (current ? { ...current, stopping: true } : current));
-        }}
-        onClose={() => setImportIds(null)}
+        onStop={stop}
+        onClose={() => setImport(null)}
         onConfirm={(folderId) => void runImport(folderId)}
       />
     </div>

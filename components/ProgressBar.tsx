@@ -85,6 +85,7 @@ export default function ProgressBar({
   tone = 'secondary',
   surface = 'default',
   label,
+  fillRef,
   className = '',
 }: {
   /** 0–100. Omit for an indeterminate sweep. */
@@ -94,14 +95,17 @@ export default function ProgressBar({
   surface?: ProgressSurface;
   /** Accessible name. Say what is progressing, not that something is. */
   label?: string;
+  /** For a meter that hands off to another value when its fill actually lands. */
+  fillRef?: React.Ref<HTMLSpanElement>;
   className?: string;
 }) {
   const determinate = typeof value === 'number' && Number.isFinite(value);
   const pct = determinate ? clamp(value, 0, 100) : 0;
   const fill = FILLS[tone];
 
+  // Phrasing content also fits inside a disclosure button. Both paint boxes remain block-level.
   return (
-    <div
+    <span
       role="progressbar"
       data-progress-tone={tone}
       aria-label={label || '加载中'}
@@ -109,7 +113,7 @@ export default function ProgressBar({
       aria-valuemin={determinate ? 0 : undefined}
       aria-valuemax={determinate ? 100 : undefined}
       className={cn(
-        'relative h-1 overflow-hidden rounded-full',
+        'relative block h-1 overflow-hidden rounded-full',
         /* Same guard as `Skeleton`'s conditional radius: `cn` is a plain join, so
            a call site naming its own width emitted that *and* the full-width
            default, leaving Tailwind's output order to pick — which clipped a
@@ -121,10 +125,11 @@ export default function ProgressBar({
         className,
       )}
     >
-      <div
+      <span
+        ref={fillRef}
         data-progress-fill=""
         className={cn(
-          'h-full w-full origin-left rounded-full forced-mark',
+          'block h-full w-full origin-left rounded-full forced-mark',
           fill,
           /* The value on `PROGRESS_SPRING`; a tone change is a colour, so it fades on FastEffects
              rather than crawling on the meter's ~1.2s spring. */
@@ -134,6 +139,6 @@ export default function ProgressBar({
         )}
         style={determinate ? { transform: `translateX(${pct - 100}%)` } : undefined}
       />
-    </div>
+    </span>
   );
 }

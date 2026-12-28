@@ -7,12 +7,11 @@ import Button from '@/components/Button';
 import Card from '@/components/Card';
 import { useConfirm } from '@/components/ConfirmDialog';
 import EmptyState from '@/components/EmptyState';
-import { Field } from '@/components/Input';
+import { Input } from '@/components/Input';
 import PaletteTileFace from '@/components/PaletteTileFace';
 import Select, { type SelectOption } from '@/components/Select';
 import { showToast } from '@/components/Toast';
 import {
-  CHRISTMAS_PALETTE,
   PALETTES,
   applySeasonalThemeSnapshot,
   reconcileSeasonalThemes,
@@ -26,7 +25,6 @@ import { THEME_FACES } from '@/lib/generated/themeFaces';
 import { sessionUser } from '@/lib/resources';
 import type { SeasonalThemeAdmin, SeasonalThemeMode } from '@/lib/types/site';
 import { AdminForm, AdminNote, FormGrid } from '../AdminForm';
-import DateInput from '../DateInput';
 import { figureText } from '../figures';
 import { defineAdminQuery, useAdminQuery } from '../queries';
 import type { AdminPanelProps } from '../registry';
@@ -159,7 +157,7 @@ function SeasonalThemePreview({ id }: { id: string }) {
         face={face}
         hues={hues}
         size="featured"
-        variant={entry.id === CHRISTMAS_PALETTE ? 'christmas' : 'default'}
+        season={'limited' in entry ? entry.id : undefined}
       />
     </span>
   );
@@ -274,8 +272,8 @@ function SeasonalThemeCard({
 
   return (
     <>
-      <Card variant="elevated" padding="lg" className="max-w-2xl space-y-5">
-        <div className="flex flex-wrap items-center gap-4">
+      <Card variant="elevated" padding="lg" className="@container/theme max-w-2xl space-y-5">
+        <div className="flex flex-col gap-3 @md/theme:flex-row @md/theme:items-center @md/theme:gap-4">
           <SeasonalThemePreview id={theme.id} />
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -297,7 +295,7 @@ function SeasonalThemeCard({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 @lg/theme:grid-cols-3">
           <div className="forced-boundary rounded-sm bg-surface-container-high px-3 py-2.5">
             <p className="text-label-s text-on-surface-variant">当前使用人数</p>
             <p className="mt-1 text-title-s-emphasized text-on-surface tabular-nums">
@@ -329,15 +327,15 @@ function SeasonalThemeCard({
         </div>
 
         <AdminForm onSubmit={handleSave} aria-labelledby={headingId} className="max-w-full">
-          <Field helper={MODE_HELPER[draft.mode]}>
-            <Select
-              label="启用模式"
-              value={draft.mode}
-              options={MODE_OPTIONS}
-              disabled={busy}
-              onChange={(mode) => updateDraft({ mode: mode as SeasonalThemeMode })}
-            />
-          </Field>
+          <Select
+            label="启用模式"
+            fieldWidth="medium"
+            helper={MODE_HELPER[draft.mode]}
+            value={draft.mode}
+            options={MODE_OPTIONS}
+            disabled={busy}
+            onChange={(mode) => updateDraft({ mode: mode as SeasonalThemeMode })}
+          />
 
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -356,7 +354,8 @@ function SeasonalThemeCard({
               </Button>
             </div>
             <FormGrid>
-              <DateInput
+              <Input
+                type="date"
                 label="开始日期"
                 value={draft.startDate}
                 onChange={(event) => updateDraft({ startDate: event.target.value })}
@@ -364,7 +363,8 @@ function SeasonalThemeCard({
                 error={errors.startDate}
                 helper={draft.startDate ? undefined : `留空使用默认：${theme.default_start_date}`}
               />
-              <DateInput
+              <Input
+                type="date"
                 label="结束日期"
                 value={draft.endDate}
                 onChange={(event) => updateDraft({ endDate: event.target.value })}
@@ -380,15 +380,15 @@ function SeasonalThemeCard({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant pt-4">
-            <p className="min-w-0 flex-1 text-body-s text-on-surface-variant">
+          <div className="flex flex-col gap-3 border-t border-outline-variant pt-4 @lg/form:flex-row @lg/form:items-center">
+            <p className="min-w-0 @lg/form:flex-1 text-body-s text-on-surface-variant">
               {!theme.active
                 ? '主题当前未生效，需先启用并保存后方可执行「全部生效」。'
                 : isDirty
                   ? '有未保存的设置更改；「全部生效」将按当前已生效状态执行。'
                   : '「全部生效」会立即为全站用户与在线访客切换一次该主题。'}
             </p>
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
               <Button
                 type="button"
                 variant="tonal"
@@ -431,14 +431,14 @@ function SeasonalThemesTab({ token }: AdminPanelProps) {
   return (
     <div className="space-y-6">
       <SectionHeader
+        refreshLabel="刷新设置"
         section="seasonal-themes"
-        subtitle={data?.server_date ? `服务端当前日期（北京时间）：${data.server_date}` : undefined}
+        subtitle={data?.server_date ? `北京时间：${data.server_date}` : undefined}
         onRefresh={read.refresh}
         isLoading={read.refreshing}
       />
       <AdminNote>
-        节日主题默认在节日当天前后各 15
-        天（北京时间）自动生效，期间自动为全站用户与访客切换一次并记录原主题；手动启用仅开放选择，不会自动切换，可通过「全部生效」主动推送；手动关闭或过期后将隐藏主题并恢复原主题。
+        自动生效日期以各主题标注的北京时间为准。自动生效时会为全站用户与访客切换主题并记录原主题。手动启用仅开放选择，点击「全部生效」可推送给所有人。关闭或过期后，系统会隐藏主题并恢复原主题。
       </AdminNote>
       <ReadState
         title="节日主题加载失败"

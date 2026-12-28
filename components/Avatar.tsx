@@ -67,7 +67,7 @@ export default function Avatar({
   /* `hero`'s classes live here, so the 96 → 128 pair is one value in one place.
      `container-type: size` lets the glyph track it in `cqmin`; safe because an
      avatar is always a definite square. */
-  const heroBox = 'w-24 h-24 sm:w-32 sm:h-32 [container-type:size]';
+  const heroBox = 'size-32 compact:size-24 [container-type:size]';
   /* The escape hatch's own error state: a bare `<img>` needs `onError`; the
      fallback is already mounted underneath, so this just stops painting over it.
      Keyed on the URL that failed, so a new `src` (a changed avatar, the next row
@@ -116,7 +116,7 @@ export default function Avatar({
             src={url}
             alt={name || '用户头像'}
             fill
-            sizes={inline ? `${size}px` : '(min-width: 640px) 128px, 96px'}
+            sizes={inline ? `${size}px` : '(max-width: 551px) 96px, 128px'}
             eager={priority}
             shimmer={false}
             fetchPriority={priority ? 'high' : undefined}

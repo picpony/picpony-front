@@ -26,7 +26,7 @@ import { useEscapeBack, useNow, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
 import { coinTransactions } from '@/lib/resources';
-import { useScreenState } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { cn } from '@/lib/utils';
 
 /**
@@ -73,7 +73,7 @@ export default function CoinLedger() {
   useEscapeBack(handleBack);
   const now = useNow();
 
-  const [page, setPage] = useScreenState('coins:page', 1);
+  const { page, setPage, turnPage } = useScreenPage('coins:page');
   const read = useResource(coinTransactions, token ? { token, page } : SKIP, {
     keepPrevious: token ?? false,
   });
@@ -131,8 +131,9 @@ export default function CoinLedger() {
           />
         )}
         <div
+          inert={(read.isPrevious && read.isLoading) || undefined}
           className={cn(
-            'flex flex-col gap-6 transition-opacity spring-default-effects',
+            'flex flex-col gap-section transition-opacity spring-default-effects',
             read.isPrevious && read.isLoading ? 'paging-dim' : 'opacity-100',
           )}
           aria-busy={read.isLoading || undefined}
@@ -176,9 +177,9 @@ export default function CoinLedger() {
           <Pagination
             currentPage={Math.min(page, totalPages)}
             totalPages={totalPages}
-            onPageChange={setPage}
+            onPageChange={turnPage}
+            disabled={read.isPrevious && read.isLoading}
             onPrefetchPage={(next) => token && coinTransactions.prefetch({ token, page: next })}
-            className="mt-8"
           />
         )}
       </div>

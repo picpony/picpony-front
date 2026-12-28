@@ -111,7 +111,6 @@ function ImageMenu({ entry, close }: { entry: Entry<EditorImageMenu>; close: () 
   const { request, open } = entry;
   const anchorRef = useMemo(() => ({ current: request.anchor }), [request.anchor]);
   useEffect(() => {
-    request.anchor.setAttribute('aria-haspopup', 'menu');
     request.anchor.setAttribute('aria-expanded', String(open));
     return () => request.anchor.setAttribute('aria-expanded', 'false');
   }, [request.anchor, open]);

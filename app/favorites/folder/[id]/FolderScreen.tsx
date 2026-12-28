@@ -49,9 +49,11 @@ import { useAddressPage } from '@/components/favorites/useAddressPage';
 function FolderSkeleton() {
   return (
     <div className="mx-auto max-w-7xl page-back-room-7xl" data-page-loading="">
-      <div className="mb-6 flex flex-col gap-2" aria-hidden="true">
-        <Skeleton className="h-8 w-48 max-w-full" />
-        <Skeleton className="h-4 w-24" />
+      <div className="mb-section flex flex-col gap-1" aria-hidden="true">
+        <div className="flex h-10 items-center">
+          <Skeleton className="h-8 w-48 max-w-full" />
+        </div>
+        <Skeleton className="h-5 w-24" />
       </div>
       <ImageGridSkeleton />
     </div>
@@ -128,7 +130,7 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
   const [pageOrder, setPageOrder] = useState<number[]>([]);
   const [known, setKnown] = useState<ReadonlyMap<number, PonyImage>>(() => new Map());
   const selection = useSelectionMode({ order: pageOrder, restoreFocus: () => selectRef.current });
-  const [page, setPage] = useAddressPage(route, selection.active);
+  const { page, setPage, turnPage } = useAddressPage(route, selection.active);
   const state = useFavePage({ ids, page, setPage, listKey });
   const shown = state.shown?.images;
   const [seenShown, setSeenShown] = useState<PonyImage[] | undefined>(undefined);
@@ -362,7 +364,7 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
             <FaveGridView
               state={state}
               page={page}
-              setPage={setPage}
+              setPage={turnPage}
               listKey={listKey}
               selection={gridSelection}
               failureTitle="收藏夹加载失败"

@@ -1,7 +1,8 @@
 'use client';
 
 import { useId, useRef, useState } from 'react';
-import { MdPalette, MdTune } from '@/components/icons/common';
+import { MdPalette } from '@/components/icons/common';
+import { TuneGlyph } from '@/components/icons/adjustGlyphs';
 import { MdBrightness6, MdOutlineViewSidebar } from '@/components/icons/settings';
 import CheckGlyph from '@/components/CheckGlyph';
 import Select from '@/components/Select';
@@ -187,8 +188,8 @@ const PREVIEW_RECTS: Record<DetailLayout, Record<string, PreviewRect>> = {
   },
   split: {
     avatar: { left: '2.5%', top: '6%', width: '8px', height: '8px' },
-    dots: { left: 'calc(60% - 2.5% - 20px)', top: '6%', width: '20px', height: '8px' },
-    titleA: { left: '63.5%', top: '7%', width: '24%', height: '6px' },
+    dots: { left: 'calc(100% - 2.5% - 20px)', top: '6%', width: '20px', height: '8px' },
+    titleA: { left: '63.5%', top: '7%', width: 'calc(34% - 28px)', height: '6px' },
     titleB: { left: '63.5%', top: '15%', width: '16%', height: '4px' },
     artwork: { left: '4%', top: '20%', width: '52%', height: '48%' },
     actions: { left: '63.5%', top: '26%', width: '32%', height: '10px' },
@@ -463,22 +464,26 @@ export function ModeAndMotionSection() {
         </div>
       </div>
 
-      {/* An unset choice still follows the OS; the row shows the resolved tier or 自定义. */}
       <SettingsRow
         label="动画效果"
+        supporting={
+          motionSetting === 'system' ? (motionMode === 'reduced' ? '当前为减弱动画' : '当前为标准动画') : undefined
+        }
+        wrap={motionMode === 'custom' ? 'sm' : undefined}
         action={
           <>
             {motionMode === 'custom' && (
-              <RowButton label="配置动画效果" icon={<MdTune />} onClick={() => setEffectsDialogOpen(true)}>
+              <RowButton label="配置动画效果" icon={<TuneGlyph />} onClick={() => setEffectsDialogOpen(true)}>
                 配置
               </RowButton>
             )}
             <Select
               size="sm"
-              value={motionMode}
+              value={motionSetting}
               onChange={(v) => commitMotion(v as MotionSetting, motionSpeed)}
               aria-label="动画效果"
               options={[
+                { value: 'system', label: '跟随系统' },
                 ...MOTION_EFFECTS.map((option) => ({ ...option, label: `${option.label}动画` })),
                 { value: 'custom', label: '自定义' },
               ]}
@@ -488,12 +493,13 @@ export function ModeAndMotionSection() {
       />
       <SettingsRow
         label="动画速度"
+        wrap={motionSpeed === 'custom' ? 'sm' : undefined}
         action={
           <>
             {motionSpeed === 'custom' && (
               <RowButton
                 label="配置动画速度"
-                icon={<MdTune />}
+                icon={<TuneGlyph />}
                 disabled={!speedAvailable}
                 onClick={() => setSpeedDialogOpen(true)}
               >

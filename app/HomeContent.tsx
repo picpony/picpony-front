@@ -11,12 +11,17 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { MdTune } from '@/components/icons/common';
 import { usePathname } from 'next/navigation';
 import { getBrowsingSettings } from '@/lib/api/client';
+import { MOTION_SPEED_SCALE, useMotionTier } from '@/lib/appearance';
 import { SKIP, useResource } from '@/lib/resource';
 import { DEFAULT_BROWSING_FINGERPRINT } from '@/lib/searchQuery';
 import { searchPage } from '@/lib/searchState';
+import { writePageUrl } from '@/lib/pageHistory';
+import { SPRING_MS } from '@/lib/spring';
+import { springTiming } from '@/lib/springTiming';
 import {
   browsingFingerprint,
   discussedImages,
@@ -35,6 +40,7 @@ import { useMounted } from '@/lib/overlay';
 import { useDeferredLoading } from '@/lib/hooks';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import type { PonyImage } from '@/lib/types/image';
+import Collapse from '@/components/Collapse';
 import FeaturedBanner, { FeaturedBannerSkeleton } from '@/components/FeaturedBanner';
 import MasonryGrid from '@/components/MasonryGrid';
 import ImageGridSkeleton from '@/components/ImageGridSkeleton';
@@ -57,6 +63,10 @@ type HomeTab = 'gallery' | 'forum';
 /** 全部 (the feed) and 本站讨论 (pictures PicPony users have discussed, decision 15). */
 type GalleryView = 'home-feed' | 'home-discussed';
 
+function hasFeatured(view: GalleryView, page: number) {
+  return view === 'home-feed' && page === 1;
+}
+
 /** Derpibooru's page size for the feed (`lib/api/derpi.ts` asks for 50). */
 const FEED_PAGE_SIZE = 50;
 
@@ -74,42 +84,6 @@ interface GalleryNav {
   seen: string;
 }
 
-/**
- * Replaces the current entry's address with this view and page, keeping every other parameter
- * (`?tab=`). A replace, never a push (C1, decision 18): a page turn or a view switch is not a
- * place Back should step through.
- *
- * The state object is the entry's own minus Next's two markers — passed through, those tell
- * Next's patched `replaceState` the write is its own and it skips updating `useSearchParams`;
- * dropped, Next copies its tree back in and the entry keeps any marker another layer put there.
- */
-function replaceHomeUrl(view: GalleryView, page: number) {
-  const params = new URLSearchParams(window.location.search);
-  if (view === 'home-discussed') params.set('view', 'discussed');
-  else params.delete('view');
-  if (page > 1) params.set('page', String(page));
-  else params.delete('page');
-  const own: Record<string, unknown> = {};
-  const state = window.history.state as Record<string, unknown> | null;
-  for (const [key, value] of Object.entries(state ?? {})) {
-    if (key !== '__NA' && key !== '_N' && key !== '__PRIVATE_NEXTJS_INTERNALS_TREE') own[key] = value;
-  }
-  const query = params.toString();
-  window.history.replaceState(own, '', query ? `/?${query}` : '/');
-}
-
-/**
- * The view and page on screen, reconciled with the address.
- *
- * **The address is read, and written back, but it is not the only source.** A picture opened
- * from the gallery is a history entry over it, and 上一张 / 下一张 past the end of the page turn
- * the gallery underneath (`reveal`) while the address is the picture's. So the gallery keeps
- * its own state; an address it did not write — a Back/Forward traversal, a link — is adopted
- * (the edge, not the level: the address is compared with the one last seen, so a background
- * turn is not undone when the frozen address becomes the live one again); and whatever the
- * gallery shows is written back once the gallery's own entry is current, a task later —
- * never in the task of a history traversal (R10-001).
- */
 /**
  * Leaf subscriber isolating `usePathname()` from `GalleryPane` so opening or closing a `/pic/[id]`
  * overlay over `/` never re-renders the gallery shell when its own query parameters are unchanged.
@@ -137,7 +111,7 @@ function GalleryUrlSync({
       timer = window.setTimeout(() => {
         if (window.location.pathname !== '/' || isImageHeroTransitionRunning()) return;
         onSynced(desired);
-        replaceHomeUrl(view, page);
+        writePageUrl('/', page, 'replace', { view: view === 'home-discussed' ? 'discussed' : null });
       }, 0);
     });
     return () => {
@@ -148,6 +122,8 @@ function GalleryUrlSync({
   return null;
 }
 
+/** Adopt a changed address, not the frozen URL beneath a picture. Viewer reveals and filter
+ * resets sync in place through GalleryUrlSync once the gallery owns the entry again. */
 function useGalleryNav() {
   const searchParams = useBackgroundSearchParams();
   const urlView: GalleryView = searchParams.get('view') === 'discussed' ? 'home-discussed' : 'home-feed';
@@ -185,9 +161,21 @@ function useGalleryNav() {
     (next: number) => setNav((current) => ({ ...current, pages: { ...current.pages, 'home-discussed': next } })),
     [],
   );
+  const turnPage = (next: number) => {
+    if (next === page || window.location.pathname !== '/') return;
+    // Save the outgoing offset before changing the banner. Next publishes the URL asynchronously,
+    // but Pagination measures the grid immediately after this callback (docs/scrolling.md#paging).
+    writePageUrl('/', next, 'push', { view: view === 'home-discussed' ? 'discussed' : null });
+    if (hasFeatured(view, page) !== hasFeatured(view, next)) {
+      flushSync(() => {
+        setNav((current) => ({ ...current, pages: { ...current.pages, [view]: next }, url: `${view}:${next}` }));
+      });
+    }
+  };
   return {
     view,
     pages: nav.pages,
+    turnPage,
     desired,
     syncedUrl: nav.url,
     markUrlSynced,
@@ -362,7 +350,11 @@ function PagedImages<T>({
         </div>
       )}
       {notice?.(data)}
-      <div ref={setRows} className={`transition-opacity spring-default-effects ${busy ? 'paging-dim' : 'opacity-100'}`}>
+      <div
+        ref={setRows}
+        inert={busy || undefined}
+        className={`transition-opacity spring-default-effects ${busy ? 'paging-dim' : 'opacity-100'}`}
+      >
         {/* No entrance of its own: both lists live in swapping panes (全部 / 本站讨论), and a grid
             that mounts while its pane slides in — 本站讨论 warmed on intent does — would cascade
             its cards on a second clock under the pane's own. */}
@@ -381,7 +373,7 @@ function PagedImages<T>({
            navigation in a gallery stops being the one with no head start. Never
            speculatively — see `Pagination`. */
         onPrefetchPage={onPrefetchPage}
-        disabled={read.isLoading}
+        disabled={busy}
       />
       <FailedTurnHold failed={failedTurn} rows={rows} failure={failureRef} />
     </div>
@@ -483,13 +475,15 @@ const feedImages = (data: { images: PonyImage[] }) => data.images;
 function FeedList({
   seed,
   page,
-  onPageChange,
+  setPage,
+  turnPage,
   enabled,
   onRetry,
 }: {
   seed: FeedSeed | null;
   page: number;
-  onPageChange: (page: number) => void;
+  setPage: (page: number) => void;
+  turnPage: (page: number) => void;
   enabled: boolean;
   /** Also re-requests the 近日推荐 banner: the feed's 重试 is the one pressed when Derpibooru
    *  was unreachable, and a retry that brought back only the grid left the banner's failure
@@ -520,7 +514,7 @@ function FeedList({
       const ownSort = getBrowsingSettings().homeSort;
       const previous = lastPreferences.current;
       /* A settings change is a different list: it starts at its first page. */
-      if (previous && (previous.fp !== ownFp || previous.sort !== ownSort)) onPageChange(1);
+      if (previous && (previous.fp !== ownFp || previous.sort !== ownSort)) setPage(1);
       lastPreferences.current = { fp: ownFp, sort: ownSort };
       syncBrowsingCookie();
       setFp(ownFp);
@@ -535,7 +529,7 @@ function FeedList({
       window.removeEventListener('settings_updated', update);
       window.removeEventListener('storage', update);
     };
-  }, [onPageChange]);
+  }, [setPage]);
 
   /* `keepPrevious`: turning a page must not unmount the grid — the scroller collapses,
      the browser clamps `scrollTop`, and the page snaps to the very top.
@@ -549,7 +543,7 @@ function FeedList({
   });
 
   const readPage = useCallback((target: number) => homeFeed.read({ page: target, sort, fp }), [sort, fp]);
-  const reveal = useReveal(readPage, page, onPageChange);
+  const reveal = useReveal(readPage, page, setPage);
   const sequenceFor = useCallback(
     (images: PonyImage[], dataPage: number, anchor: () => HTMLElement | null) =>
       createPagedSequence({
@@ -576,7 +570,7 @@ function FeedList({
       read={read}
       images={feedImages}
       page={page}
-      onPageChange={onPageChange}
+      onPageChange={turnPage}
       /* `total`, not "a full page means more": a feed whose last page is exactly full offered a
          next page that was empty. */
       hasMore={(data) => (data.total > 0 ? page * FEED_PAGE_SIZE < data.total : data.images.length === FEED_PAGE_SIZE)}
@@ -593,7 +587,7 @@ function FeedList({
             size="pane"
             title="此页没有图片"
             action={
-              <Button variant="tonal" onClick={() => onPageChange(1)}>
+              <Button variant="tonal" onClick={() => turnPage(1)}>
                 回到第一页
               </Button>
             }
@@ -632,11 +626,13 @@ function withheldSentence(filtered: number, missing: number): string {
 
 function DiscussedList({
   page,
-  onPageChange,
+  setPage,
+  turnPage,
   enabled,
 }: {
   page: number;
-  onPageChange: (page: number) => void;
+  setPage: (page: number) => void;
+  turnPage: (page: number) => void;
   enabled: boolean;
 }) {
   /* No server seed for this view, so the read waits for the device's own fingerprint rather
@@ -648,7 +644,7 @@ function DiscussedList({
   });
 
   const readPage = useCallback((target: number) => discussedImages.read({ page: target, fp }), [fp]);
-  const reveal = useReveal(readPage, page, onPageChange);
+  const reveal = useReveal(readPage, page, setPage);
   const sequenceFor = useCallback(
     (images: PonyImage[], dataPage: number, anchor: () => HTMLElement | null) =>
       createPagedSequence({
@@ -687,7 +683,7 @@ function DiscussedList({
       read={read}
       images={discussedImagesOf}
       page={page}
-      onPageChange={onPageChange}
+      onPageChange={turnPage}
       totalPages={(data) => data.totalPages}
       onPrefetchPage={(next) => discussedImages.prefetch({ page: next, fp })}
       sequenceFor={sequenceFor}
@@ -716,7 +712,7 @@ function DiscussedList({
             size="pane"
             title="此页没有图片"
             action={
-              <Button variant="tonal" onClick={() => onPageChange(1)}>
+              <Button variant="tonal" onClick={() => turnPage(1)}>
                 回到第一页
               </Button>
             }
@@ -742,11 +738,77 @@ function GalleryPane({
   featured: FeaturedSeed | null;
   enabled: boolean;
 }) {
-  const { view, pages, desired, syncedUrl, markUrlSynced, setView, setFeedPage, setDiscussedPage } = useGalleryNav();
+  const { view, pages, turnPage, desired, syncedUrl, markUrlSynced, setView, setFeedPage, setDiscussedPage } =
+    useGalleryNav();
   /* Bumped by a list's retry so the 近日推荐 banner re-requests alongside it — see
      `FeaturedBanner`'s `reloadKey` prop. */
   const [bannerReloadKey, setBannerReloadKey] = useState(0);
   const reloadBanner = useCallback(() => setBannerReloadKey((key) => key + 1), []);
+
+  // Only an explicit view switch owns this anchor. Paging, Back and viewer reveals position themselves.
+  const showBanner = hasFeatured(view, pages[view]);
+  const row = useRef<HTMLDivElement>(null);
+  const beforeSwitch = useRef<number | null>(null);
+  const [bannerTarget, setBannerTarget] = useState<boolean | null>(null);
+  const listMotion = useMotionTier('list');
+  const tabMotion = useMotionTier('tabs');
+  const fadeOnly = listMotion === 'reduced' || tabMotion === 'reduced';
+  const motionEnabled = listMotion !== 'off' && tabMotion !== 'off';
+  const movingBanner = motionEnabled && bannerTarget === showBanner;
+  const selectView = (next: GalleryView) => {
+    if (next === view) return;
+    const showNext = hasFeatured(next, pages[next]);
+    beforeSwitch.current = showNext !== showBanner && row.current ? row.current.getBoundingClientRect().top : null;
+    setBannerTarget(motionEnabled && showNext !== showBanner ? showNext : null);
+    setView(next);
+  };
+
+  useLayoutEffect(() => {
+    const before = beforeSwitch.current;
+    beforeSwitch.current = null;
+    const tabs = row.current;
+    if (before === null || !tabs || heroOwnsScreen()) return;
+    const scroller = getAppScroller();
+    if (!scroller) return;
+
+    // Offset the actual displacement, including the slot’s margin and any native anchoring.
+    const target = scroller.scrollTop + tabs.getBoundingClientRect().top - before;
+    scroller.scrollTop = Math.max(0, target);
+
+    if (showBanner) {
+      // A cold read may remove the placeholder entirely (empty or filtered result).
+      // Only correct this opening, and only while the reader is still at its anchor.
+      const placeholder = tabs.previousElementSibling?.querySelector('[data-sidebar-banner][aria-hidden]');
+      if (!placeholder?.parentElement) return;
+      const offset = scroller.scrollTop;
+      const observer = new MutationObserver(() => {
+        if (placeholder.isConnected) return;
+        observer.disconnect();
+        if (heroOwnsScreen() || !tabs.closest('[data-tab-pane-active]') || Math.abs(scroller.scrollTop - offset) > 1)
+          return;
+        scroller.scrollTop += tabs.getBoundingClientRect().top - before;
+      });
+      observer.observe(placeholder.parentElement, { childList: true });
+      return () => observer.disconnect();
+    }
+
+    // At the top there is no negative scroll range. Ease away just the visible remainder
+    // of the outgoing card instead of jumping the row up or leaving a hole above it.
+    if (target >= -1 || !motionEnabled || fadeOnly) return;
+    const settle = tabs.parentElement?.animate(
+      [{ transform: `translateY(${-target}px)` }, { transform: 'translateY(0)' }],
+      springTiming('layout', 'list'),
+    );
+    return () => settle?.cancel();
+  }, [showBanner, motionEnabled, fadeOnly]);
+
+  useEffect(() => {
+    if (bannerTarget === null) return;
+    // A hidden pane or an interrupted transition may never deliver transitionend.
+    const timer = window.setTimeout(() => setBannerTarget(null), SPRING_MS.layout * MOTION_SPEED_SCALE.slow + 50);
+    return () => window.clearTimeout(timer);
+  }, [bannerTarget]);
+
   /* 本站讨论 mounts on first selection and then stays, like every tab pane. */
   const [discussedMounted, setDiscussedMounted] = useState(view === 'home-discussed');
   if (view === 'home-discussed' && !discussedMounted) setDiscussedMounted(true);
@@ -764,11 +826,31 @@ function GalleryPane({
     node instanceof Element && node.closest('[role="tab"]')?.id === tabId('home-discussed');
 
   return (
-    <>
+    <div className="relative" style={{ overflowAnchor: movingBanner ? 'none' : undefined }}>
       <GalleryUrlSync view={view} page={pages[view]} desired={desired} syncedUrl={syncedUrl} onSynced={markUrlSynced} />
-      <FeaturedBanner seed={featured} reloadKey={bannerReloadKey} enabled={enabled} />
+      <Collapse
+        open={showBanner}
+        // Let the sidebar size the banner rather than scaling a clipped ancestor and its badge.
+        className={showBanner ? '[&>div]:overflow-visible' : 'absolute inset-x-0 bottom-full'}
+        style={{
+          gridTemplateRows: '1fr',
+          transitionProperty: movingBanner ? 'clip-path, opacity' : 'none',
+          // Clip only the vertical reveal. On a docked resize the banner can be wider
+          // than the slot until the sidebar lands. Keep focus-ring clearance too.
+          clipPath: fadeOnly ? undefined : showBanner ? 'inset(-4px -100vw)' : 'inset(100% -100vw 0)',
+        }}
+        onTransitionEnd={(event) => {
+          const lastTrack = fadeOnly ? 'opacity' : 'clip-path';
+          if (event.target === event.currentTarget && event.propertyName === lastTrack) setBannerTarget(null);
+        }}
+      >
+        {(showBanner || movingBanner) && (
+          <FeaturedBanner seed={featured} reloadKey={bannerReloadKey} enabled={enabled} />
+        )}
+      </Collapse>
       <div
-        className="contents"
+        ref={row}
+        className="flow-root"
         onPointerOver={(event) => {
           if (onDiscussedTab(event.target) && !onDiscussedTab(event.relatedTarget)) discussedIntent.onPointerEnter();
         }}
@@ -789,25 +871,38 @@ function GalleryPane({
         }}
       >
         {/* M3 secondary tabs: two views of the same destination, under its header. */}
-        <Tabs tabs={VIEW_TABS} value={view} onChange={setView} label="图库视图" className="mb-4 sm:mb-6" />
+        <Tabs
+          activation="manual"
+          tabs={VIEW_TABS}
+          value={view}
+          onChange={selectView}
+          label="图库视图"
+          className="mb-section"
+        />
       </div>
       <TabPanes value={view} lean>
         <TabPane value="home-feed">
           <FeedList
             seed={seed}
             page={pages['home-feed']}
-            onPageChange={setFeedPage}
+            setPage={setFeedPage}
+            turnPage={turnPage}
             enabled={enabled}
             onRetry={reloadBanner}
           />
         </TabPane>
         {discussedMounted && (
           <TabPane value="home-discussed">
-            <DiscussedList page={pages['home-discussed']} onPageChange={setDiscussedPage} enabled={enabled} />
+            <DiscussedList
+              page={pages['home-discussed']}
+              setPage={setDiscussedPage}
+              turnPage={turnPage}
+              enabled={enabled}
+            />
           </TabPane>
         )}
       </TabPanes>
-    </>
+    </div>
   );
 }
 
@@ -884,6 +979,25 @@ function HomeContent({
   );
 }
 
+/** Both home Suspense boundaries reserve the banner slot only on the first feed page. */
+export function HomeGallerySkeleton() {
+  const params = useBackgroundSearchParams();
+  const view = params.get('view') === 'discussed' ? 'home-discussed' : 'home-feed';
+  return (
+    <div className="max-w-7xl mx-auto">
+      {hasFeatured(view, searchPage(params.get('page'))) && <FeaturedBannerSkeleton />}
+      <div className="mb-section flex h-12 items-center border-b border-outline-variant" aria-hidden="true">
+        {VIEW_TABS.map(({ value, label }) => (
+          <span key={value} className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">
+            {label}
+          </span>
+        ))}
+      </div>
+      <ImageGridSkeleton />
+    </div>
+  );
+}
+
 export default function HomeContentRoot({
   seed,
   featured,
@@ -895,23 +1009,7 @@ export default function HomeContentRoot({
   forumSeed?: ForumSeed | null;
 }) {
   return (
-    /* The fallback mirrors `HomeContent`'s gallery pane — banner slot, category tabs, then grid,
-       inside the same page gutters — so first paint lands on the real layout without shifting. */
-    <Suspense
-      fallback={
-        <div className="max-w-7xl mx-auto">
-          <FeaturedBannerSkeleton />
-          <div className="mb-4 flex h-12 items-center border-b border-outline-variant sm:mb-6" aria-hidden="true">
-            {VIEW_TABS.map(({ value, label }) => (
-              <span key={value} className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">
-                {label}
-              </span>
-            ))}
-          </div>
-          <ImageGridSkeleton />
-        </div>
-      }
-    >
+    <Suspense fallback={<HomeGallerySkeleton />}>
       <HomeContent seed={seed} featured={featured} forumSeed={forumSeed} />
     </Suspense>
   );
