@@ -985,6 +985,7 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
       role: 'assistant',
       content: '已取消本次回复。',
       id: cancelMsgId,
+      turnId: taskId,
     });
 
     await session.removeMessage(cancelMsgId);
@@ -994,8 +995,9 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
       'cancelled message can be deleted immediately without reload',
     );
     assert.equal(
-      session.getSnapshot().messages.some((m) => m.id === cancelMsgId),
-      false,
+      session.getSnapshot().messages.length,
+      0,
+      'whole-turn delete also removes the live user prompt belonging to the cancelled turn',
     );
   } finally {
     session.dispose();
@@ -2439,6 +2441,7 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
       role: 'assistant',
       content: '等待模型响应超时，本次未扣额度，请稍后重试。',
       id: failMsgId,
+      turnId: taskFail,
     });
     assert.equal(
       'thinking' in (snap.messages.at(-1) ?? {}),
@@ -2447,6 +2450,11 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
     );
     await sFail.removeMessage(failMsgId);
     assert.equal(deletedFailRevision, 3, 'failed assistant message is immediately deletable with real UUID');
+    assert.equal(
+      sFail.getSnapshot().messages.length,
+      0,
+      'deleting failed assistant message removes the entire failed turn',
+    );
   } finally {
     sFail.dispose();
   }
@@ -2473,7 +2481,9 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
     if (pathname === `/api/v1/me/assistant/conversations/${cidReject}/messages` && method === 'GET') {
       return Response.json({
         conversation: { id: cidReject, revision: rejected ? 6 : 4 },
-        messages: rejected ? [{ id: rejectMsgId, role: 'assistant', content: '已取消本次操作。' }] : [],
+        messages: rejected
+          ? [{ id: rejectMsgId, turn_id: taskReject, role: 'assistant', content: '已取消本次操作。' }]
+          : [],
         active_turns: [],
         client_calls: [],
       });
@@ -2571,12 +2581,13 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
       role: 'assistant',
       content: '已取消本次操作。',
       id: rejectMsgId,
+      turnId: taskReject,
     });
     assert.equal(liveSnap.messages.filter((m) => m.id === rejectMsgId).length, 1);
 
     await sReject.restore();
     assert.deepEqual(sReject.getSnapshot().messages, [
-      { id: rejectMsgId, role: 'assistant', content: '已取消本次操作。' },
+      { id: rejectMsgId, turnId: taskReject, role: 'assistant', content: '已取消本次操作。' },
     ]);
   } finally {
     sReject.dispose();
@@ -2662,6 +2673,7 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
       role: 'assistant',
       content: '确认已超时，本次操作未执行。',
       id: expMsgId,
+      turnId: taskExp,
     });
   } finally {
     sExp.dispose();
@@ -3370,4 +3382,568 @@ test('open_search and open_image navigate verbatim with raw=1 on CJK, and receip
   } finally {
     session2.dispose();
   }
+});
+
+test('whole-turn deletion parses turn_id/user_message_id, deletes full turns from user or assistant side, revokes partner blob URLs, resyncs on 409 conflict, and guards active/pending turns', async () => {
+  const { writeUserInfo } = await import('@/lib/hooks.ts');
+  const { parseState, parseTurnProjection } = await import('@/lib/assistant/protocol.ts');
+  const { AssistantRefusal, deleteAssistantMessage } = await import('@/lib/api/assistant.ts');
+  const { createAssistantSession } = await import('@/lib/assistant/session.ts');
+  writeUserInfo({ token: 'tok-turn-del', csrfToken: 'csrf-turn-del' });
+
+  const quotaPayload = {
+    enabled: true,
+    user_enabled: true,
+    revision: 1,
+    config_revision: 1,
+    daily_points: 10,
+    points_per_coin: 1,
+    daily_remaining: 10,
+    purchased_remaining: 0,
+    remaining: 10,
+    reserved: 0,
+    coins: 5,
+  };
+  const baseResponse = (pathname, method, cid, revision) => {
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cid, client_key: 'account-cloud-v1', title: '彩彩 AI', revision }],
+      });
+    }
+    return null;
+  };
+  const deleteDto = (cid, revision, turnId, ids, extra = {}) => ({
+    conversation_id: cid,
+    revision,
+    removed: ids.length,
+    deleted_turn_id: turnId,
+    deleted_message_ids: ids,
+    cleared_compactions: 0,
+    cancelled_turns: 0,
+    ...extra,
+  });
+  const makeAttachment = (id, previewUrl) => ({
+    id,
+    name: `${id}.webp`,
+    previewUrl,
+    bytes: 100,
+    payload: { mime_type: 'image/webp', data: 'AAAA', width: 320, height: 240 },
+  });
+
+  // 1. Protocol parsing: `turn_id` on messages, `user_message_id` and per-message `turn_id` on turn projections.
+  const tParse = T(920);
+  const uParse = T(921);
+  const aParse = T(922);
+  const parsedState = parseState({
+    conversation: { id: T(919), revision: 3 },
+    messages: [
+      { id: uParse, turn_id: tParse, role: 'user', content: '你好' },
+      { id: aParse, role: 'assistant', content: '旧消息没有 turn_id' },
+    ],
+    active_turns: [],
+    client_calls: [],
+  });
+  assert.equal(parsedState.messages[0].turnId, tParse);
+  assert.equal('turnId' in parsedState.messages[1], false);
+
+  const parsedTurn = parseTurnProjection({
+    id: tParse,
+    state: 'done',
+    conversation_revision: 4,
+    user_message_id: uParse,
+    messages: [{ id: aParse, turn_id: tParse, content: '回复', thinking: '' }],
+    pending_confirmation: null,
+    client_calls: [],
+    notice: null,
+  });
+  assert.equal(parsedTurn.userMessageId, uParse);
+  assert.equal(parsedTurn.messages[0].turnId, tParse);
+
+  // 2. `deleteAssistantMessage` parses full DTO, `current_revision` replay, not-found no-op, legacy fallback, and 409 AssistantRefusal.
+  env.setFetch(async () =>
+    Response.json(deleteDto(T(919), 5, tParse, [uParse, aParse], { current_revision: 7, already_applied: true })),
+  );
+  assert.deepEqual(await deleteAssistantMessage('tok-turn-del', T(919), 4, aParse), {
+    revision: 7,
+    removed: 2,
+    deletedMessageIds: [uParse, aParse],
+    deletedTurnId: tParse,
+  });
+
+  env.setFetch(async () => Response.json(deleteDto(T(919), 7, null, [])));
+  assert.deepEqual(await deleteAssistantMessage('tok-turn-del', T(919), 7, aParse), {
+    revision: 7,
+    removed: 0,
+    deletedMessageIds: [],
+    deletedTurnId: null,
+  });
+
+  env.setFetch(async () => Response.json({ revision: 8 }));
+  assert.deepEqual(await deleteAssistantMessage('tok-turn-del', T(919), 7, aParse), {
+    revision: 8,
+    removed: 1,
+    deletedMessageIds: [aParse],
+    deletedTurnId: null,
+  });
+
+  env.setFetch(async () =>
+    Response.json({ error: { code: 'HISTORY_CONFLICT', message: '聊天记录已更新' } }, { status: 409 }),
+  );
+  await assert.rejects(
+    deleteAssistantMessage('tok-turn-del', T(919), 7, aParse),
+    (err) => err instanceof AssistantRefusal && err.status === 409 && err.code === 'HISTORY_CONFLICT',
+  );
+
+  // 3. Session whole-turn deletion: user side, assistant side, multi-assistant turn, and legacy unpaired message.
+  const cid = T(930);
+  const [t1, u1, a1, t2, u2, a2, t3, u3, a3a, a3b, legacySolo, tLegacy] = Array.from({ length: 12 }, (_, i) =>
+    T(931 + i),
+  );
+  const r2Url = 'https://img.picpony.invalid/assistant/t2.webp';
+  const deletePlans = new Map([
+    [u1, { expected: 10, next: 11, turnId: t1, ids: [u1, a1] }],
+    [a2, { expected: 11, next: 12, turnId: t2, ids: [u2, a2] }],
+    [a3a, { expected: 12, next: 13, turnId: t3, ids: [u3, a3a, a3b] }],
+    [legacySolo, { expected: 13, next: 14, turnId: tLegacy, ids: [legacySolo] }],
+  ]);
+  let serverRev = 10;
+
+  env.setFetch(async (input, init = {}) => {
+    const pathname = new URL(typeof input === 'string' ? input : input.url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    const base = baseResponse(pathname, method, cid, serverRev);
+    if (base) return base;
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cid, revision: serverRev },
+        messages: [
+          { id: u1, turn_id: t1, role: 'user', content: '第一轮提问' },
+          { id: a1, turn_id: t1, role: 'assistant', content: '第一轮回复' },
+          {
+            id: u2,
+            turn_id: t2,
+            role: 'user',
+            content: '第二轮带图提问',
+            images: [{ id: T(943), url: r2Url, mime_type: 'image/webp', width: 640, height: 480 }],
+          },
+          { id: a2, turn_id: t2, role: 'assistant', content: '第二轮回复' },
+          { id: u3, turn_id: t3, role: 'user', content: '第三轮多段提问' },
+          { id: a3a, turn_id: t3, role: 'assistant', content: '第三轮第一段' },
+          { id: a3b, turn_id: t3, role: 'assistant', content: '第三轮第二段' },
+          { id: legacySolo, role: 'assistant', content: '历史孤立消息' },
+        ],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (method === 'DELETE' && pathname.startsWith(`/api/v1/me/assistant/conversations/${cid}/messages/`)) {
+      const targetId = pathname.slice(pathname.lastIndexOf('/') + 1);
+      const plan = deletePlans.get(targetId);
+      if (plan) {
+        assert.equal(JSON.parse(String(init.body)).expected_revision, plan.expected);
+        serverRev = plan.next;
+        return Response.json(deleteDto(cid, serverRev, plan.turnId, plan.ids));
+      }
+    }
+    throw new Error(`unexpected fetch in whole-turn session test: ${method} ${pathname}`);
+  });
+
+  const revokedUrls = [];
+  const origRevoke = URL.revokeObjectURL;
+  URL.revokeObjectURL = (target) => {
+    revokedUrls.push(String(target));
+  };
+  const sWhole = createAssistantSession('tok-turn-del', '930', { active: () => true, navigate: async () => {} });
+  try {
+    sWhole.setActive(true);
+    await sWhole.restore();
+    assert.equal(sWhole.getSnapshot().messages.length, 8);
+
+    await sWhole.removeMessage(u1);
+    assert.deepEqual(
+      sWhole.getSnapshot().messages.map((m) => m.id),
+      [u2, a2, u3, a3a, a3b, legacySolo],
+    );
+
+    await sWhole.removeMessage(a2);
+    assert.deepEqual(
+      sWhole.getSnapshot().messages.map((m) => m.id),
+      [u3, a3a, a3b, legacySolo],
+    );
+    assert.equal(revokedUrls.includes(r2Url), false);
+
+    await sWhole.removeMessage(a3a);
+    assert.deepEqual(
+      sWhole.getSnapshot().messages.map((m) => m.id),
+      [legacySolo],
+    );
+
+    await sWhole.removeMessage(legacySolo);
+    assert.deepEqual(sWhole.getSnapshot().messages, []);
+  } finally {
+    sWhole.dispose();
+    URL.revokeObjectURL = origRevoke;
+  }
+
+  // 4. Pre-reload live turn: `user_message_id` makes freshly sent user bubble immediately deletable,
+  // and deleting via assistant bubble revokes partner user bubble's local `blob:` preview URL (including legacy fallback).
+  const [cidLive, liveTurn1, liveUser1, liveAsst1, liveTurn2, liveAsst2] = Array.from({ length: 6 }, (_, i) =>
+    T(950 + i),
+  );
+  let turnIndex = 0;
+
+  env.setFetch(async (input, init = {}) => {
+    const pathname = new URL(typeof input === 'string' ? input : input.url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    const base = baseResponse(pathname, method, cidLive, 1);
+    if (base) return base;
+    if (pathname === `/api/v1/me/assistant/conversations/${cidLive}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cidLive, revision: 1 },
+        messages: [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidLive}/turns` && method === 'POST') {
+      turnIndex += 1;
+      const body =
+        turnIndex === 1
+          ? {
+              id: liveTurn1,
+              state: 'done',
+              code: null,
+              conversation_revision: 2,
+              user_message_id: liveUser1,
+              messages: [{ id: liveAsst1, turn_id: liveTurn1, content: '已看图回复', thinking: '' }],
+              pending_confirmation: null,
+              client_calls: [],
+              notice: null,
+            }
+          : {
+              id: liveTurn2,
+              state: 'done',
+              code: null,
+              conversation_revision: 4,
+              messages: [{ id: liveAsst2, content: '兼容旧响应回复', thinking: '' }],
+              pending_confirmation: null,
+              client_calls: [],
+              notice: null,
+            };
+      return Response.json(body, { status: 202 });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidLive}/messages/${liveAsst1}` && method === 'DELETE') {
+      return Response.json(deleteDto(cidLive, 3, liveTurn1, [liveUser1, liveAsst1]));
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidLive}/messages/${liveAsst2}` && method === 'DELETE') {
+      return Response.json({ revision: 5 });
+    }
+    throw new Error(`unexpected fetch in live turn delete test: ${method} ${pathname}`);
+  });
+
+  const liveRevoked = [];
+  URL.revokeObjectURL = (target) => {
+    liveRevoked.push(String(target));
+  };
+  const sLive = createAssistantSession('tok-turn-del', '950', { active: () => true, navigate: async () => {} });
+  try {
+    sLive.setActive(true);
+    await sLive.restore();
+    const blob1 = 'blob:https://app.invalid/turn1-preview';
+    sLive.addAttachments([makeAttachment('live-att-1', blob1)]);
+    sLive.setDraft('看看这张图');
+    await sLive.send();
+    assert.equal(sLive.getSnapshot().messages[0].id, liveUser1, 'live user bubble immediately gets user_message_id');
+    assert.equal(sLive.getSnapshot().messages[0].turnId, liveTurn1);
+    assert.equal(sLive.getSnapshot().messages[1].id, liveAsst1);
+    assert.equal(sLive.getSnapshot().messages[1].turnId, liveTurn1);
+
+    await sLive.removeMessage(liveAsst1);
+    assert.deepEqual(sLive.getSnapshot().messages, []);
+    assert.deepEqual(liveRevoked, [blob1]);
+
+    const blob2 = 'blob:https://app.invalid/turn2-preview';
+    sLive.addAttachments([makeAttachment('live-att-2', blob2)]);
+    sLive.setDraft('旧后端图');
+    await sLive.send();
+    assert.equal(sLive.getSnapshot().messages[0].id, '');
+    assert.equal(sLive.getSnapshot().messages[0].turnId, liveTurn2);
+    await sLive.removeMessage(liveAsst2);
+    assert.deepEqual(sLive.getSnapshot().messages, []);
+    assert.deepEqual(liveRevoked, [blob1, blob2]);
+  } finally {
+    sLive.dispose();
+    URL.revokeObjectURL = origRevoke;
+  }
+
+  // 5. 409 HISTORY_CONFLICT resync: (a) retry once when still present, (b) clean finish when already deleted, (c) block retry when another tab has an active turn.
+  const [cidConflict, cTurn1, cU1, cA1, cTurn2, cU2, cA2, cTurn3, cU3, cA3, cActiveTurn] = Array.from(
+    { length: 11 },
+    (_, i) => T(960 + i),
+  );
+  const allConflictMessages = [
+    { id: cU1, turn_id: cTurn1, role: 'user', content: 'Q1' },
+    { id: cA1, turn_id: cTurn1, role: 'assistant', content: 'A1' },
+    { id: cU2, turn_id: cTurn2, role: 'user', content: 'Q2' },
+    { id: cA2, turn_id: cTurn2, role: 'assistant', content: 'A2' },
+    { id: cU3, turn_id: cTurn3, role: 'user', content: 'Q3' },
+    { id: cA3, turn_id: cTurn3, role: 'assistant', content: 'A3' },
+  ];
+  let conflictStage = 0;
+  let deleteAttempts = 0;
+
+  env.setFetch(async (input, init = {}) => {
+    const pathname = new URL(typeof input === 'string' ? input : input.url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    const base = baseResponse(pathname, method, cidConflict, 1);
+    if (base) return base;
+    if (pathname === `/api/v1/me/assistant/conversations/${cidConflict}/messages` && method === 'GET') {
+      if (conflictStage === 0) {
+        return Response.json({
+          conversation: { id: cidConflict, revision: 1 },
+          messages: allConflictMessages,
+          active_turns: [],
+          client_calls: [],
+        });
+      }
+      if (conflictStage === 1) {
+        return Response.json({
+          conversation: { id: cidConflict, revision: 2 },
+          messages: allConflictMessages,
+          active_turns: [],
+          client_calls: [],
+        });
+      }
+      if (conflictStage === 2) {
+        return Response.json({
+          conversation: { id: cidConflict, revision: 4 },
+          messages: allConflictMessages.slice(4),
+          active_turns: [],
+          client_calls: [],
+        });
+      }
+      return Response.json({
+        conversation: { id: cidConflict, revision: 5 },
+        messages: allConflictMessages.slice(4),
+        active_turns: [{ id: cActiveTurn, state: 'running' }],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidConflict}/messages/${cA1}` && method === 'DELETE') {
+      deleteAttempts += 1;
+      const body = JSON.parse(String(init.body));
+      if (body.expected_revision === 1) {
+        conflictStage = 1;
+        return Response.json(
+          { error: { code: 'HISTORY_CONFLICT', message: '聊天记录已更新，请重试' } },
+          { status: 409 },
+        );
+      }
+      assert.equal(body.expected_revision, 2);
+      return Response.json(deleteDto(cidConflict, 3, cTurn1, [cU1, cA1]));
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidConflict}/messages/${cA2}` && method === 'DELETE') {
+      deleteAttempts += 1;
+      conflictStage = 2;
+      return Response.json({ error: { code: 'HISTORY_CONFLICT', message: '聊天记录已更新' } }, { status: 409 });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidConflict}/messages/${cA3}` && method === 'DELETE') {
+      deleteAttempts += 1;
+      conflictStage = 3;
+      return Response.json(
+        { error: { code: 'HISTORY_CONFLICT', message: '聊天记录已更新，当前有进行中的回复' } },
+        { status: 409 },
+      );
+    }
+    throw new Error(`unexpected fetch in conflict test: ${method} ${pathname}`);
+  });
+
+  const sConflict = createAssistantSession('tok-turn-del', '960', { active: () => true, navigate: async () => {} });
+  try {
+    sConflict.setActive(true);
+    await sConflict.restore();
+
+    await sConflict.removeMessage(cA1);
+    assert.equal(deleteAttempts, 2);
+    assert.equal(sConflict.getSnapshot().error, '');
+    assert.deepEqual(
+      sConflict.getSnapshot().messages.map((m) => m.id),
+      [cU2, cA2, cU3, cA3],
+    );
+
+    deleteAttempts = 0;
+    await sConflict.removeMessage(cA2);
+    assert.equal(deleteAttempts, 1);
+    assert.equal(sConflict.getSnapshot().error, '');
+    assert.deepEqual(
+      sConflict.getSnapshot().messages.map((m) => m.id),
+      [cU3, cA3],
+    );
+
+    deleteAttempts = 0;
+    await sConflict.removeMessage(cA3);
+    assert.equal(deleteAttempts, 1);
+    assert.equal(sConflict.getSnapshot().task?.id, cActiveTurn);
+    assert.match(sConflict.getSnapshot().error, /聊天记录已更新/);
+
+    // 6. Active-turn guard: calling removeMessage while a turn is active/parked sends zero DELETE requests.
+    deleteAttempts = 0;
+    await sConflict.removeMessage(cA3);
+    assert.equal(deleteAttempts, 0, 'removeMessage is blocked while an active/parked turn exists');
+  } finally {
+    sConflict.dispose();
+  }
+
+  // 7. Pending-send guard: calling removeMessage while an unconfirmed `pending` send exists sends zero DELETE requests.
+  const [cidPending, pMsgId] = [T(980), T(981)];
+  let pendingDeleteCalled = false;
+  env.setFetch(async (input, init = {}) => {
+    const pathname = new URL(typeof input === 'string' ? input : input.url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    const base = baseResponse(pathname, method, cidPending, 1);
+    if (base) return base;
+    if (pathname === `/api/v1/me/assistant/conversations/${cidPending}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cidPending, revision: 1 },
+        messages: [{ id: pMsgId, turn_id: T(982), role: 'user', content: '旧消息' }],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidPending}/turns` && method === 'POST') {
+      throw new TypeError('network down');
+    }
+    if (method === 'DELETE') {
+      pendingDeleteCalled = true;
+      return Response.json({ revision: 2 });
+    }
+    throw new Error(`unexpected fetch in pending guard test: ${method} ${pathname}`);
+  });
+  const sPending = createAssistantSession('tok-turn-del', '980', { active: () => true, navigate: async () => {} });
+  try {
+    sPending.setActive(true);
+    await sPending.restore();
+    sPending.setDraft('未确认发送');
+    await sPending.send();
+    assert.ok(sPending.getSnapshot().pending, 'network failure leaves unconfirmed pending send');
+    await sPending.removeMessage(pMsgId);
+    assert.equal(pendingDeleteCalled, false, 'removeMessage is blocked while pending send is unresolved');
+  } finally {
+    sPending.dispose();
+  }
+
+  // 8. AssistantPanel UI contract: delete button renders on user messages only (never on assistant messages),
+  // whole-turn copy, active/pending/cancelling disable guard, and history chrome reset.
+  const panelSource = readRepoFile('components/assistant/AssistantPanel.tsx');
+  assert.match(panelSource, /aria-label="删除该轮对话"/);
+  assert.match(panelSource, /确定要删除该轮对话吗？将同时删除此轮提问与回复，此操作无法恢复。/);
+  assert.match(panelSource, /showToast\('已删除该轮对话', 'success'\)/);
+  assert.match(
+    panelSource,
+    /const deleteDisabled = state\.busy \|\| state\.cancelling \|\| Boolean\(state\.task\) \|\| Boolean\(state\.pending\)/,
+  );
+  assert.match(panelSource, /const showHistoryToggle = state\.available && hasOlderHistory;/);
+
+  const rowHooks = createReactHarness();
+  const { MemoizedMessageRow } = loadTsModule('components/assistant/AssistantPanel.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...rowHooks.dependencies,
+      react: { ...rowHooks.dependencies.react, memo: (fn) => fn },
+      '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+      '@/lib/icons': { ICON: { dense: 16, control: 20, standard: 24 } },
+      '@/lib/assistant/protocol': { MAX_CHAT_IMAGES: 4, MAX_MESSAGE: 2000 },
+      '@/lib/assistant/format': {
+        formatAssistantMarkdown: (text) => text,
+        splitStreamingMarkdown: (text) => ({ settled: [], active: text }),
+      },
+      '@/components/IconButton': { default: 'IconButton' },
+      '@/components/ChatBubble': { default: 'ChatBubble' },
+      '@/components/MarkdownRenderer': { default: 'MarkdownRenderer', warmMarkdownDocument: () => Promise.resolve() },
+    },
+  });
+  const renderRow = typeof MemoizedMessageRow === 'function' ? MemoizedMessageRow : MemoizedMessageRow.type;
+  const renderMessageRow = (message, overrides = {}) =>
+    rowHooks.render(() =>
+      renderRow({
+        message,
+        index: message.role === 'user' ? 0 : 1,
+        startOfRun: true,
+        endOfRun: true,
+        deleteDisabled: false,
+        isOpen: true,
+        onPreview: () => {},
+        onDelete: () => {},
+        ...overrides,
+      }),
+    );
+  const findAllNodes = (tree, predicate, out = []) => {
+    if (!tree || typeof tree !== 'object') return out;
+    if (predicate(tree)) out.push(tree);
+    if (tree.props) {
+      for (const value of Object.values(tree.props)) {
+        for (const child of Array.isArray(value) ? value : [value]) {
+          findAllNodes(child, predicate, out);
+        }
+      }
+    }
+    return out;
+  };
+  const findDeleteButtons = (tree) =>
+    findAllNodes(tree, (node) => node.type === 'IconButton' && node.props?.['aria-label'] === '删除该轮对话');
+  const findCopyButtons = (tree) =>
+    findAllNodes(tree, (node) => typeof node.type === 'function' && node.type.name === 'CopyReplyButton');
+
+  let clickedDeleteId = '';
+  const userDeleteButtons = findDeleteButtons(
+    renderMessageRow(
+      { id: liveUser1, turnId: liveTurn1, role: 'user', content: '你好' },
+      {
+        onDelete: (id) => {
+          clickedDeleteId = id;
+        },
+      },
+    ),
+  );
+  assert.equal(userDeleteButtons.length, 1, 'user message with persisted id renders one whole-turn delete button');
+  assert.equal(userDeleteButtons[0].props.disabled, false);
+  userDeleteButtons[0].props.onClick();
+  assert.equal(clickedDeleteId, liveUser1, 'clicking user delete button invokes onDelete with user message id');
+
+  assert.equal(
+    findDeleteButtons(
+      renderMessageRow({ id: liveUser1, turnId: liveTurn1, role: 'user', content: '你好' }, { deleteDisabled: true }),
+    )[0]?.props.disabled,
+    true,
+    'user message delete button respects deleteDisabled',
+  );
+
+  assert.equal(
+    findDeleteButtons(renderMessageRow({ id: '', turnId: liveTurn1, role: 'user', content: '无 ID 用户消息' })).length,
+    0,
+    'user message without id hides delete button',
+  );
+
+  const assistantRowTree = renderMessageRow({
+    id: liveAsst1,
+    turnId: liveTurn1,
+    role: 'assistant',
+    content: '你好，有什么可以帮你？',
+  });
+  assert.equal(findDeleteButtons(assistantRowTree).length, 0, 'assistant message never renders a delete button');
+  assert.equal(findCopyButtons(assistantRowTree).length, 1, 'assistant message still renders CopyReplyButton');
+
+  const toolOnlyAssistantRowTree = renderMessageRow({
+    id: liveAsst1,
+    turnId: liveTurn1,
+    role: 'assistant',
+    content: '',
+    tools: [{ id: 'tool-1', name: 'account_summary', arguments: {}, ok: true }],
+  });
+  assert.equal(findDeleteButtons(toolOnlyAssistantRowTree).length, 0, 'tool-only assistant message has no delete');
+  assert.equal(findCopyButtons(toolOnlyAssistantRowTree).length, 0, 'tool-only assistant omits the empty action bar');
 });

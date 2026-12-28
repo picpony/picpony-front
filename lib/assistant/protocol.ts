@@ -65,6 +65,8 @@ export interface AssistantReceipt {
 /** `id` is the backend's message UUID; `''` for a bubble only this page has seen. */
 export interface AssistantMessage {
   id: string;
+  /** Backend turn UUID tying a user prompt and its assistant reply(s) together. */
+  turnId?: string;
   role: 'user' | 'assistant';
   content: string;
   /** Optional model reasoning/thinking trace shown in a collapsible disclosure above the reply. */
@@ -101,6 +103,7 @@ export interface AssistantClientCall {
 /** One persisted assistant message returned on a native turn projection. */
 export interface AssistantTurnMessage {
   id: string;
+  turnId?: string;
   content: string;
   thinking: string;
 }
@@ -110,6 +113,8 @@ export interface AssistantTaskPoll {
   status: string;
   code: string;
   conversation_revision: number;
+  /** Persisted UUID of this turn's user message when returned by the backend. */
+  userMessageId?: string;
   reply: string;
   message_id: string;
   thinking: string;
@@ -280,9 +285,11 @@ export function parseTurnMessages(raw: unknown): AssistantTurnMessage[] {
     const content = str(rec.content);
     const thinking = str(rec.thinking, MAX_THINKING);
     if (!content && !thinking) return [];
+    const turnId = uuid(rec.turn_id) || undefined;
     return [
       {
         id: uuid(rec.id) || str(rec.id, 128),
+        ...(turnId ? { turnId } : {}),
         content,
         thinking,
       },
@@ -299,6 +306,7 @@ export function parseTurnProjection(raw: JsonObject): AssistantTaskPoll {
     typeof raw.conversation_revision === 'number' && Number.isSafeInteger(raw.conversation_revision)
       ? raw.conversation_revision
       : 0;
+  const userMessageId = uuid(raw.user_message_id) || undefined;
   const messages = parseTurnMessages(raw.messages);
   const last = messages[messages.length - 1];
   const combinedThinking = messages
@@ -312,6 +320,7 @@ export function parseTurnProjection(raw: JsonObject): AssistantTaskPoll {
     status,
     code,
     conversation_revision: revision,
+    ...(userMessageId ? { userMessageId } : {}),
     reply: last?.content ?? '',
     message_id: last?.id ?? '',
     thinking: combinedThinking,
@@ -335,6 +344,7 @@ export function parseState(raw: JsonObject): AssistantState {
   const messages = (
     rawMessages as {
       id: string;
+      turn_id?: unknown;
       role: string;
       content: string;
       thinking?: unknown;
@@ -345,6 +355,7 @@ export function parseState(raw: JsonObject): AssistantState {
     .slice(-MAX_HISTORY)
     .flatMap((m) => {
       if (m.role !== 'user' && m.role !== 'assistant') return [];
+      const turnId = uuid(m.turn_id) || undefined;
       const thinking = typeof m.thinking === 'string' && m.thinking.trim() ? m.thinking.slice(0, MAX_THINKING) : '';
       const images = parseMessageImages(m.images ?? m.attachments);
       const entry: AssistantMessage = {
@@ -352,6 +363,7 @@ export function parseState(raw: JsonObject): AssistantState {
         role: m.role,
         content: typeof m.content === 'string' ? m.content : '',
       };
+      if (turnId) entry.turnId = turnId;
       if (thinking) entry.thinking = thinking;
       if (images) entry.images = images;
       return [entry];

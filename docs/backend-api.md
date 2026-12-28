@@ -76,6 +76,8 @@ The [session](../lib/assistant/session.ts) follows one active turn through the [
 - `paused`, `done` and `failed` close the stream and request a fresh projection. A signal during a read queues one check after it. Unexpected disconnects use bounded reconnects while polling continues.
 - Reload restores a confirmation card from the projection. Issued browser calls wait for explicit review (`核对任务`); loading history must never dispatch them. The last receipt starts a new streaming round.
 - A stop request can race with a terminal projection. Only the current turn can settle, and only persisted message IDs enter the conversation from server replies.
+- `GET /me/assistant/conversations/{cid}/messages` includes `turn_id` on every message, and turn projections include `user_message_id` and per-message `turn_id` so newly sent turns carry persisted IDs before reload.
+- `DELETE /me/assistant/conversations/{cid}/messages/{mid}` deletes the entire turn containing `mid` (user prompt, assistant replies and hidden tool rows) and returns `{ conversation_id, revision, removed, deleted_turn_id, deleted_message_ids, cleared_compactions, cancelled_turns }`. The panel exposes the delete action on user messages only (while the API accepts any visible message ID in the turn), blocks deletion while a turn or unconfirmed send is active, revokes local `blob:` attachment URLs on every removed message, and resyncs conversation state on `409 HISTORY_CONFLICT`.
 
 ## Browser and server paths
 

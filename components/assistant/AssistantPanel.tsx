@@ -194,12 +194,12 @@ const StreamingMarkdown = memo(function StreamingMarkdown({ content, active }: {
  * Memoized completed history message row so 60fps live streaming updates only reconcile the active
  * trailing block without re-rendering or re-parsing earlier messages in the conversation thread.
  */
-const MemoizedMessageRow = memo(function MemoizedMessageRow({
+export const MemoizedMessageRow = memo(function MemoizedMessageRow({
   message,
   index,
   startOfRun,
   endOfRun,
-  busy,
+  deleteDisabled,
   isOpen,
   onPreview,
   onDelete,
@@ -208,7 +208,7 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   index: number;
   startOfRun: boolean;
   endOfRun: boolean;
-  busy: boolean;
+  deleteDisabled: boolean;
   isOpen: boolean;
   onPreview: (slides: PicLightboxSlide[], index: number) => void;
   onDelete: (id: string) => void;
@@ -219,22 +219,22 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   }, []);
   const own = message.role === 'user';
   const formatted = own ? message.content : formatAssistantMarkdown(message.content);
-  const deleteAction = message.id ? (
-    <IconButton
-      size="sm"
-      variant="danger-quiet"
-      aria-label={`删除第 ${index + 1} 条消息`}
-      className={own ? 'touch-size' : undefined}
-      disabled={busy}
-      icon={<MdDeleteOutline />}
-      onClick={() => onDelete(message.id)}
-    />
-  ) : null;
 
   if (own) {
     const images = message.images;
     const hasText = Boolean(formatted.trim());
     const imageOnlyPreview = Boolean(images?.length && !hasText && hasPreviewImages(images, failedSrcs));
+    const deleteAction = message.id ? (
+      <IconButton
+        size="sm"
+        variant="danger-quiet"
+        aria-label="删除该轮对话"
+        className="touch-size"
+        disabled={deleteDisabled}
+        icon={<MdDeleteOutline />}
+        onClick={() => onDelete(message.id)}
+      />
+    ) : null;
     return (
       <li className={cn('group', index > 0 && (startOfRun ? 'mt-5' : 'mt-0.5'))}>
         <ChatBubble
@@ -299,10 +299,9 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
           ) : null}
         </div>
       </ChatBubble>
-      {(formatted || deleteAction) && (
+      {formatted && (
         <div className="hover-reveal mt-1 flex items-center gap-1 transition-opacity spring-fast-effects pointer-coarse:mt-2 pointer-coarse:gap-4">
-          {formatted && <CopyReplyButton text={formatted} />}
-          {deleteAction}
+          <CopyReplyButton text={formatted} />
         </div>
       )}
     </li>
@@ -739,19 +738,21 @@ function Conversation({
   const handleDeleteMessage = useCallback(
     (id: string) => {
       void (async () => {
-        if (
-          (await confirm({
-            title: '确认删除',
-            message: '确定要删除此条聊天记录吗？',
-            tone: 'danger',
-          })) &&
-          readToken() === token
-        ) {
-          await session.removeMessage(id);
-          if (readToken() === token && !session.getSnapshot().error) {
-            showToast('已删除消息', 'success');
-          }
+        const confirmed = await confirm({
+          title: '确认删除',
+          message: '确定要删除该轮对话吗？将同时删除此轮提问与回复，此操作无法恢复。',
+          tone: 'danger',
+        });
+        if (!confirmed || readToken() !== token) return;
+        await session.removeMessage(id);
+        if (readToken() !== token) return;
+        const nextSnap = session.getSnapshot();
+        if (nextSnap.messages.length <= RECENT_MESSAGE_COUNT) setHistory(false);
+        if (nextSnap.messages.length === 0) {
+          setHeaderDivided(false);
+          setShowScrollDown(false);
         }
+        if (!nextSnap.error) showToast('已删除该轮对话', 'success');
       })();
     },
     [confirm, session, token],
@@ -822,7 +823,11 @@ function Conversation({
       }
     }
     const nextDivided = node.scrollTop > 2;
-    queueMicrotask(() => setHeaderDivided((prev) => (prev === nextDivided ? prev : nextDivided)));
+    const nextDown = node.scrollHeight - node.scrollTop - node.clientHeight > 120;
+    queueMicrotask(() => {
+      setHeaderDivided((prev) => (prev === nextDivided ? prev : nextDivided));
+      setShowScrollDown((prev) => (prev === nextDown ? prev : nextDown));
+    });
   }, [
     isOpen,
     state.messages,
@@ -967,8 +972,11 @@ function Conversation({
     }
   }
 
-  const messages = history ? state.messages : state.messages.slice(-RECENT_MESSAGE_COUNT);
-  const hiddenCount = history ? 0 : Math.max(0, state.messages.length - messages.length);
+  const hasOlderHistory = state.messages.length > RECENT_MESSAGE_COUNT;
+  const showHistory = history && hasOlderHistory;
+  const messages = showHistory ? state.messages : state.messages.slice(-RECENT_MESSAGE_COUNT);
+  const hiddenCount = showHistory ? 0 : Math.max(0, state.messages.length - messages.length);
+  const deleteDisabled = state.busy || state.cancelling || Boolean(state.task) || Boolean(state.pending);
   const canStop = Boolean(state.task && !state.task.pending_id && !state.pending);
   const canAttachImages = state.available && !state.loading && !state.busy && !state.pending && !state.task;
   const attachmentSlotsUsed = state.attachments.length + compressingCount;
@@ -1122,7 +1130,7 @@ function Conversation({
   );
   const isWelcome = !isThreadLoading && state.available && !messages.length && !hasTrailing;
   const isUnavailable = !isThreadLoading && state.ready && !state.available;
-  const showHistoryToggle = state.available && (state.messages.length > RECENT_MESSAGE_COUNT || history);
+  const showHistoryToggle = state.available && hasOlderHistory;
   const showClearAction = state.available && state.messages.length > 0;
   const isStreamingTurn = state.busy || state.streamingActive;
 
@@ -1192,7 +1200,7 @@ function Conversation({
           </Button>
         </div>
       )}
-      <ol aria-label={history ? '全部聊天记录' : '最近对话'}>
+      <ol aria-label={showHistory ? '全部聊天记录' : '最近对话'}>
         {messages.map((message, index) => (
           <MemoizedMessageRow
             key={message.id || `${message.role}-${hiddenCount + index}`}
@@ -1200,7 +1208,7 @@ function Conversation({
             index={index}
             startOfRun={index === 0 || messages[index - 1].role !== message.role}
             endOfRun={index === messages.length - 1 || messages[index + 1].role !== message.role}
-            busy={state.busy}
+            deleteDisabled={message.role === 'user' && deleteDisabled}
             isOpen={isOpen}
             onPreview={openLightbox}
             onDelete={handleDeleteMessage}
@@ -1295,9 +1303,9 @@ function Conversation({
             <IconButton
               size="md"
               toggle
-              selected={history}
+              selected={showHistory}
               aria-label="全部聊天记录"
-              tooltip={history ? '已显示全部记录，点击仅看近期' : '查看全部聊天记录'}
+              tooltip={showHistory ? '已显示全部记录，点击仅看近期' : '查看全部聊天记录'}
               icon={<HistoryGlyph />}
               onClick={() => setHistory((value) => !value)}
             />
@@ -1307,7 +1315,7 @@ function Conversation({
               size="md"
               variant="danger-quiet"
               aria-label="清空聊天记录"
-              disabled={state.busy}
+              disabled={state.busy || state.cancelling}
               icon={<MdDeleteOutline />}
               onClick={() => void handleClearHistory()}
             />
