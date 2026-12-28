@@ -459,18 +459,6 @@ export const semanticQuery = /* @__PURE__ */ defineResource<
   fetch: ({ text, timeoutMs }, signal) => semantic.parseSemanticQuery(text, { signal, timeoutMs }),
 });
 
-/** /search's quick tags, by category. Changed only by an administrator. */
-export const quickTags = /* @__PURE__ */ defineResource<
-  Record<string, never>,
-  Record<semantic.QuickTagGroup, semantic.QuickTag[]>
->({
-  name: 'quick-tags',
-  key: () => 'all',
-  ttl: 30 * MINUTES,
-  maxEntries: 1,
-  fetch: (_, signal) => semantic.getQuickTags(signal),
-});
-
 /**
  * Suggestions for the term being typed, keyed on the term exactly as sent. Many small entries:
  * typing and deleting walks back over keys it has already read, and those answers are instant.

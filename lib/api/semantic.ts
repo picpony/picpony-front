@@ -1,8 +1,8 @@
 /**
  * /search's own transports: the semantic parse (Chinese / natural-language search) and its
- * feedback, the quick tags, the dictionary reads behind suggestions and the single-tag caption,
- * and 以图搜图 by link. Each keeps `lib/api/http.ts`'s contract — a failure is an `ApiError`, a
- * caller's own abort stays its `AbortError`.
+ * feedback, the dictionary reads behind suggestions and the single-tag caption, and 以图搜图 by
+ * link. Each keeps `lib/api/http.ts`'s contract — a failure is an `ApiError`, a caller's own
+ * abort stays its `AbortError`.
  *
  * All of them are public: the dictionary and the parse answer without a session, so suggestions,
  * tag names and Chinese search work signed out. `semanticSearch` is also the assistant's entry
@@ -222,46 +222,6 @@ export async function submitSemanticFeedback(
 }
 
 // ---------------------------------------------------------------------------
-// Quick tags
-// ---------------------------------------------------------------------------
-
-export type QuickTagGroup = 'rating' | 'species' | 'character' | 'general';
-export const QUICK_TAG_GROUPS: readonly QuickTagGroup[] = ['rating', 'species', 'character', 'general'];
-
-export interface QuickTag {
-  /** The Derpibooru tag. */
-  en: string;
-  /** Its Chinese name, `''` where the site has none. */
-  cn: string;
-}
-
-/** The dictionary's "not translated yet" (the backend's own rule: empty or `未翻译`). */
-const chineseName = (cn: string) => (cn.trim() === '未翻译' ? '' : cn.trim());
-
-interface QuickTagRow {
-  en: string;
-  cn: string;
-  category: string;
-}
-
-/**
- * `GET /api/v1/dictionary/quick-tags` → `{tags: {rating, species, character, general}}`, each the
- * five most searched entries. The dictionary may hold the same English tag twice (legacy rows are
- * kept, not merged), so a group is still de-duplicated by tag.
- */
-export async function getQuickTags(signal?: AbortSignal): Promise<Record<QuickTagGroup, QuickTag[]>> {
-  const data = await api<{ tags: Record<QuickTagGroup, QuickTagRow[]> }>('GET', '/dictionary/quick-tags', { signal });
-  const out = {} as Record<QuickTagGroup, QuickTag[]>;
-  for (const group of QUICK_TAG_GROUPS) {
-    const seen = new Set<string>();
-    out[group] = data.tags[group]
-      .map((row) => ({ en: row.en.trim(), cn: chineseName(row.cn) }))
-      .filter((row) => row.en && !seen.has(row.en.toLowerCase()) && Boolean(seen.add(row.en.toLowerCase())));
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
 // The dictionary
 // ---------------------------------------------------------------------------
 
@@ -295,6 +255,9 @@ interface DictionaryRow {
   restricted: boolean;
   sensitive: boolean;
 }
+
+/** The dictionary's "not translated yet" (the backend's own rule: empty or `未翻译`). */
+const chineseName = (cn: string) => (cn.trim() === '未翻译' ? '' : cn.trim());
 
 const splitNames = (cn: string) =>
   cn

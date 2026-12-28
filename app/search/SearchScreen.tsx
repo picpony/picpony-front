@@ -37,7 +37,6 @@ import {
   parseBrowsingFingerprint,
   parseSearchFilters,
   splitQueryTerms,
-  toggleQueryTerm,
   type SearchFilters,
 } from '@/lib/searchQuery';
 import {
@@ -53,7 +52,6 @@ import { scrollAppToElement } from '@/lib/scrollTo';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { readImageSearch, saveImageSearch } from './imageSearchStore';
 import ImageSearchResults from './ImageSearchResults';
-import QuickTags from './QuickTags';
 import { rememberSearch } from './searchHistory';
 import SearchField from './SearchField';
 import SearchResults, { type EmptyAdvice } from './SearchResults';
@@ -854,29 +852,22 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
             onClose={closeImageResults}
           />
         ) : !location.query ? (
-          <div className="mx-auto max-w-2xl">
-            <QuickTags
-              value={inputValue}
-              onToggle={(tag) => setInputValue((text) => toggleQueryTerm(text, tag))}
-              excluded={excluded}
-            />
-            {/* The Lottie rides in `StatusView`'s glyph slot, so the resting screen has the
-                geometry and entrance of every other empty list. */}
-            <EmptyState
-              size="pane"
-              icon={
-                <LottieIcon
-                  className="w-72 max-w-full sm:w-88"
-                  load={loadSearchArtwork}
-                  /* 3000×1553, the composition's own box. */
-                  aspect={3000 / 1553}
-                  fallback={<MdImageSearch size={ICON.display} />}
-                />
-              }
-              title="输入关键词搜索图片"
-              description={semanticHintActive ? '支持中英文标签或自然语言' : '支持中英文标签'}
-            />
-          </div>
+          /* The Lottie rides in `StatusView`'s glyph slot, so the resting screen has the
+             geometry and entrance of every other empty list. */
+          <EmptyState
+            size="page"
+            icon={
+              <LottieIcon
+                className="w-72 max-w-full sm:w-88"
+                load={loadSearchArtwork}
+                /* 3000×1553, the composition's own box. */
+                aspect={3000 / 1553}
+                fallback={<MdImageSearch size={ICON.display} />}
+              />
+            }
+            title="输入关键词搜索图片"
+            description={semanticHintActive ? '支持中英文标签或自然语言' : '支持中英文标签'}
+          />
         ) : (
           <SearchResults
             waiting={effectiveQuery === null || !sortKnown}

@@ -299,29 +299,6 @@ const PICPONY = {
   'GET /announcements': () => ({ announcements: [], next_cursor: null }),
   'GET /banner-announcements': () => ({ banners: [] }),
   'GET /admin/banner-announcements': () => ({ banners: [], next_cursor: null }),
-  /* The empty /search screen's own first read, and what a `<Link>` to it warms (`prefetchRoute`).
-     With no fixture here the warm failed, and a failure is not a cached answer — the screen read
-     again and the step cost two requests, which the ledger read as speculation adding one. */
-  'GET /dictionary/quick-tags': () => ({
-    tags: {
-      rating: [
-        { en: 'safe', cn: '安全', category: 'rating' },
-        { en: 'suggestive', cn: '性暗示', category: 'rating' },
-      ],
-      species: [
-        { en: 'pony', cn: '小马', category: 'species' },
-        { en: 'human', cn: '人类', category: 'species' },
-      ],
-      character: [
-        { en: 'twilight sparkle', cn: '暮光闪闪', category: 'character' },
-        { en: 'rainbow dash', cn: '云宝黛西', category: 'character' },
-      ],
-      general: [
-        { en: 'solo', cn: '单人', category: 'general' },
-        { en: 'cute', cn: '可爱', category: 'general' },
-      ],
-    },
-  }),
   /* The shared journeys have no decorative companion or selected pony. Successful empty
      reads keep a disabled feature cached; the dedicated runtime probes exercise real media. */
   'GET /mascots': () => ({ enabled: false, revision: 1, tips: [], mascots: [] }),

@@ -34,7 +34,7 @@
     },
     {
       "label": "→ /search",
-      "api": 1,
+      "api": 0,
       "media": 3,
       "serverApi": 1,
       "contentRound": null

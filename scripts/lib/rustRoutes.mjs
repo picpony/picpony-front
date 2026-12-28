@@ -239,7 +239,6 @@ export const ROUTES = [
   // Dictionary, wiki & feedback
   'GET /dictionary/tags',
   'POST /dictionary/translations',
-  'GET /dictionary/quick-tags',
   'GET /dictionary/contributors',
   'POST /dictionary/feedback',
   'POST /editor/dictionary/tags',

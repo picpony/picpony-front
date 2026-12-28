@@ -146,7 +146,7 @@ function SearchBar() {
   const intent = useIntentPrefetch(() => {
     if (pathname === '/search') return;
     router.prefetch('/search');
-    /* The artwork and the quick tags — what the empty screen shows first. */
+    /* The artwork — what the empty screen shows first. */
     prefetchRoute('/search');
   });
 

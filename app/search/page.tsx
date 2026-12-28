@@ -1,8 +1,8 @@
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import ImageGridSkeleton from '@/components/ImageGridSkeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import Skeleton from '@/components/Skeleton';
-import { QuickTagsSkeleton } from './QuickTags';
 import SearchScreen from './SearchScreen';
 import { readSemanticConfig } from './semantic.server';
 
@@ -50,12 +50,7 @@ function SearchFallback({ hasQuery, hasImage, hasFrom }: { hasQuery: boolean; ha
           <ImageGridSkeleton />
         </>
       ) : (
-        <div className="mx-auto max-w-2xl" aria-hidden="true">
-          <div className="mb-region">
-            <Skeleton className="mb-2 h-6 w-20" />
-            <QuickTagsSkeleton />
-          </div>
-        </div>
+        <PageLoadingIndicator size="page" delay={160} label="正在加载搜索页…" />
       )}
     </div>
   );

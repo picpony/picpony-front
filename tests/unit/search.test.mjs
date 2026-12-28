@@ -76,13 +76,6 @@ test('advanced conditions are parsed out of the query and written back in place,
   assert.equal(query.countSearchFilters(kept.filters), 0);
 });
 
-test('quick tags toggle a top-level term, case-insensitively', () => {
-  assert.equal(query.toggleQueryTerm('', 'fluttershy'), 'fluttershy');
-  assert.equal(query.toggleQueryTerm('fluttershy', 'safe'), 'fluttershy, safe');
-  assert.equal(query.toggleQueryTerm('Fluttershy, safe', 'fluttershy'), 'safe');
-  assert.equal(query.queryHasTerm('a, B', 'b'), true);
-});
-
 test('semantic eligibility is the original front end’s: Chinese words and no query syntax', () => {
   assert.equal(query.isSemanticText('在下雨天撑伞的小蝶'), true);
   assert.equal(query.isSemanticText('小蝶, 雨天'), true);
@@ -394,25 +387,9 @@ test('semanticSearch carries the assistant context and returns the receipt as se
   );
 });
 
-test('feedback posts the proof; quick tags and suggestions read the backend rows', async () => {
+test('feedback posts the proof; suggestions read the backend rows', async () => {
   const calls = stubFetch((url) => {
     if (url.startsWith('/api/v1/search/feedback')) return [201, { success: true, message: '感谢反馈！' }];
-    if (url.startsWith('/api/v1/dictionary/quick-tags')) {
-      return [
-        200,
-        {
-          tags: {
-            rating: [
-              { en: 'safe', cn: '安全', category: 'rating' },
-              { en: 'safe', cn: 'x', category: 'rating' },
-            ],
-            species: [],
-            character: [{ en: 'fluttershy', cn: '未翻译', category: 'character' }],
-            general: [],
-          },
-        },
-      ];
-    }
     const row = { aliases: [], description: '', restricted: false, sensitive: false };
     return [
       200,
@@ -455,11 +432,6 @@ test('feedback posts the proof; quick tags and suggestions read the backend rows
     engine: 'a/b',
   });
   assert.equal(new Headers(calls[0].init.headers).get('Authorization'), 'Bearer user-token');
-
-  const groups = await semantic.getQuickTags();
-  assert.deepEqual(groups.rating, [{ en: 'safe', cn: '安全' }], 'one row per tag');
-  assert.deepEqual(groups.character, [{ en: 'fluttershy', cn: '' }], '未翻译 is no name');
-  assert.deepEqual(groups.species, []);
 
   const rows = await semantic.suggestTags('柔');
   assert.equal(rows.length, 1, 'a sensitive tag is not offered');

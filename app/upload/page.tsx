@@ -37,7 +37,6 @@ import { UPLOAD_MAX_TAG_INPUT, uploadDescriptionProblem, uploadSourceUrl, upload
 import { cn } from '@/lib/utils';
 import SizeSwap from './SizeSwap';
 import UploadAutoTags from './UploadAutoTags';
-import UploadQuickTags from './UploadQuickTags';
 import {
   attachUploadScreen,
   cancelUpload,
@@ -558,12 +557,6 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
     else edit({ tags: list }, ['tags']);
   };
 
-  const toggleTag = (tag: string, category: string) => {
-    picked.remember(tag, category);
-    if (draft.tags.includes(tag)) edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags']);
-    else addTags([tag]);
-  };
-
   const submit = async () => {
     if (!token || !apiKey || busy || landing || tagging) return;
     const found = validate(draft);
@@ -775,7 +768,6 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
               empty="暂无标签"
               disabled={showBusy}
             />
-            <UploadQuickTags chosen={chosen} onToggle={toggleTag} disabled={showBusy} />
           </div>
 
           <Input

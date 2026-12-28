@@ -23,7 +23,6 @@ import {
   forumPosts,
   homeFeed,
   profileFaveFolders,
-  quickTags,
   sharedFaveIds,
   shopItems,
   tagGallery,
@@ -57,12 +56,9 @@ export function prefetchRoute(href: string) {
     return;
   }
 
-  /* The empty /search screen reads its quick tags on arrival, unconditionally, so warming them moves
-     a request earlier and adds none; the artwork was warmed alone, and a hover landed on an empty
-     row of tags (G0-001). */
+  /* Warm the empty /search screen's artwork ahead of arrival. */
   if (path === '/search' && !search.get('q')) {
     warmSearchArtwork();
-    void quickTags.prefetch({});
     return;
   }
 
