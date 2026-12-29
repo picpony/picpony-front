@@ -92,6 +92,8 @@ function loadTagListWithHarness(jsxRuntime, hooks = createReactHarness()) {
     'components/TagList.tsx',
     {
       react: hooks.react,
+      'react-icons/md': { MdInfoOutline: 'Info' },
+      '@/components/IconButton': { default: 'IconButton' },
       'react/jsx-runtime': jsxRuntime,
       '@/components/Button': { default: 'Button' },
       '@/components/Chip': { default: 'Chip' },
@@ -658,6 +660,8 @@ test('TagChip keeps one stable Chip tree across async translations and navigateT
     'components/TagList.tsx',
     {
       react: hooks.react,
+      'react-icons/md': { MdInfoOutline: 'Info' },
+      '@/components/IconButton': { default: 'IconButton' },
       'react/jsx-runtime': hooks.jsxRuntime,
       '@/components/Button': { default: 'Button' },
       '@/components/Chip': { default: 'Chip' },

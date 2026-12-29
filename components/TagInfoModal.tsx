@@ -3,6 +3,8 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Badge from '@/components/Badge';
+import ButtonLink from '@/components/ButtonLink';
+import { isStaff } from '@/lib/roles';
 import Button from '@/components/Button';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -46,7 +48,7 @@ function EntrySkeleton({ paused }: { paused: boolean }) {
 /**
  * A tag's glossary entry, and the way to report it wrong.
  *
- * The entry is the dictionary's public read (`tagEntry`, the one search suggestions use), so a
+ * The entry is the dictionary's public read (`tagEntry`, an indexed exact-name read), so a
  * visitor who is not signed in sees it too — the original front end showed it to everyone; this
  * dialog used to answer 登录后可查看词库信息 instead. The heading is the real tag, so a chip that
  * shows a Chinese name is one tap from the English one.
@@ -94,7 +96,7 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
     setTranslation('');
   }
   const view = mode.tag === shown ? mode.view : 'entry';
-  const result = useResource(tagEntry, shown ? { tag: shown } : SKIP);
+  const result = useResource(tagEntry, tag ? { tag } : SKIP);
   const entry = result.data;
   const loading = Boolean(shown) && entry === undefined && result.error === undefined;
 
@@ -262,6 +264,20 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
             />
           ) : entry ? (
             <div className="space-y-3">
+              {session.token && isStaff(session.user?.role) && (
+                <div className="flex justify-end">
+                  <ButtonLink
+                    size="xs"
+                    variant="tonal"
+                    prefetch={false}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={'/admin?tab=glossary&editTag=' + encodeURIComponent(entry.en)}
+                  >
+                    编辑词条
+                  </ButtonLink>
+                </div>
+              )}
               {chineseNames.length > 0 && (
                 <div>
                   <p className="text-label-m text-on-surface-variant">中文名</p>

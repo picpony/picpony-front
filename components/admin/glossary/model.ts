@@ -6,7 +6,7 @@
  *   translation" (the backend refuses an empty `cn`). The first translation is the main one, the rest are aliases.
  * - **A save writes the row whole** (`dictionary::Tag`): `restricted` is carried through, and an
  *   edit names the row's `revision` (`expected_revision`), so a save made on a stale row answers 409
- *   instead of overwriting someone else's edit. The backend keeps no 原创翻译 / 敏感 marks.
+ *   instead of overwriting someone else's edit. Absent flags are preserved by the server.
  * - **Batch import is create-only**: a tag the dictionary already holds answers 409 and is skipped.
  * - **Timestamps are RFC 3339 (`TIMESTAMPTZ`)**, parsed with `parseBackendTime`.
  */
@@ -14,6 +14,8 @@
 import { formatDateTime, parseBackendTime } from '@/lib/format';
 
 export interface GlossaryTag {
+  duplicate_key?: string;
+  duplicate_size?: number;
   id: number;
   en: string;
   cn: string;
@@ -22,6 +24,8 @@ export interface GlossaryTag {
   description: string;
   aliases: string[];
   restricted: boolean;
+  original_translation?: boolean;
+  sensitive?: boolean;
   revision: number;
 }
 
@@ -37,19 +41,21 @@ export interface TagForm {
   category: string;
   search_count: number;
   description: string;
-  /**
-   * 限制级 (review P6-O6) — the one mark the backend keeps. Absent means "as the row has it": a
-   * caller that does not show it still carries the row's own value through.
-   */
+  /** Missing properties must not reset flags from an older representation. */
   flags?: TagFlags;
 }
 
 export interface TagFlags {
   restricted: boolean;
+  original_translation?: boolean;
+  sensitive?: boolean;
 }
 
 export const TAG_CATEGORIES: { value: string; label: string }[] = [
   { value: 'general', label: '常规（general）' },
+  { value: 'oc', label: '原创角色（OC）' },
+  { value: 'artist', label: '画师（artist）' },
+  { value: 'spoiler', label: '剧透（spoiler）' },
   { value: 'character', label: '角色（character）' },
   { value: 'species', label: '种族（species）' },
   { value: 'rating', label: '分级（rating）' },
@@ -62,6 +68,9 @@ export const TAG_CATEGORIES: { value: string; label: string }[] = [
 export const CATEGORY_FILTERS: { value: string; label: string }[] = [
   { value: 'all', label: '全部分类' },
   { value: 'general', label: '常规' },
+  { value: 'oc', label: '原创角色' },
+  { value: 'artist', label: '画师' },
+  { value: 'spoiler', label: '剧透' },
   { value: 'character', label: '角色' },
   { value: 'species', label: '种族' },
   { value: 'rating', label: '分级' },
@@ -124,6 +133,40 @@ export function parseTranslations(text: string): { cn: string; aliases: string[]
   return { cn: unique[0] ?? '', aliases: unique.slice(1) };
 }
 
+type Reference = Pick<
+  import('@/lib/api/admin').WikiEntry,
+  'original_dub' | 'mandarin_dub' | 'fan_citation' | 'official_citation' | 'description'
+>;
+export type WikiPart = 'names' | 'source' | 'description' | 'all';
+
+export function wikiSuggestions(entry: Reference) {
+  const unique = (fields: string[]) => [...new Set(fields.map((s) => s.trim()).filter((s) => s && s !== '0'))];
+  const names = unique([entry.original_dub, entry.mandarin_dub])
+    .filter((v) => !isUntranslated(v))
+    .join(', ');
+  const cites = unique([entry.fan_citation, entry.official_citation].map((s) => s.replace(/[\r\n]+/g, ' ')));
+  const source = cites.length ? '该标签的出处：' + cites.map((v, i) => String(i + 1) + '. ' + v).join(' ') : '';
+  const description = unique([entry.description])[0] ?? '';
+  return { names, source, description };
+}
+
+/** Missing reference fields never erase an existing translation, citation or description. */
+export function applyWiki(form: TagForm, entry: Reference, part: WikiPart): TagForm {
+  const { names, source, description } = wikiSuggestions(entry);
+  const old = form.description.match(/^该标签的出处：[^\r\n]*(?:\r?\n|$)/)?.[0] ?? '';
+  const body = form.description.slice(old.length);
+  const nextBody = (part === 'description' || part === 'all') && description ? description : body;
+  const prefix =
+    (part === 'source' || part === 'all') && source
+      ? source + (nextBody ? '\n' : '')
+      : old + (old && !old.endsWith('\n') && nextBody ? '\n' : '');
+  return {
+    ...form,
+    translations: (part === 'names' || part === 'all') && names ? names : form.translations,
+    description: part === 'names' ? form.description : prefix + nextBody,
+  };
+}
+
 export function emptyTagForm(prefill?: Partial<DerpiTagRow>): TagForm {
   return {
     en: prefill?.name ?? '',
@@ -142,12 +185,12 @@ export function tagFormOf(tag: GlossaryTag): TagForm {
     category: tag.category || 'general',
     search_count: tag.search_count,
     description: tag.description,
-    flags: { restricted: tag.restricted },
+    flags: { restricted: tag.restricted, original_translation: tag.original_translation, sensitive: tag.sensitive },
   };
 }
 
 /** The save `lib/api/picpony.ts` `saveDictionaryTag` takes: an edit names the row's id and revision. */
-export interface TagSave {
+export interface TagSave extends TagFlags {
   id?: number;
   revision?: number;
   en: string;
@@ -156,7 +199,6 @@ export interface TagSave {
   category: string;
   search_count: number;
   description: string;
-  restricted: boolean;
 }
 
 /**
@@ -167,18 +209,20 @@ export interface TagSave {
  * description would split it in two. Only a field the operator edited is parsed.
  */
 export function tagSavePayload(form: TagForm, tag?: GlossaryTag | null): TagSave {
-  const untouched = tag && !isUntranslated(tag.cn) && form.translations === translationsText(tag);
+  const untouched = tag && form.translations === translationsText(tag);
   const { cn, aliases } = untouched ? { cn: tag.cn, aliases: [...tag.aliases] } : parseTranslations(form.translations);
   const payload: TagSave = {
     en: tag ? tag.en : form.en.trim().toLowerCase(),
     /* The backend refuses an empty `cn` (`bounded_text(.., false)`) and reads `未翻译` as "no
        translation" in every filter and count, so that is what "no translation" is written as. */
-    cn: cn || UNTRANSLATED,
+    cn: isUntranslated(cn) ? UNTRANSLATED : cn,
     aliases,
     category: form.category || 'general',
     search_count: Number(form.search_count) || 0,
     description: form.description.trim(),
-    restricted: form.flags ? form.flags.restricted : (tag?.restricted ?? false),
+    restricted: form.flags?.restricted ?? tag?.restricted ?? false,
+    original_translation: form.flags?.original_translation ?? tag?.original_translation,
+    sensitive: form.flags?.sensitive ?? tag?.sensitive,
   };
   if (tag) {
     payload.id = tag.id;
@@ -196,6 +240,8 @@ export function savedTag(tag: GlossaryTag, payload: TagSave, revision?: number):
     category: payload.category,
     description: payload.description,
     restricted: payload.restricted,
+    original_translation: payload.original_translation ?? tag.original_translation,
+    sensitive: payload.sensitive ?? tag.sensitive,
     revision: revision ?? tag.revision,
   };
 }
@@ -207,6 +253,10 @@ export interface ImportTask {
   category: string;
   search_count: number;
   description: string;
+  restricted?: boolean;
+  sensitive?: boolean;
+  original_translation?: boolean;
+  sourceIndex?: number;
 }
 
 /**
@@ -214,12 +264,125 @@ export interface ImportTask {
  * skipped, the English tag is lower-cased, a tag repeated later in the text is ignored, and a line
  * with no Chinese name is not a task.
  */
+
+export interface JsonImportPreview {
+  tasks: ImportTask[];
+  skipped: number;
+  invalid: number[];
+}
+export function parseJsonImport(text: string): JsonImportPreview {
+  let raw: unknown[] = [];
+  const source = text.trim();
+  if (!source) return { tasks: [], skipped: 0, invalid: [] };
+  try {
+    const value = JSON.parse(source) as unknown;
+    if (Array.isArray(value)) raw = value;
+    else if (value && typeof value === 'object' && Array.isArray((value as { tags?: unknown }).tags))
+      raw = (value as { tags: unknown[] }).tags;
+    else if (value && typeof value === 'object' && Array.isArray((value as { entries?: unknown }).entries))
+      raw = (value as { entries: unknown[] }).entries;
+    else return { tasks: [], skipped: 0, invalid: [1] };
+  } catch {
+    const lines = source.split(/\r?\n/).filter((line) => line.trim() && !line.trimStart().startsWith('#'));
+    for (let index = 0; index < lines.length; index++) {
+      try {
+        raw.push(JSON.parse(lines[index]!));
+      } catch {
+        raw.push(undefined);
+      }
+    }
+  }
+  const tasks: ImportTask[] = [];
+  const invalid: number[] = [];
+  let skipped = 0;
+  const seen = new Set<string>();
+  raw.forEach((value, index) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      invalid.push(index + 1);
+      return;
+    }
+    const item = value as Record<string, unknown>;
+    const en = typeof item.en === 'string' ? item.en.trim().toLowerCase() : '';
+    const cn = typeof item.cn === 'string' ? item.cn.trim() : '';
+    const aliases = item.aliases === undefined ? [] : item.aliases;
+    const category = typeof item.category === 'string' && item.category.trim() ? item.category.trim() : 'general';
+    const count = item.search_count === undefined ? 0 : item.search_count;
+    const description = item.description === undefined ? '' : item.description;
+    if (
+      !en ||
+      !cn ||
+      en.length > 300 ||
+      cn.length > 1000 ||
+      !Array.isArray(aliases) ||
+      aliases.length > 1000 ||
+      aliases.some((v) => typeof v !== 'string' || !v.trim() || v.length > 300) ||
+      typeof count !== 'number' ||
+      !Number.isSafeInteger(count) ||
+      count < 0 ||
+      typeof description !== 'string' ||
+      description.length > 100000 ||
+      ['restricted', 'sensitive', 'original_translation'].some(
+        (k) => item[k] !== undefined && typeof item[k] !== 'boolean',
+      )
+    ) {
+      invalid.push(index + 1);
+      return;
+    }
+    if (seen.has(en)) {
+      skipped++;
+      return;
+    }
+    seen.add(en);
+    tasks.push({
+      en,
+      cn,
+      aliases: aliases as string[],
+      category,
+      search_count: count,
+      description,
+      restricted: item.restricted as boolean | undefined,
+      sensitive: item.sensitive as boolean | undefined,
+      original_translation: item.original_translation as boolean | undefined,
+      sourceIndex: index + 1,
+    });
+  });
+  return { tasks, skipped, invalid };
+}
+
 export function parseImport(text: string): { tasks: ImportTask[]; skipped: number } {
   const tasks: ImportTask[] = [];
   const seen = new Set<string>();
   let skipped = 0;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
+    // Reserved comment rows carry names which cannot round-trip through legacy separators.
+    if (line.startsWith('#!picpony-v1 ')) {
+      let fields: unknown;
+      try {
+        fields = JSON.parse(line.slice('#!picpony-v1 '.length));
+      } catch {
+        skipped++;
+        continue;
+      }
+      if (
+        !Array.isArray(fields) ||
+        fields.length < 2 ||
+        fields.length > 1002 ||
+        !fields.every((v) => typeof v === 'string' && v.trim() && !v.includes('\0'))
+      ) {
+        skipped++;
+        continue;
+      }
+      const en = (fields[0] as string).trim().toLowerCase(),
+        cn = (fields[1] as string).trim();
+      if (seen.has(en) || isUntranslated(cn)) {
+        skipped++;
+        continue;
+      }
+      seen.add(en);
+      tasks.push({ en, cn, aliases: fields.slice(2), category: 'general', search_count: 0, description: '' });
+      continue;
+    }
     if (!line || line.startsWith('#')) continue;
     const at = line.indexOf('=');
     const en = at < 0 ? '' : line.slice(0, at).trim().toLowerCase();
@@ -243,7 +406,15 @@ export function exportText(tags: readonly GlossaryTag[]): string {
   return tags
     .map((tag) => {
       const translations = translationsText(tag);
-      return translations ? `${tag.en} = ${translations}` : `# ${tag.en} =`;
+      if (!translations) return '# ' + tag.en.replace(/[\r\n]+/g, ' ') + ' =';
+      const names = [tag.cn, ...(tag.aliases ?? [])];
+      if (
+        /^[#]|[=\r\n]/.test(tag.en.trim()) ||
+        names.some((n) => /[,，\r\n]/.test(n) || n === '未翻译') ||
+        new Set(names).size !== names.length
+      )
+        return '#!picpony-v1 ' + JSON.stringify([tag.en, ...names]);
+      return tag.en + ' = ' + translations;
     })
     .join('\n');
 }
@@ -298,25 +469,53 @@ export function historyAliases(value: unknown): string {
     : '';
 }
 
-/**
- * What a feedback offers as the translation: the line `POST /dictionary/feedback` appends for a
- * suggested one (「建议的正确翻译：…」, `lib/api/picpony.ts`), else the whole text.
- */
-export function suggestedTranslation(content: string): string {
-  const match = /建议的正确翻译[:：]\s*(.+)\s*$/m.exec(content);
-  return (match ? match[1] : content).trim();
+/** Only old clients encoded a suggestion as a separate final line. Never
+ * copy an explanation into a name, including one containing a quoted marker. */
+export function reportText(row: { content: string; suggestion?: string | null }) {
+  const content = row.content.trim();
+  if (row.suggestion != null) return { reason: content, suggestion: row.suggestion.trim() };
+  const match = /(?:^|\r?\n)[ \t]*建议的正确翻译[:：][ \t]*([^\r\n]+)$/.exec(content);
+  return match
+    ? { reason: content.slice(0, match.index).trim(), suggestion: match[1]!.trim() }
+    : { reason: content, suggestion: '' };
 }
 
-/** The translations field after taking a feedback's suggestion: appended as one more alias. */
-export function withSuggestion(translations: string, content: string): string {
-  const suggestion = suggestedTranslation(content);
-  if (!suggestion) return translations;
+export function withSuggestion(translations: string, suggestion: string): string {
   const current = translations.trim();
-  return current ? `${current}, ${suggestion}` : suggestion;
+  if (!suggestion || current.split(/[,，]/).some((value) => value.trim() === suggestion)) return translations;
+  return current ? current + ', ' + suggestion : suggestion;
 }
 
 /** The percentage of the dictionary translated, to two places, or `null` with nothing counted. */
 export function translatedShare(stats: { total: number; translated: number } | null | undefined): number | null {
   if (!stats || !(stats.total > 0)) return null;
   return Math.round((stats.translated / stats.total) * 10000) / 100;
+}
+
+/** Split a namespaced tag for suggestions only. Never change its actual lookup key. */
+export function translationTerms(en: string, related: string[]) {
+  const words = en
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:artist|oc)[:：]\s*/, '')
+    .split(/[\s_()[\]\/-]+/u);
+  return [
+    ...new Set(
+      [...words, ...related.map((v) => v.trim().toLowerCase())].filter((v) => v.length > 0 && v.length <= 300),
+    ),
+  ].slice(0, 24);
+}
+export function referenceNames(tag?: Record<string, unknown> | null) {
+  if (!tag) return [];
+  const aliases = Array.isArray(tag.aliases) ? tag.aliases : [];
+  const implied = Array.isArray(tag.implied_tags) ? tag.implied_tags : [];
+  return [
+    ...new Set(
+      [tag.aliased_tag, ...aliases, ...implied].filter((v): v is string => typeof v === 'string' && !!v.trim()),
+    ),
+  ].slice(0, 16);
+}
+export function replaceName(names: string[], index: number, promote: boolean) {
+  const rest = names.filter((_, i) => i !== index);
+  return (promote ? [names[index]!, ...rest] : rest).join(', ');
 }

@@ -13,6 +13,8 @@ import {
   MdGroups,
   MdManageSearch,
   MdMessage,
+  MdMenuBook,
+  MdOutlineMenuBook,
   MdNotifications,
   MdOutlineAnalytics,
   MdOutlineAnimation,
@@ -68,6 +70,7 @@ type Glyph = ComponentType<{ size?: number }>;
 export const ADMIN_SECTIONS = {
   welcome: { label: '概览', glyph: MdDashboard, outline: MdOutlineDashboard },
   glossary: { label: '词库编辑', glyph: MdBook, outline: MdOutlineBook },
+  wiki: { label: '百科管理', glyph: MdMenuBook, outline: MdOutlineMenuBook },
   users: { label: '用户管理', glyph: MdPeople, outline: MdOutlinePeople },
   notifications: { label: '通知管理', glyph: MdNotifications, outline: MdOutlineNotifications },
   announcement: { label: '公告管理', glyph: MdCampaign, outline: MdOutlineCampaign },

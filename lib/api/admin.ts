@@ -10,7 +10,7 @@ import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import { beijingDateKey } from '@/lib/format';
 import { adminWrite, requestUuid, type AdminRow } from '@/lib/adminMutations';
 import { proxyFetch } from './client';
-import { api, readObject, seg } from './http';
+import { api, apiRequest, readApi, readObject, seg } from './http';
 import { ApiError } from './errors';
 
 /*
@@ -898,7 +898,14 @@ export async function deleteTeamMember(token: string, revision: number, id: numb
 // The glossary's feedback queue and batch writes
 // ---------------------------------------------------------------------------
 
+export type FeedbackCounts = Record<'all' | 'pending' | 'processed' | 'rejected' | 'guests', number>;
+
 export interface TagFeedbackRow {
+  suggestion: string | null;
+  current_translation: string | null;
+  pending_count: number;
+  review_note: string;
+  revision: number;
   id: number;
   user_id: number | null;
   username: string | null;
@@ -916,8 +923,8 @@ export async function getTagFeedback(
   token: string,
   params: { status?: string; keyword?: string; before?: number; limit?: number } = {},
   signal?: AbortSignal,
-): Promise<{ feedback: TagFeedbackRow[]; next: number | null }> {
-  const data = await api<{ feedback: TagFeedbackRow[]; next_cursor: number | null }>(
+): Promise<{ feedback: TagFeedbackRow[]; next: number | null; counts: FeedbackCounts }> {
+  const data = await api<{ feedback: TagFeedbackRow[]; next_cursor: number | null; counts: FeedbackCounts }>(
     'GET',
     '/editor/dictionary/feedback',
     {
@@ -932,33 +939,88 @@ export async function getTagFeedback(
       },
     },
   );
-  return { feedback: data.feedback, next: data.next_cursor };
+  return { feedback: data.feedback, next: data.next_cursor, counts: data.counts };
 }
 
-export async function handleTagFeedback(token: string, id: number, status: 'pending' | 'processed' | 'rejected') {
-  return adminWrite('PUT', `/editor/dictionary/feedback/${seg(id)}`, { token, json: { status } });
+export async function handleTagFeedback(token: string, row: TagFeedbackRow, status: 'pending' | 'rejected', note = '') {
+  if (!Number.isSafeInteger(row.revision)) throw new ApiError('invalid');
+  return adminWrite('PUT', `/editor/dictionary/feedback/${seg(row.id)}`, {
+    token,
+    json: { status, note, expected_revision: row.revision },
+  });
 }
 
-/** Pages of the keyword search `checkTagExists` reads before it answers "absent". */
-const TAG_EXISTS_PAGE = 200;
-const TAG_EXISTS_MAX_PAGES = 5;
+export async function clearGuestFeedback(token: string) {
+  return adminWrite<{ deleted_count: number }>('POST', '/admin/guest-feedback/deletions', { token });
+}
 
+/** One indexed read. Only an explicit null authorizes offering a create form. */
+export async function getExactDictionaryTag(token: string, name: string, signal?: AbortSignal) {
+  const answer = await api<{ tag: import('./picpony').DictionaryRow | null }>('GET', '/editor/dictionary/tags/exact', {
+    token,
+    signal,
+    ...READ,
+    timeoutMs: 10000,
+    query: { name: name.trim() },
+  });
+  if (answer.tag === null) return null;
+  if (
+    !answer.tag ||
+    answer.tag.en?.trim().toLowerCase() !== name.trim().toLowerCase() ||
+    !Number.isSafeInteger(answer.tag.id) ||
+    !Number.isSafeInteger(answer.tag.revision)
+  )
+    throw new ApiError('invalid');
+  return answer.tag;
+}
 export async function checkTagExists(token: string, enTag: string, signal?: AbortSignal) {
-  const wanted = enTag.toLowerCase();
-  /* `keyword` is a substring match, so a popular stem (`pony`) can push the exact entry past the
-     first page; reading only page 1 answered "absent" and the glossary created a duplicate (review
-     P1-F17). Pages are read until a short one, bounded. */
-  for (let page = 1; page <= TAG_EXISTS_MAX_PAGES; page += 1) {
-    const data = await api<{ tags: { en: string }[] }>('GET', '/dictionary/tags', {
-      token,
-      signal,
-      ...READ,
-      query: { page, limit: TAG_EXISTS_PAGE, keyword: enTag },
-    });
-    if (data.tags.some((t) => t.en.toLowerCase() === wanted)) return true;
-    if (data.tags.length < TAG_EXISTS_PAGE) return false;
+  return (await getExactDictionaryTag(token, enTag, signal)) !== null;
+}
+
+export type ImportSnapshot = Pick<
+  import('./picpony').DictionaryRow,
+  'id' | 'revision' | 'en' | 'cn' | 'aliases' | 'description' | 'category' | 'search_count'
+>;
+export type ImportMatch = { name: string; matches: number; tag: ImportSnapshot | null };
+
+export async function readImportMatches(token: string, names: string[], signal: AbortSignal) {
+  const data = await api<{ rows: ImportMatch[] }>('POST', '/editor/dictionary/import-preview', {
+    token,
+    json: { names },
+    signal,
+    ...READ,
+  });
+  if (!Array.isArray(data?.rows) || data.rows.length !== names.length) throw new ApiError('invalid');
+  const ids = new Set<number>();
+  for (const [i, row] of data.rows.entries()) {
+    if (!row || row.name !== names[i] || ![0, 1, 2].includes(row.matches)) throw new ApiError('invalid');
+    if (row.matches !== 1) {
+      if (row.tag !== null) throw new ApiError('invalid');
+      continue;
+    }
+    const t = row.tag;
+    if (
+      !t ||
+      !Number.isSafeInteger(t.id) ||
+      t.id < 1 ||
+      ids.has(t.id) ||
+      !Number.isSafeInteger(t.revision) ||
+      t.revision < 0 ||
+      typeof t.en !== 'string' ||
+      t.en.trim().toLowerCase() !== row.name ||
+      typeof t.cn !== 'string' ||
+      !Array.isArray(t.aliases) ||
+      !t.aliases.every((v) => typeof v === 'string') ||
+      typeof t.description !== 'string' ||
+      typeof t.category !== 'string' ||
+      !t.category ||
+      !Number.isSafeInteger(t.search_count) ||
+      t.search_count < 0
+    )
+      throw new ApiError('invalid');
+    ids.add(t.id);
   }
-  return false;
+  return data.rows;
 }
 
 export interface DictionaryImportTask {
@@ -968,18 +1030,19 @@ export interface DictionaryImportTask {
   category: string;
   search_count: number;
   description: string;
+  restricted?: boolean;
+  sensitive?: boolean;
+  original_translation?: boolean;
+  sourceIndex?: number;
 }
-
-/**
- * The glossary's batch import, create-only. The backend has no batch endpoint, so each tag is one
- * `POST /editor/dictionary/tags`; a tag the dictionary already holds answers `409 ALREADY_EXISTS`
- * and is counted as skipped. Answers `{ created, skipped, failed }` — every count known.
- */
 export async function batchImportDictionaryTags(token: string, tasks: DictionaryImportTask[]) {
-  let created = 0,
-    skipped = 0,
-    failed = 0;
-  for (const task of tasks) {
+  const created: number[] = [],
+    skipped: number[] = [],
+    failed: number[] = [],
+    uncertain: number[] = [];
+  for (let index = 0; index < tasks.length; index++) {
+    const task = tasks[index]!,
+      line = task.sourceIndex ?? index + 1;
     try {
       await adminWrite('POST', '/editor/dictionary/tags', {
         token,
@@ -990,40 +1053,287 @@ export async function batchImportDictionaryTags(token: string, tasks: Dictionary
           category: task.category,
           search_count: task.search_count,
           description: task.description,
+          restricted: task.restricted,
+          sensitive: task.sensitive,
+          original_translation: task.original_translation,
         },
       });
-      created += 1;
+      created.push(line);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) skipped += 1;
-      else if (error instanceof ApiError && (error.status === 401 || error.status === 403)) throw error;
-      else failed += 1;
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) throw error;
+      if (error instanceof ApiError && error.status === 409) skipped.push(line);
+      else {
+        failed.push(line);
+        if (!(error instanceof ApiError) || error.kind !== 'http' || (error.status ?? 500) >= 500) uncertain.push(line);
+      }
     }
   }
-  return { created, skipped, failed };
+  return {
+    created: created.length,
+    skipped: skipped.length,
+    failed: failed.length,
+    failedIndices: failed,
+    uncertainIndices: uncertain,
+  };
 }
 
-/** Deletes the given rows one by one (no batch endpoint); a row already gone counts as deleted. */
-export async function batchDeleteDictionaryTags(token: string, ids: number[]) {
-  let deleted = 0;
-  for (const id of ids) {
-    try {
-      await adminWrite('DELETE', `/editor/dictionary/tags/${seg(id)}`, { token });
-      deleted += 1;
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) {
-        deleted += 1;
-        continue;
-      }
-      if (deleted && error instanceof ApiError)
-        throw new ApiError(error.kind, {
-          status: error.status,
-          retryable: false,
-          message: `已删除 ${deleted} 个标签，其余未删除：${error.message}`,
-        });
-      throw error;
-    }
-  }
-  return { deleted_count: deleted };
+export type CorrectionMethod = 'alias' | 'reset' | 'replace';
+export type BatchRecord = {
+  id: string;
+  actor: string | null;
+  operation: 'attributes' | 'delete' | 'correction' | 'undo';
+  at: string;
+  note: string;
+  changed: number;
+  undone: boolean;
+};
+export type ReviewSnapshot = {
+  id: number;
+  en: string;
+  revision: number;
+  sensitive: boolean;
+  category?: string;
+  restricted?: boolean;
+  original_translation?: boolean;
+  cn?: string;
+  aliases?: string[];
+};
+export type ReviewRow = { id: number; before: ReviewSnapshot; after: ReviewSnapshot | null; primary?: boolean };
+export type ReviewPreview = { batch_id: string | null; rows: ReviewRow[]; missing?: string[] };
+export const getBatchPage = (token: string, page: number, signal: AbortSignal) =>
+  api<{ batches: BatchRecord[]; total: number }>('GET', '/editor/dictionary/batches', {
+    token,
+    signal,
+    ...READ,
+    query: { page },
+  });
+export const getBatchDetail = (token: string, id: string, signal: AbortSignal) =>
+  api<{ rows: ReviewRow[] }>('GET', '/editor/dictionary/batches/' + seg(id), { token, signal, ...READ });
+export const previewUndo = (token: string, id: string) =>
+  adminWrite<ReviewPreview>('POST', '/editor/dictionary/batches/' + seg(id) + '/undo', { token });
+export const previewCorrection = (
+  token: string,
+  json: { method: CorrectionMethod; terms: string[]; replacement?: string; note: string; exclude: number[] },
+) => adminWrite<ReviewPreview>('POST', '/editor/dictionary/corrections/preview', { token, json });
+
+export interface WikiEntry {
+  id: number;
+  en: string;
+  alternate: string;
+  original_dub: string;
+  mandarin_dub: string;
+  fan_citation: string;
+  official_citation: string;
+  description: string;
+  locked: boolean;
+  last_editor_id: number | null;
+  revision: number;
+  updated_at: string;
+}
+export type WikiDraft = Omit<WikiEntry, 'id' | 'last_editor_id' | 'revision' | 'updated_at'> & {
+  id?: number;
+  expected_revision?: number;
+};
+export const getWikiEntries = (
+  token: string,
+  params: { keyword?: string; page: number; limit: number },
+  signal?: AbortSignal,
+) =>
+  api<{ entries: WikiEntry[]; total_matches: number }>('GET', '/wiki/entries', {
+    token,
+    signal,
+    ...READ,
+    query: { keyword: params.keyword || undefined, page: params.page, limit: params.limit },
+  });
+export async function getMatchingWikiEntry(token: string, en: string, signal: AbortSignal) {
+  const { entry } = await api<{ entry: WikiEntry | null }>('GET', '/wiki/match', {
+    token,
+    signal,
+    ...READ,
+    query: { en },
+  });
+  if (entry === null) return null;
+  if (
+    !entry ||
+    ![
+      entry.en,
+      entry.alternate,
+      entry.original_dub,
+      entry.mandarin_dub,
+      entry.description,
+      entry.fan_citation,
+      entry.official_citation,
+    ].every((v) => typeof v === 'string')
+  )
+    throw new ApiError('invalid');
+  // The public endpoint also returns partial matches on alternate names.
+  return entry.en.trim().toLowerCase() === en.trim().toLowerCase() ? entry : null;
+}
+export const getWikiDuplicates = (token: string, page: number, limit: number, signal?: AbortSignal) =>
+  api<{ entries: WikiEntry[]; total_matches: number; page: number; limit: number }>('GET', '/editor/wiki/duplicates', {
+    token,
+    signal,
+    ...READ,
+    query: { page, limit },
+  });
+export const saveWikiEntry = (token: string, draft: WikiDraft) =>
+  adminWrite<{ id: number; revision: number }>(
+    draft.id ? 'PUT' : 'POST',
+    draft.id ? '/admin/wiki/entries/' + seg(draft.id) : '/admin/wiki/entries',
+    {
+      token,
+      json: {
+        en: draft.en.trim(),
+        alternate: draft.alternate.trim(),
+        original_dub: draft.original_dub.trim(),
+        mandarin_dub: draft.mandarin_dub.trim(),
+        fan_citation: draft.fan_citation.trim(),
+        official_citation: draft.official_citation.trim(),
+        description: draft.description.trim(),
+        locked: draft.locked,
+        expected_revision: draft.expected_revision,
+      },
+    },
+  );
+export const batchWiki = (token: string, operation: 'lock' | 'unlock' | 'delete', rows: WikiEntry[]) =>
+  adminWrite<{ changed: number; unchanged: number }>('POST', '/admin/wiki/batches', {
+    token,
+    json: { operation, items: rows.map(({ id, revision }) => ({ id, expected_revision: revision })) },
+  });
+export const deleteWikiEntry = (token: string, id: number, revision: number) =>
+  adminWrite('DELETE', '/admin/wiki/entries/' + seg(id), { token, query: { expected_revision: revision } });
+export const previewWikiTrim = (token: string) =>
+  adminWrite<{
+    revision: number;
+    affected_count: number;
+    protected_count: number;
+    examples: { before: string; after: string }[];
+  }>('POST', '/editor/wiki/maintenance/trim-quotes', { token, json: { confirm: false } });
+export const maintainWiki = async (
+  token: string,
+  action: 'merge-alternates' | 'deduplicate' | 'trim-quotes' | 'split-names' | 'clear',
+  expectedRevision?: number,
+) =>
+  adminWrite<Record<string, number>>(
+    'POST',
+    action === 'clear' ? '/admin/wiki/clearing' : '/editor/wiki/maintenance/' + action,
+    { token, json: { confirm: true, expected_revision: expectedRevision } },
+  );
+export const WIKI_IMPORT_LIMIT = 900 * 1024;
+
+// Map old PicPony wiki dumps before measuring the request. Never send row IDs or editor metadata.
+export function wikiImportRow(row: unknown) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const item = row as Record<string, unknown>;
+  const lock = item.locked ?? item.is_locked ?? false;
+  return {
+    en: item.en ?? item.en_name,
+    alternate:
+      item.alternate ??
+      item.zhalter ??
+      item.alter_name ??
+      item.variants ??
+      item.alter ??
+      item.alias ??
+      item.aliases ??
+      '',
+    original_dub: item.original_dub ?? item.zhfan ?? '',
+    mandarin_dub: item.mandarin_dub ?? item.zhoff ?? '',
+    fan_citation: item.fan_citation ?? item.fancite ?? '',
+    official_citation: item.official_citation ?? item.offcite ?? '',
+    description: item.description ?? '',
+    locked: lock === 1 || lock === '1' ? true : lock === 0 || lock === '0' ? false : lock,
+  };
+}
+
+export function wikiImportBody(mode: 'json' | 'text', rows: unknown[], fillOnly = false) {
+  const option = fillOnly ? { fill_only: true } : {};
+  return mode === 'json' ? { ...option, entries: rows.map(wikiImportRow) } : { ...option, lines: rows };
+}
+
+interface WikiReceipt {
+  insert_count: number;
+  update_count: number;
+  skip_count: number;
+  fail_count: number;
+  invalid_indices: number[];
+}
+
+async function submitWiki(token: string, mode: 'json' | 'text', rows: unknown[], fillOnly: boolean) {
+  const json = wikiImportBody(mode, rows, fillOnly);
+  if (new TextEncoder().encode(JSON.stringify(json)).length > WIKI_IMPORT_LIMIT)
+    throw new ApiError('invalid', { message: '请求超过 900 KiB，请拆分后导入' });
+  const data = await adminWrite<WikiReceipt>(
+    'POST',
+    mode === 'json' ? '/admin/wiki/imports' : '/admin/wiki/text-imports',
+    { token, json },
+  );
+  const count = mode === 'json' ? rows.length : rows.filter((line) => String(line).trim()).length;
+  const counts = [data.insert_count, data.update_count, data.skip_count, data.fail_count];
+  if (
+    !counts.every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    counts.reduce((sum, n) => sum + n, 0) !== count ||
+    !Array.isArray(data.invalid_indices) ||
+    data.invalid_indices.length !== data.fail_count ||
+    new Set(data.invalid_indices).size !== data.fail_count ||
+    data.invalid_indices.some(
+      (i) => !Number.isInteger(i) || i < 0 || i >= rows.length || (mode === 'text' && !String(rows[i]).trim()),
+    )
+  )
+    throw new ApiError('invalid', { message: '导入结果未确认，请刷新百科核对，勿重复提交' });
+  return {
+    inserted: data.insert_count,
+    updated: data.update_count,
+    skipped: data.skip_count,
+    failed: data.invalid_indices.map((index) => index + 1),
+  };
+}
+export const importWikiEntries = (token: string, entries: unknown[], fillOnly = false) =>
+  submitWiki(token, 'json', entries, fillOnly);
+export const importWikiText = (token: string, lines: string[], fillOnly = false) =>
+  submitWiki(token, 'text', lines, fillOnly);
+export type BatchPatch = Partial<{
+  category: string;
+  original_translation: boolean;
+  sensitive: boolean;
+  restricted: boolean;
+}>;
+export type BatchItem = { id: number; expected_revision: number; patch?: BatchPatch };
+export type BatchPlan = { operation: 'attributes' | 'delete'; items: BatchItem[]; note: string };
+export type BatchState = Required<BatchPatch> & { id: number; en: string; revision: number };
+export type BatchDiff = {
+  id: number;
+  status: 'changed' | 'unchanged' | 'conflict' | 'missing' | 'denied';
+  before: BatchState | null;
+  after: BatchState | null;
+};
+export type BatchPreview = {
+  batch_id: string | null;
+  rows: BatchDiff[];
+  summary: { changed: number; unchanged: number; conflicts: number; denied: number };
+};
+export async function previewDictionaryBatch(token: string, plan: BatchPlan) {
+  const result = await adminWrite<BatchPreview>('POST', '/editor/dictionary/batches/preview', { token, json: plan });
+  const ids = new Set(plan.items.map((row) => row.id));
+  if (
+    !result.summary ||
+    !Array.isArray(result.rows) ||
+    result.rows.length !== ids.size ||
+    result.rows.some((row) => !ids.delete(row.id))
+  )
+    throw new ApiError('invalid');
+  return result;
+}
+
+export async function commitDictionaryBatch(token: string, batchId: string) {
+  const result = await adminWrite<{ batch_id: string; changed: number; unchanged: number }>(
+    'POST',
+    '/editor/dictionary/batches',
+    { token, json: { batch_id: batchId } },
+  );
+  if (result.batch_id !== batchId || !Number.isSafeInteger(result.changed) || result.changed < 1)
+    throw new ApiError('invalid');
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1099,3 +1409,162 @@ export async function adminReportedImages(
   if (!Array.isArray(data.images)) throw new ApiError('invalid');
   return new Map(data.images.filter(isImage).map((image) => [image.id, image] as const));
 }
+
+export type DictionaryExportState = {
+  id: string;
+  state: 'queued' | 'running' | 'completed' | 'cancelled' | 'failed' | 'expired';
+  total: number | null;
+  processed: number;
+  size_bytes: number | null;
+  sha256: string | null;
+  error_code: string | null;
+  cancel_requested: boolean;
+  created_at: string;
+  finished_at: string | null;
+  expires_at: string | null;
+};
+export const createDictionaryExport = (token: string, filters: unknown) =>
+  adminWrite<{ id: string; state: 'queued' }>('POST', '/editor/dictionary/exports', { token, json: { filters } });
+export const getDictionaryExport = async (token: string, id: string) =>
+  (await api<{ job: DictionaryExportState }>('GET', '/editor/dictionary/exports/' + seg(id), { token, ...READ })).job;
+export const cancelDictionaryExport = (token: string, id: string) =>
+  adminWrite<{ state: string; cancel_requested: boolean }>(
+    'POST',
+    '/editor/dictionary/exports/' + seg(id) + '/cancellation',
+    { token },
+  );
+export async function downloadDictionaryExport(token: string, path: string, filename: string) {
+  const response = await apiRequest('GET', path, { token, cache: 'no-store', timeoutMs: false });
+  if (!response.ok) await readApi(response);
+  const blob = await response.blob();
+  if (blob.size === 0) throw new ApiError('invalid', { message: '导出文件为空，请确认导出任务结果' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  return blob.size;
+}
+export const downloadTranslatedDictionary = (token: string) =>
+  downloadDictionaryExport(token, '/editor/dictionary/exports/translated', 'dictionary-translated.jsonl');
+
+export type SourceJob = {
+  id: string;
+  kind: 'images' | 'tags';
+  state: 'uploading' | 'queued' | 'running' | 'preview' | 'publishing' | 'completed' | 'failed' | 'cancelled';
+  size: number;
+  received: number;
+  processed: number;
+  total: number;
+  source_dump: string;
+  digest: string | null;
+  error: string | null;
+  mine: boolean;
+  report: Record<string, number> | null;
+  created_at: string;
+};
+export type SourceStatus = { jobs: SourceJob[]; active: string | null; previous: string | null; ready: boolean };
+const upstreamPath = '/admin/dictionary/imports';
+export function sourceStatus(token: string, signal: AbortSignal) {
+  return api<SourceStatus>('GET', upstreamPath, { token, signal, ...READ });
+}
+export async function sendSource(
+  token: string,
+  file: File,
+  prior: SourceJob | undefined,
+  current: () => boolean,
+  progress: (n: number, checking: boolean) => void,
+) {
+  const kind = file.name.toLowerCase().endsWith('.ppsync') ? 'tags' : 'images';
+  if (!/\.(ppsync|ppdata)$/i.test(file.name) || !file.size || file.size > (kind === 'tags' ? 512 : 8192) * 1024 * 1024)
+    throw new Error('不支持的文件或文件超限');
+  if (!current()) return null;
+  if (prior && (!prior.mine || prior.kind !== kind || prior.size !== file.size || prior.state !== 'uploading'))
+    throw new Error('请选择同一个文件');
+  const { id } =
+    prior ?? (await adminWrite<{ id: string }>('POST', upstreamPath, { token, json: { kind, size: file.size } }));
+  const step = 524288;
+  const path = upstreamPath + '/' + seg(id) + '/chunks';
+  const received = prior?.received ?? 0;
+  const changed = '上传进度已变化，请刷新任务后重试';
+  if (!Number.isSafeInteger(received) || received < 0 || received >= file.size || received % step !== 0)
+    throw new Error(changed);
+  if (!current()) return null;
+  if (received) {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) throw new Error('当前环境无法核对已上传分片，请在 HTTPS 或本机地址中续传');
+    progress(0, true);
+    let checked = 0;
+    while (checked < received) {
+      if (!current()) return null;
+      const page = await api<{
+        kind: string;
+        size: number;
+        received: number;
+        chunks: { part: number; sha256: string }[];
+      }>('GET', path, { token, query: { from_part: checked / step }, ...READ });
+      if (!current()) return null;
+      if (
+        page.kind !== kind ||
+        page.size !== file.size ||
+        page.received !== received ||
+        !Array.isArray(page.chunks) ||
+        !page.chunks.length ||
+        page.chunks.length > 32
+      )
+        throw new Error(changed);
+      for (const chunk of page.chunks) {
+        if (!current()) return null;
+        if (checked >= received || chunk?.part !== checked / step || !/^[0-9a-f]{64}$/.test(chunk.sha256))
+          throw new Error(changed);
+        const bytes = await file.slice(checked, checked + step).arrayBuffer();
+        if (!current()) return null;
+        const digest = await subtle.digest('SHA-256', bytes);
+        if (!current()) return null;
+        const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+        if (hex !== chunk.sha256) throw new Error('文件与已上传分片不一致，请重新选择原数据包');
+        checked += step;
+        progress(checked, true);
+      }
+    }
+  }
+  if (!current()) return null;
+  progress(received, false);
+  for (let i = received; i < file.size; i += step) {
+    if (!current()) return null;
+    const bytes = new Uint8Array(await file.slice(i, i + step).arrayBuffer());
+    if (!current()) return null;
+    let s = '';
+    for (let offset = 0; offset < bytes.length; offset += 8192)
+      s += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    if (!current()) return null;
+    const r = await adminWrite<{ received: number }>('PUT', path, {
+      token,
+      json: { part: i / step, data: btoa(s) },
+      timeoutMs: 60000,
+    });
+    if (!current()) return null;
+    if (r.received !== Math.min(i + step, file.size)) throw new Error(changed);
+    progress(r.received, false);
+  }
+  return { id };
+}
+export const sourceDecision = (token: string, id: string, action: 'publish' | 'cancel' | 'rollback') =>
+  adminWrite('POST', upstreamPath + '/' + seg(id) + '/decision', { token, json: { action } });
+export type RatingSamples = {
+  available: boolean;
+  found: boolean;
+  total: number;
+  safe_count: number;
+  sample_size: number;
+  ratio: number;
+  restricted: boolean;
+};
+export const ratingSamples = (token: string, tag: string, signal: AbortSignal) =>
+  api<RatingSamples>('GET', '/editor/dictionary/restriction-stats', { token, query: { tag }, signal, ...READ });

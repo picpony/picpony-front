@@ -175,7 +175,7 @@ export default function LinesSection() {
       {!lines.apiForced && (
         <SwitchRow
           label="启用 PicPony API"
-          description="通过 PicPony 获取图库数据，关闭后直连原站"
+          description="通过 PicPony 获取图库数据，关闭后直连 Derpibooru"
           checked={relay}
           onChange={(on) => changeSyncedSetting('useHongKongRelay', on)}
         />

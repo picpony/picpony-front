@@ -691,9 +691,13 @@ test('a name slot is asked for, then named or the tag itself — and an answer o
   });
   // still asking: the slot holds a placeholder
   assert.equal(names.tagNameOf('Rainbow Dash', known()), undefined);
-  // answered: the name, keyed as the dictionary keys it (namespace off, lower case)
+  // answered: the name, keyed as the dictionary keys it (lower case, preserving OC and artist identity)
   assert.equal(names.tagNameOf('Rainbow Dash', known({ answers: { 'rainbow dash': ' 云宝 ' } })), '云宝');
-  assert.equal(names.tagNameOf('oc:Nyx', known({ answers: { nyx: '妮克丝' } })), '妮克丝');
+  const namesakes = known({ answers: { nyx: '夜', 'oc:nyx': '妮克丝', 'artist:nyx': '夜色' } });
+  assert.equal(names.tagNameOf('oc:Nyx', namesakes), '妮克丝');
+  assert.equal(names.tagNameOf('artist:Nyx', namesakes), '夜色');
+  assert.equal(names.tagNameOf('Nyx', namesakes), '夜');
+  assert.equal(names.tagNameOf('oc:Nyx', known({ answers: { nyx: '夜' } })), undefined);
   // the dictionary has none, or its wait ran out: the tag reads as itself
   assert.equal(names.tagNameOf('cute', known({ answers: { cute: null } })), null);
   assert.equal(names.tagNameOf('cute', known({ waited: new Set(['cute']) })), null);

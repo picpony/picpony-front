@@ -478,6 +478,21 @@ const PICPONY = {
   }),
   'GET /me/contacts': () => ({ contacts: [], next_cursor: null }),
   'GET /notifications': () => ({ notifications: [], next_cursor: null }),
+  'GET /wiki/entries': () => ({ entries: [], total_matches: 0 }),
+  'GET /editor/wiki/duplicates': () => ({ entries: [], total_matches: 0, page: 1, limit: 50 }),
+  'GET /dictionary/tags/exact': () => ({ tag: null }),
+  'GET /editor/dictionary/feedback': () => ({
+    feedback: [],
+    next_cursor: null,
+    counts: { all: 0, pending: 0, processed: 0, rejected: 0, guests: 0 },
+  }),
+  'GET /editor/dictionary/tags/exact': () => ({ tag: null }),
+  'GET /editor/dictionary/tags': () => ({
+    tags: [],
+    total_matches: 0,
+    stats: { total: 0, translated: 0, leaderboard: [] },
+    dictionary_revision: 1,
+  }),
   'GET /dictionary/tags': () => ({
     tags: [],
     total_matches: 0,

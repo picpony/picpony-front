@@ -1603,19 +1603,14 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
 
 /* Review P1-F17: a typed tag search is literal, a long count list is batched, and an existing
    glossary entry past the fuzzy search's first page is still found. */
-test('tag search escapes query syntax, tag counts batch past 50, and an exact entry on page 2 exists', async () => {
+test('tag search escapes query syntax, tag counts batch past 50, and glossary existence uses a single indexed read', async () => {
   const seen = [];
   env.setFetch(async (input) => {
     const url = String(input instanceof Request ? input.url : input);
     seen.push(url);
-    if (url.includes('/api/v1/dictionary/tags')) {
-      const params = new URL(url, 'https://app.invalid').searchParams;
-      const page = Number(params.get('page'));
-      const tags =
-        page === 1
-          ? Array.from({ length: Number(params.get('limit')) }, (_, i) => ({ en: `pony ${i}` }))
-          : [{ en: 'Pony' }];
-      return json({ tags, total: tags.length });
+    if (url.includes('/api/v1/editor/dictionary/tags/exact')) {
+      const name = new URL(url, 'https://app.invalid').searchParams.get('name');
+      return json({ tag: name === 'pony' ? { en: 'Pony', id: 4, revision: 0 } : null });
     }
     if (url.includes('search/tags')) {
       const inner = url.includes('url=') ? new URL(url, 'https://app.invalid').searchParams.get('url') : url;
@@ -1637,11 +1632,19 @@ test('tag search escapes query syntax, tag counts batch past 50, and an exact en
   assert.equal(Object.keys(counts).length, 120, 'no name past the 50th is lost');
 
   seen.length = 0;
-  assert.equal(await admin.checkTagExists('fixture', 'pony'), true, 'the exact entry on page 2 is found');
-  assert.equal(seen.filter((url) => url.includes('/api/v1/dictionary/tags')).length, 2);
+  assert.equal(
+    await admin.checkTagExists('fixture', 'pony'),
+    true,
+    'the exact entry is found independently of page rank',
+  );
+  assert.equal(seen.filter((url) => url.includes('/api/v1/editor/dictionary/tags/exact')).length, 1);
   seen.length = 0;
   assert.equal(await admin.checkTagExists('fixture', 'absent'), false);
-  assert.equal(seen.filter((url) => url.includes('/api/v1/dictionary/tags')).length, 2, 'a short page ends the search');
+  assert.equal(
+    seen.filter((url) => url.includes('/api/v1/editor/dictionary/tags/exact')).length,
+    1,
+    'one indexed read confirms absence',
+  );
 });
 
 test('P2-F7: one parser for the upstream origin, failing loudly on a malformed override', () => {

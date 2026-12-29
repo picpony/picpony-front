@@ -66,8 +66,8 @@ export function describeMedia(values: Values, media: MediaControl | null) {
     if (usage)
       parts.push(`将${label}本月已用从 ${traffic(usage.from)} 校准为 ${gbInput(usage.to)} GB，保留此后新增的流量。`);
     const limit = limitBytes ?? meter.limitBytes;
-    if (limit > 0 && (usage?.to ?? meter.usedBytes) >= limit) parts.push(`${label}额度已用完，将直连原站。`);
-    if (!limit && method === line) parts.push(`${label}暂停期间将直连原站。`);
+    if (limit > 0 && (usage?.to ?? meter.usedBytes) >= limit) parts.push(`${label}额度已用完，将直连 Derpibooru。`);
+    if (!limit && method === line) parts.push(`${label}暂停期间将直连 Derpibooru。`);
   }
   describeTraffic('relay', media, patch);
   describeTraffic('taiwan', media.taiwan, patch.taiwan);

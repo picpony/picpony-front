@@ -163,7 +163,7 @@ export default function SyncDialog({
       }}
       closeOnEscape={!running}
       hideCloseButton={running}
-      title="同步原站热门标签"
+      title="同步 Derpibooru 热门标签"
       maxWidth="md"
       footer={
         running ? (
@@ -182,8 +182,15 @@ export default function SyncDialog({
         )
       }
     >
-      <AdminForm id={FORM_ID} onSubmit={() => void submit()} className="max-w-none" aria-label="同步原站热门标签">
-        <AdminNote>按原站图片数量从高到低拉取标签，每页 50 个；词库中已有的标签会跳过，新标签记为未翻译。</AdminNote>
+      <AdminForm
+        id={FORM_ID}
+        onSubmit={() => void submit()}
+        className="max-w-none"
+        aria-label="同步 Derpibooru 热门标签"
+      >
+        <AdminNote>
+          按 Derpibooru 的图片数量从高到低拉取标签，每页 50 个；词库中已有的标签会跳过，新标签记为未翻译。
+        </AdminNote>
         <FollowHeight watch={running}>
           <SwapContent contentKey={running ? 'running' : 'idle'}>
             {running ? (

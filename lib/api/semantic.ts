@@ -323,9 +323,16 @@ export async function suggestTags(keyword: string, signal?: AbortSignal): Promis
 
 /** The dictionary's entry for exactly this tag, or `null` if it has none. */
 export async function lookupTag(tag: string, signal?: AbortSignal): Promise<TagSuggestion | null> {
-  const data = await dictionarySuggest(tag, 5, signal);
-  const wanted = tag.trim().toLowerCase();
-  return suggestionRows(data.tags).find((row) => row.en.toLowerCase() === wanted && !row.sensitive) ?? null;
+  const name = tag.trim();
+  const data = await api<{ tag: DictionaryRow | null }>('GET', '/dictionary/tags/exact', {
+    query: { name },
+    signal,
+    cache: 'no-store',
+    timeoutMs: 10000,
+  });
+  if (data.tag === null || data.tag?.sensitive) return null;
+  if (data.tag?.en?.trim().toLowerCase() !== name.toLowerCase()) throw new ApiError('invalid');
+  return suggestionRows([data.tag])[0] ?? null;
 }
 
 // ---------------------------------------------------------------------------

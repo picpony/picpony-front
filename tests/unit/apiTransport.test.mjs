@@ -7,6 +7,8 @@ import { installBrowserEnv } from '../helpers/env.mjs';
 requireTypeStripping('apiTransport.test');
 
 const env = installBrowserEnv({
+  URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL: () => {} },
+  document: { createElement: () => ({ click() {}, remove() {} }), body: { append() {} } },
   routePolicy: { api: 'direct' },
   fetch: async () => {
     throw new Error('Unexpected request during API initialization');
@@ -285,7 +287,7 @@ test('bodyless mutations and captcha requests retain their distinct wire contrac
 test('dictionary and audit filters retain optional fields, timestamps and encoded values', async () => {
   respond = ({ url }) =>
     Response.json(
-      url.pathname === '/api/v1/dictionary/tags'
+      url.pathname === '/api/v1/editor/dictionary/tags'
         ? { tags: [], total_matches: 0, stats: null, dictionary_revision: 1 }
         : { feedbacks: [] },
     );
@@ -298,7 +300,7 @@ test('dictionary and audit filters retain optional fields, timestamps and encode
     untranslated: 1,
     wiki_overlap: 0,
   });
-  assert.equal(calls[0].url.pathname, '/api/v1/dictionary/tags');
+  assert.equal(calls[0].url.pathname, '/api/v1/editor/dictionary/tags');
   const dictionary = calls[0].url.searchParams;
   assert.equal(dictionary.get('keyword'), keyword);
   for (const name of ['page', 'limit', 'category', 'wiki_overlap', '_t'])
@@ -607,4 +609,275 @@ test('body-read failures remain rejections rather than fabricated API envelopes'
     (error) =>
       error === failure || (error instanceof ApiError && (error.cause === failure || error.kind === 'aborted')),
   );
+});
+
+test('wiki admin reads, versioned writes and import DTO mapping preserve the Rust contract', async () => {
+  respond = (request) => {
+    if (request.url.pathname === '/api/v1/wiki/entries') return Response.json({ entries: [], total_matches: 0 });
+    if (request.url.pathname === '/api/v1/editor/wiki/duplicates')
+      return Response.json({ entries: [], total_matches: 0, page: 2, limit: 50 });
+    if (request.url.pathname.endsWith('/admin/wiki/text-imports'))
+      return Response.json({ insert_count: 1, update_count: 0, skip_count: 0, fail_count: 1, invalid_indices: [2] });
+    if (request.url.pathname.endsWith('/admin/wiki/imports'))
+      return Response.json({ insert_count: 1, update_count: 0, skip_count: 0, fail_count: 0, invalid_indices: [] });
+    return Response.json({ id: 31, revision: 8 });
+  };
+  await admin.getWikiEntries('session', { keyword: '紫悦', page: 2, limit: 50 });
+  assert.equal(calls[0].url.pathname, '/api/v1/wiki/entries');
+  assert.equal(calls[0].url.searchParams.get('keyword'), '紫悦');
+  await admin.getWikiDuplicates('session', 2, 50);
+  assert.equal(calls[1].url.pathname, '/api/v1/editor/wiki/duplicates');
+  assert.equal(calls[1].url.searchParams.get('page'), '2');
+  const draft = {
+    id: 31,
+    expected_revision: 7,
+    en: 'twilight',
+    alternate: 'TS',
+    original_dub: 'A',
+    mandarin_dub: 'B',
+    fan_citation: 'C',
+    official_citation: 'D',
+    description: 'E',
+    locked: true,
+  };
+  await admin.saveWikiEntry('session', draft);
+  assert.equal(calls[2].url.pathname, '/api/v1/admin/wiki/entries/31');
+  assert.equal(calls[2].init.method, 'PUT');
+  assert.equal(JSON.parse(calls[2].init.body).expected_revision, 7);
+  assert.equal(JSON.parse(calls[2].init.body).locked, true);
+  assert.ok(new Headers(calls[2].init.headers).get('idempotency-key'));
+  assert.deepEqual(await admin.importWikiText('session', ['en,A,B,C', '', ',bad']), {
+    inserted: 1,
+    updated: 0,
+    skipped: 0,
+    failed: [3],
+  });
+  assert.equal(calls[3].url.pathname, '/api/v1/admin/wiki/text-imports');
+  assert.deepEqual(JSON.parse(calls[3].init.body).lines, ['en,A,B,C', '', ',bad']);
+  const legacy = {
+    en: 'applejack',
+    zhfan: 'a',
+    zhoff: 'b',
+    fancite: 'c',
+    offcite: 'd',
+    zhalter: 'AJ',
+    is_locked: 1,
+    id: 45,
+  };
+  assert.deepEqual(await admin.importWikiEntries('session', [legacy]), {
+    inserted: 1,
+    updated: 0,
+    skipped: 0,
+    failed: [],
+  });
+  assert.equal(calls[4].url.pathname, '/api/v1/admin/wiki/imports');
+  assert.deepEqual(JSON.parse(calls[4].init.body), {
+    entries: [
+      {
+        en: 'applejack',
+        alternate: 'AJ',
+        original_dub: 'a',
+        mandarin_dub: 'b',
+        fan_citation: 'c',
+        official_citation: 'd',
+        description: '',
+        locked: true,
+      },
+    ],
+  });
+  assert.deepEqual(
+    admin.wikiImportRow({ en_name: 'applejack', original_dub: '', zhfan: 'old', locked: false, is_locked: 1 }),
+    {
+      en: 'applejack',
+      alternate: '',
+      original_dub: '',
+      mandarin_dub: '',
+      fan_citation: '',
+      official_citation: '',
+      description: '',
+      locked: false,
+    },
+  );
+  for (const key of ['zhalter', 'alter_name', 'variants', 'alter', 'alias', 'aliases'])
+    assert.equal(admin.wikiImportRow({ en: 'a', [key]: 'b' }).alternate, 'b');
+});
+
+test('wiki overlap filters and explicit reference reads preserve namespaces, reject partial names', async () => {
+  const controller = new AbortController();
+  respond = () => Response.json({ tags: [], total_matches: 0, stats: null });
+  await picpony.getDictionary('session', { wiki_overlap: true, exclude_artist: true, exclude_oc: true });
+  for (const name of ['wiki_overlap', 'exclude_artist', 'exclude_oc'])
+    assert.equal(calls[0].url.searchParams.get(name), 'true');
+  const entry = {
+    en: 'Pony',
+    alternate: 'oc:pony',
+    original_dub: 'A',
+    mandarin_dub: 'B',
+    fan_citation: '',
+    official_citation: '',
+    description: '',
+  };
+  respond = () => Response.json({ entry });
+  assert.equal(await admin.getMatchingWikiEntry('session', 'oc:pony', controller.signal), null);
+  assert.equal(calls[1].url.searchParams.get('en'), 'oc:pony');
+  assert.deepEqual(await admin.getMatchingWikiEntry('session', 'pony', controller.signal), entry);
+});
+
+test('source resume verifies pages before uploading only the tail and fails closed on gaps and cancellation', async () => {
+  const step = 524288;
+  const prefix = new Uint8Array(step);
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', prefix)).toString('hex');
+  const file = new File([prefix, prefix, 'abc'], 'test.ppdata');
+  const prior = { id: 'job', kind: 'images', state: 'uploading', mine: true, size: file.size, received: step * 2 };
+  let gap = false;
+  respond = ({ url, init }) => {
+    if (init.method === 'PUT') return Response.json({ received: file.size });
+    const part = Number(url.searchParams.get('from_part'));
+    return Response.json({ ...prior, chunks: [{ part: gap ? part + 1 : part, sha256: hash }] });
+  };
+  const resume = (current = () => true, progress = () => {}) =>
+    admin.sendSource('session', file, prior, current, progress);
+  assert.deepEqual(await resume(), { id: 'job' });
+  assert.deepEqual(
+    calls.map(({ url }) => url.search),
+    ['?from_part=0', '?from_part=1', ''],
+  );
+  assert.deepEqual(JSON.parse(calls[2].init.body), { part: 2, data: 'YWJj' });
+  calls = [];
+  gap = true;
+  await assert.rejects(resume(), /进度已变化/);
+  gap = false;
+  let active = true;
+  assert.equal(
+    await resume(
+      () => active,
+      (n) => {
+        if (n === step) active = false;
+      },
+    ),
+    null,
+  );
+  assert.deepEqual(
+    calls.map(({ init }) => init.method),
+    ['GET', 'GET'],
+  );
+});
+
+test('single deletes always carry the displayed revision including zero', async () => {
+  respond = () => new Response(null, { status: 204 });
+  await picpony.deleteDictionaryTag('session', 9, 0);
+  await admin.deleteWikiEntry('session', 6, 17);
+  assert.deepEqual(
+    calls.map((c) => [c.init.method, c.url.searchParams.get('expected_revision')]),
+    [
+      ['DELETE', '0'],
+      ['DELETE', '17'],
+    ],
+  );
+});
+
+test('wiki batch carries only frozen versions, and partial import preserves omitted fields', async () => {
+  respond = () => Response.json({ changed: 1, unchanged: 0 });
+  await admin.batchWiki('session', 'lock', [{ id: 17, revision: 3, en: 'bird' }]);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { operation: 'lock', items: [{ id: 17, expected_revision: 3 }] });
+  assert.ok(new Headers(calls[0].init.headers).get('idempotency-key'));
+  respond = () =>
+    Response.json({ insert_count: 0, update_count: 1, skip_count: 0, fail_count: 0, invalid_indices: [] });
+  await admin.importWikiText('session', ['bird,,,first\\nsecond'], true);
+  assert.equal(JSON.parse(calls[1].init.body).fill_only, true);
+});
+
+test('wiki checks expanded request bytes and rejects inconsistent receipts without retrying', async () => {
+  await assert.rejects(admin.importWikiEntries('session', Array(9000).fill({ en: 'a' })), /900 KiB/);
+  assert.equal(calls.length, 0);
+  respond = () =>
+    Response.json({ insert_count: 0, update_count: 0, skip_count: 0, fail_count: 1, invalid_indices: [1] });
+  await assert.rejects(admin.importWikiEntries('session', [{ en: 'a' }]), /结果未确认/);
+  assert.equal(calls.length, 1);
+});
+
+test('dictionary exports create, poll, cancel and stream downloads through the versioned API', async () => {
+  let call = 0;
+  respond = () =>
+    ++call === 1
+      ? Response.json({ id: 'job-1', state: 'queued' }, { status: 202 })
+      : call === 2
+        ? Response.json({
+            job: {
+              id: 'job-1',
+              state: 'completed',
+              total: 20,
+              processed: 20,
+              size_bytes: 123,
+              sha256: 'abc',
+              error_code: null,
+              cancel_requested: false,
+              created_at: 'now',
+              finished_at: 'now',
+              expires_at: 'later',
+            },
+          })
+        : call === 3
+          ? Response.json({ state: 'cancelled', cancel_requested: true })
+          : new Response('{"en":"pony"}\\n', { headers: { 'content-type': 'application/x-ndjson' } });
+  const filters = { keyword: 'count.gte:10', advanced: true, category: 'character' };
+  assert.deepEqual(await admin.createDictionaryExport('session', filters), { id: 'job-1', state: 'queued' });
+  assert.equal(calls[0].url.pathname, '/api/v1/editor/dictionary/exports');
+  assert.deepEqual(JSON.parse(calls[0].init.body), { filters });
+  assert.equal((await admin.getDictionaryExport('session', 'job-1')).state, 'completed');
+  assert.equal(calls[1].url.pathname, '/api/v1/editor/dictionary/exports/job-1');
+  assert.deepEqual(await admin.cancelDictionaryExport('session', 'job-1'), {
+    state: 'cancelled',
+    cancel_requested: true,
+  });
+  assert.equal(calls[2].url.pathname, '/api/v1/editor/dictionary/exports/job-1/cancellation');
+  const size = await admin.downloadDictionaryExport(
+    'session',
+    '/editor/dictionary/exports/job-1/download',
+    'tags.jsonl',
+  );
+  assert.equal(size, 15);
+  assert.equal(calls[3].url.pathname, '/api/v1/editor/dictionary/exports/job-1/download');
+});
+
+test('create-only dictionary import reports source rows and marks unknown writes separately', async () => {
+  let index = 0;
+  env.setFetch(async () => {
+    index++;
+    if (index === 1) return Response.json({ id: 1, revision: 0 }, { status: 201 });
+    if (index === 2) return Response.json({ error: { code: 'ALREADY_EXISTS', message: '已存在' } }, { status: 409 });
+    return Response.json({ error: { code: 'BUSY', message: '稍后检查' } }, { status: 503 });
+  });
+  const result = await admin.batchImportDictionaryTags('session', [
+    { en: 'new', cn: '新词', aliases: [], category: 'general', search_count: 0, description: '', sourceIndex: 4 },
+    { en: 'existing', cn: '已有', aliases: [], category: 'general', search_count: 0, description: '', sourceIndex: 9 },
+    { en: 'maybe', cn: '待确认', aliases: [], category: 'general', search_count: 0, description: '', sourceIndex: 12 },
+  ]);
+  assert.equal(result.created, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.failed, 1);
+  assert.deepEqual(result.failedIndices, [12]);
+  assert.deepEqual(result.uncertainIndices, [12]);
+  assert.equal(index, 3, 'one request per source row and no automatic retry');
+});
+
+test('import comparison validates ordered matching rows and rejects foreign versions', async () => {
+  const signal = new AbortController().signal;
+  const tag = {
+    id: 1,
+    en: 'Pony',
+    cn: '小马',
+    category: 'species',
+    search_count: 31,
+    aliases: [],
+    description: '',
+    revision: 2,
+  };
+  respond = () => Response.json({ rows: [{ name: 'pony', matches: 1, tag }] });
+  assert.equal((await admin.readImportMatches('session', ['pony'], signal))[0].tag.revision, 2);
+  assert.equal(calls[0].url.pathname, '/api/v1/editor/dictionary/import-preview');
+  assert.deepEqual(JSON.parse(calls[0].init.body), { names: ['pony'] });
+  await assert.rejects(admin.readImportMatches('session', ['oc:pony'], signal));
+  respond = () => Response.json({ rows: [{ name: 'pony', matches: 1, tag: { ...tag, revision: null } }] });
+  await assert.rejects(admin.readImportMatches('session', ['pony'], signal));
 });

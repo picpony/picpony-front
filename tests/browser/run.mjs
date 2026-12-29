@@ -177,11 +177,13 @@ const overrides = {
 function fixture(raw, method = 'GET') {
   const url = new URL(raw);
   if (url.pathname.startsWith('/api/v1/json')) {
-    // Reserved synthetic single-image reads for detailAccess.py; never injected into a feed.
+    // Reserved synthetic single-image reads for detail and dictionary tests; never injected into a feed.
     if (url.pathname === '/api/v1/json/images/2000000001')
       return json({ image: { ...image(2000000001), tags: ['explicit'] } });
     if (url.pathname === '/api/v1/json/images/2000000002')
       return json({ image: { ...image(2000000002), tags: ['suggestive'] } });
+    if (url.pathname === '/api/v1/json/images/2000000003')
+      return json({ image: { ...image(2000000003), tags: ['safe', 'pony', 'oc:pony', 'artist:pony'] } });
     url.hostname = 'trixiebooru.org';
   } else if (isPicponyApi(url)) {
     const op = opOf(method, url.href);

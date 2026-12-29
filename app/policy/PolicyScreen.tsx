@@ -213,7 +213,8 @@ function AgreementPolicy({ onOpen }: { onOpen: (tab: PolicyKey) => void }) {
         <P>1.1 本站是面向《我的小马驹》（My Little Pony）同人社区的中文镜像站点。</P>
         <P>
           1.2 本站的图片、标签库与基础评论数据均通过公共 API 来源于海外平台（Derpibooru /
-          Trixiebooru）。本站仅提供本地化展示、中英标签词库、搜索增强与云端收藏服务，不直接托管原站高清图片文件。
+          Trixiebooru）。本站仅提供本地化展示、中英标签词库、搜索增强与云端收藏服务，不直接托管 Derpibooru
+          高清图片文件。
         </P>
         <P>1.3 本站为非营利性质的同人交流平台。</P>
         <H2>2. 账号注册、API 凭证与安全</H2>
@@ -276,7 +277,7 @@ function AgreementPolicy({ onOpen }: { onOpen: (tab: PolicyKey) => void }) {
           。
         </P>
         <P>5.2 本站展示的画作、图片及相关衍生内容的著作权归原作者及原发布平台所有，本站不主张任何所有权。</P>
-        <P>5.3 如需转载或商用本站展示的作品，请前往原站（Derpibooru）查阅原作者的许可声明，本站无权代为授权。</P>
+        <P>5.3 如需转载或商用本站展示的作品，请前往 Derpibooru 查阅原作者的许可声明，本站无权代为授权。</P>
         <P>
           5.4 桌面小马功能的动画引擎为 Browser Ponies（Mathias Panzenböck，MIT
           许可证，许可声明随代码保留）；角色素材来源于 Desktop Ponies 社区项目（GitHub 仓库：
@@ -285,11 +286,12 @@ function AgreementPolicy({ onOpen }: { onOpen: (tab: PolicyKey) => void }) {
         </P>
         <H2>6. 免责声明</H2>
         <P>
-          6.1 <strong>数据来源免责：</strong>本站展示的原站内容由 Derpibooru API
-          提供，无法对全部外部数据进行实时事前审查。如发现违规或侵权内容，请通过「举报」功能反馈，管理团队将在核实后于本站内屏蔽处理；原站数据源内容本身的责任由原平台与发布者承担。
+          6.1 <strong>数据来源免责：</strong>本站展示的 Derpibooru 内容由 Derpibooru API
+          提供，无法对全部外部数据进行实时事前审查。如发现违规或侵权内容，请通过「举报」功能反馈，管理团队将在核实后于本站内屏蔽处理；Derpibooru
+          数据源内容本身的责任由原平台与发布者承担。
         </P>
         <P>
-          6.2 <strong>服务可用性免责：</strong>因网络波动、不可抗力、跨境链路状况或原站 API
+          6.2 <strong>服务可用性免责：</strong>因网络波动、不可抗力、跨境链路状况或 Derpibooru API
           限流、熔断与规则调整导致的服务中断、加载失败或功能异常，本站不承担违约或赔偿责任。
         </P>
         <P>
@@ -343,7 +345,7 @@ function PrivacyPolicy() {
           </li>
           <li>
             <strong>用户互动数据：</strong>使用收藏、评论、论坛、标签反馈或上传功能时，图片
-            ID、文本内容、标签及媒体文件将被提交至本站后台或 Derpibooru 原站；所有评论与反馈在存储前均经过自动 HTML
+            ID、文本内容、标签及媒体文件将被提交至本站后台或 Derpibooru；所有评论与反馈在存储前均经过自动 HTML
             净化处理。
           </li>
           <li>
@@ -374,27 +376,28 @@ function PrivacyPolicy() {
         <P>运行过程中涉及与以下外部或第三方服务的数据交互：</P>
         <UL>
           <li>
-            <strong>Derpibooru / Trixiebooru：</strong>图库图片、标签和评论来自原站。根据线路设置，浏览器通过直连、
-            PicPony 中转或管理员指定的第三方服务获取图库数据。
+            <strong>Derpibooru / Trixiebooru：</strong>图库图片、标签和评论来自
+            Derpibooru。根据线路设置，浏览器通过直连、 PicPony 中转或管理员指定的第三方服务获取图库数据。
           </li>
           <li>
             <strong>图库 API 中转：</strong>中转服务可接收请求携带的 Derpibooru API
             Key。仅当管理员允许时，第三方线路才会收到该密钥。第三方线路禁传密钥时，个人收藏和过滤器导入通过 PicPony
-            中转。图片发布先将文件上传至本站，再通过 PicPony 中转提交给原站。
+            中转。图片发布先将文件上传至本站，再通过 PicPony 中转提交给 Derpibooru。
           </li>
           <li>
             <strong>媒体加速：</strong>通过 {MEDIA_METHOD_LABELS.worker}（derpicdn.muyni.dpdns.org）或本站
             {MEDIA_METHOD_LABELS.relay}
             {TAIWAN_MEDIA_ORIGIN && `、${MEDIA_METHOD_LABELS.taiwan}（${new URL(TAIWAN_MEDIA_ORIGIN).host}）`}
-            获取公开大图、高清视频和原图，不转发登录凭据。加速失败时直连原站（derpicdn.net）。
+            获取公开大图、高清视频和原图，不转发登录凭据。加速失败时直连 Derpibooru（derpicdn.net）。
             本站中转不缓存媒体，各线路按月分别统计上下行总流量。
           </li>
           <li>
-            <strong>并行加载：</strong>默认开启。开启后，查看或下载符合条件的大原图时，浏览器从原站和选定的加速线路
-            分段读取同一文件；未启用媒体加速时，两路均直连原站。参与传输的服务会接收你的 IP 地址和请求路径。
+            <strong>并行加载：</strong>默认开启。开启后，查看或下载符合条件的大原图时，浏览器从 Derpibooru
+            和选定的加速线路 分段读取同一文件；未启用媒体加速时，两路均直连 Derpibooru。参与传输的服务会接收你的 IP
+            地址和请求路径。
           </li>
           <li>
-            <strong>媒体线路测速：</strong>仅在你点击测速后，浏览器才会通过原站直连、
+            <strong>媒体线路测速：</strong>仅在你点击测速后，浏览器才会通过 Derpibooru 直连、
             {MEDIA_METHODS.map((method) => MEDIA_METHOD_LABELS[method]).join('、')}
             依次下载同一张公开样图。各线路会接收 IP 地址和请求路径，不会收到登录凭据。 连接详情可显示协议、IP
             版本和接入节点，不显示你的 IP 地址。
@@ -449,7 +452,7 @@ function Faq() {
     },
     {
       q: '为什么我的作品会出现在这里？',
-      a: 'PicPony 是 Derpibooru（Trixiebooru）的中文镜像站点，两站共享同一套公共图库。图片出现通常是因为原站社区用户将其收录至 Derpibooru 并添加了标签与原始来源链接。',
+      a: 'PicPony 是 Derpibooru（Trixiebooru）的中文镜像站点，两站共享同一套公共图库。图片出现通常是因为 Derpibooru 社区用户将其收录至 Derpibooru 并添加了标签与原始来源链接。',
     },
     {
       q: '如何获取 API Key？',
@@ -467,11 +470,11 @@ function Faq() {
     },
     {
       q: '搜索框支持中文还是英文标签？',
-      a: '搜索框既支持输入中文描述进行语义搜索，也支持使用英文标签与高级语法精确检索。原站底层数据以英文标签分类，本站内置了中英标签词库并持续扩充译名，点击标签上的「词库百科」即可查看解释。如需参与词库补充，可加入官方交流群（QQ 群：1074070030）。',
+      a: '搜索框既支持输入中文描述进行语义搜索，也支持使用英文标签与高级语法精确检索。Derpibooru 底层数据以英文标签分类，本站内置了中英标签词库并持续扩充译名，点击标签上的「词库百科」即可查看解释。如需参与词库补充，可加入官方交流群（QQ 群：1074070030）。',
     },
     {
       q: '通过本站上传的作品会提交到哪里？',
-      a: '绑定 API Key 后，发布的图片会先上传至本站，再由 PicPony 中转将图片地址、标签和描述提交至 Derpibooru（Trixiebooru）。请遵守原站上传规范与版权要求，勿上传未经授权或与 MLP 无关的作品。',
+      a: '绑定 API Key 后，发布的图片会先上传至本站，再由 PicPony 中转将图片地址、标签和描述提交至 Derpibooru（Trixiebooru）。请遵守 Derpibooru 上传规范与版权要求，勿上传未经授权或与 MLP 无关的作品。',
     },
     {
       q: '图片加载很慢怎么办？',
@@ -479,15 +482,15 @@ function Faq() {
     },
     {
       q: '如何举报违规内容？',
-      a: '本站无法直接删除原站数据。如发现违规图片或评论，请点击详情页中的「举报」按钮，管理团队核实后将在本站内屏蔽处理；如需原站处置，请前往 Derpibooru（Trixiebooru）提交举报。',
+      a: '本站无法直接删除 Derpibooru 数据。如发现违规图片或评论，请点击详情页中的「举报」按钮，管理团队核实后将在本站内屏蔽处理；如需 Derpibooru 处置，请前往 Derpibooru（Trixiebooru）提交举报。',
     },
     {
       q: '如何删除已上传的图片？',
-      a: '根据 Derpibooru（Trixiebooru）的规则，普通上传者通常无法直接删图，仅经认证的原作者可申请下架。如图片带有对应画师标签（artist:），可使用已认证该标签的 Derpibooru 账号前往原站申请下架。',
+      a: '根据 Derpibooru（Trixiebooru）的规则，普通上传者通常无法直接删图，仅经认证的原作者可申请下架。如图片带有对应画师标签（artist:），可使用已认证该标签的 Derpibooru 账号前往 Derpibooru 申请下架。',
     },
     {
       q: '如何认证画师标签？',
-      a: '登录 Derpibooru（trixiebooru.org）账号后，按原站画师认证流程提交本人作品主页与身份验证即可。',
+      a: '登录 Derpibooru（trixiebooru.org）账号后，按 Derpibooru 画师认证流程提交本人作品主页与身份验证即可。',
     },
     {
       q: '我是原作者，作品未经允许被上传了怎么办？',

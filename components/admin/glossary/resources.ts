@@ -32,6 +32,12 @@ export interface DictionaryArgs {
   sort: string;
   category: string;
   untranslated: boolean;
+  wiki_overlap?: boolean;
+  exclude_artist?: boolean;
+  exclude_oc?: boolean;
+  advanced?: boolean;
+  exact?: boolean;
+  target?: string;
 }
 
 export interface DictionaryPage {
@@ -43,20 +49,43 @@ export interface DictionaryPage {
 export const dictionaryPage = defineResource<DictionaryArgs, DictionaryPage>({
   name: 'admin-dictionary',
   key: (args) =>
-    [args.token, args.page, args.limit, args.keyword, args.sort, args.category, args.untranslated ? 1 : 0].join('\n'),
+    [
+      args.token,
+      args.page,
+      args.limit,
+      args.keyword,
+      args.sort,
+      args.category,
+      args.untranslated ? 1 : 0,
+      !!args.wiki_overlap,
+      !!args.exclude_artist,
+      !!args.exclude_oc,
+      args.advanced,
+      args.exact,
+      args.target,
+    ].join('\n'),
   ttl: 60_000,
   maxEntries: 8,
   fetch: async (args, signal) => {
     signedIn(args.token);
+    if (args.target) {
+      const tag = await adminApi.getExactDictionaryTag(args.token, args.target, signal);
+      return { tags: tag ? [tag] : [], total: tag ? 1 : 0, stats: null };
+    }
     const data = await getDictionary(
       args.token,
       {
         page: args.page,
         limit: args.limit,
         keyword: args.keyword,
+        advanced: args.advanced,
+        exact: args.exact,
         sort: args.sort,
         category: args.category,
         untranslated: args.untranslated ? 1 : 0,
+        wiki_overlap: args.wiki_overlap,
+        exclude_artist: args.exclude_artist,
+        exclude_oc: args.exclude_oc,
       },
       signal,
     );
@@ -70,14 +99,42 @@ export const dictionaryPage = defineResource<DictionaryArgs, DictionaryPage>({
   },
 });
 
-export const duplicateTags = defineResource<string, GlossaryTag[]>({
-  name: 'admin-dictionary-duplicates',
-  key: (token) => token,
-  ttl: 60_000,
+export const importMatches = defineResource<
+  { token: string; names: string[]; session: string },
+  adminApi.ImportMatch[]
+>({
+  name: 'admin-dictionary-import-preview',
+  key: ({ token, names, session }) => JSON.stringify([token, names, session]),
+  ttl: 60000,
   maxEntries: 2,
-  fetch: async (token, signal) => {
+  fetch: ({ token, names }, signal) => {
     signedIn(token);
-    return (await getDictionaryDuplicates(token, signal)).tags;
+    return adminApi.readImportMatches(token, names, signal);
+  },
+});
+
+export const wikiMatch = defineResource<{ token: string; en: string }, adminApi.WikiEntry | null>({
+  name: 'admin-glossary-wiki-match',
+  key: ({ token, en }) => JSON.stringify([token, en]),
+  ttl: 15000,
+  maxEntries: 8,
+  fetch: ({ token, en }, signal) => {
+    signedIn(token);
+    return adminApi.getMatchingWikiEntry(token, en, signal);
+  },
+});
+
+export const duplicateTags = defineResource<
+  { token: string; mode: 'en' | 'cn'; page: number; limit: number },
+  { tags: GlossaryTag[]; total_matches: number; total_groups: number }
+>({
+  name: 'admin-dictionary-duplicates',
+  key: ({ token, mode, page, limit }) => [token, mode, page, limit].join('\n'),
+  ttl: 60000,
+  maxEntries: 4,
+  fetch: async ({ token, mode, page, limit }, signal) => {
+    signedIn(token);
+    return getDictionaryDuplicates(token, mode, page, limit, signal);
   },
 });
 
@@ -100,6 +157,7 @@ export type FeedbackStatus = 'pending' | 'processed' | 'rejected';
 export type Feedback = adminApi.TagFeedbackRow;
 
 export interface FeedbackPage {
+  counts: adminApi.FeedbackCounts;
   rows: Feedback[];
   /** The cursor of the next page (`next_cursor`), `null` on the last one. */
   next: number | null;
@@ -107,10 +165,7 @@ export interface FeedbackPage {
 
 export const FEEDBACK_PAGE_SIZE = 40;
 
-/**
- * One cursor page of the feedback queue: the backend answers `before` → `next_cursor` and never
- * how many pages or rows there are, so neither the pager nor the filter chips can show a total.
- */
+/** The counts cover the whole queue, independent of the cursor and filter. */
 export const tagFeedback = defineResource<
   { token: string; status: FeedbackStatus | 'all'; before?: number; keyword: string },
   FeedbackPage
@@ -131,12 +186,12 @@ export const tagFeedback = defineResource<
       },
       signal,
     );
-    return { rows: data.feedback, next: data.next };
+    return { rows: data.feedback, next: data.next, counts: data.counts };
   },
 });
 
 /**
- * Derpibooru's tag search, for the create dialog's suggestions and the 搜原站标签 dialog. On the
+ * Derpibooru's tag search, for the create dialog's suggestions and the 搜索 Derpibooru 标签 dialog. On the
  * Derpibooru lane, keyed by the query: a new query moves the reader off the old key, which
  * abandons a first read nobody is waiting for (R9-031 — eleven requests for 12 typed characters,
  * then five 429s).
@@ -148,4 +203,28 @@ export const derpiTagSearch = defineResource<{ query: string }, DerpiTagRow[]>({
   ttl: 5 * 60_000,
   maxEntries: 16,
   fetch: async ({ query }, signal) => (await searchDerpiTags(query, signal)).tags,
+});
+
+export const batchRecords = defineResource<
+  { token: string; page: number },
+  { batches: adminApi.BatchRecord[]; total: number }
+>({
+  name: 'admin-dictionary-batches',
+  key: ({ token, page }) => token + '\n' + page,
+  maxEntries: 4,
+  ttl: 30000,
+  fetch: ({ token, page }, signal) => {
+    signedIn(token);
+    return adminApi.getBatchPage(token, page, signal);
+  },
+});
+export const batchDetail = defineResource<{ token: string; id: string }, { rows: adminApi.ReviewRow[] }>({
+  name: 'admin-dictionary-batch-detail',
+  key: ({ token, id }) => token + '\n' + id,
+  maxEntries: 3,
+  ttl: 15000,
+  fetch: ({ token, id }, signal) => {
+    signedIn(token);
+    return adminApi.getBatchDetail(token, id, signal);
+  },
 });

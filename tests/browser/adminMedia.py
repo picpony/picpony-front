@@ -158,7 +158,7 @@ def exercise(browser, base, upstream, width, scheme, motion):
             assert len(writes) == 1
             tw_used.fill("6.5")
             patch = save("全站使用台湾中转", "台湾中转每月额度改为 6.25 GB", "将台湾中转本月已用从 5 GB 校准为 6.5 GB",
-                         "台湾中转额度已用完，将直连原站")
+                         "台湾中转额度已用完，将直连 Derpibooru")
             assert patch["method"] == "taiwan" and "usage" not in patch and "limitBytes" not in patch
             assert patch["taiwan"] == {"untilMs": 1814371200000, "version": 9, "limitBytes": 6_250_000_000,
                                        "usage": {"from": 5_000_000_000, "to": 6_500_000_000}}

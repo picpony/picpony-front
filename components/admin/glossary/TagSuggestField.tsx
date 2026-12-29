@@ -90,7 +90,7 @@ export default function TagSuggestField({
         autoCorrect="off"
         autoCapitalize="none"
         spellCheck={false}
-        helper="输入两个以上字母后显示原站的标签建议"
+        helper="输入两个以上字母后显示 Derpibooru 的标签建议"
         {...box.inputProps}
         onChange={handleChange}
         onBlur={() => setOpen(false)}
@@ -103,7 +103,7 @@ export default function TagSuggestField({
         maxHeight={288}
         estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
         {...box.listboxProps}
-        aria-label="原站标签建议"
+        aria-label="Derpibooru 标签建议"
       >
         {options.map((tag, index) => (
           <div key={tag.name} {...box.getOptionProps(index)} className={cn(ROW.className, box.optionClassName(index))}>

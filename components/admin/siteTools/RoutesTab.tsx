@@ -132,7 +132,7 @@ function RoutesTab({ token }: AdminPanelProps) {
                 <AdminNote>
                   {data.currentUrl ? `当前使用的第三方地址：${data.currentUrl}。` : ''}
                   {data.previousPolicy
-                    ? `原站恢复后将切回「${POLICY_LABELS[data.previousPolicy] ?? data.previousPolicy}」。`
+                    ? `Derpibooru 恢复后将切回「${POLICY_LABELS[data.previousPolicy] ?? data.previousPolicy}」。`
                     : ''}
                 </AdminNote>
               )}

@@ -298,6 +298,7 @@ test('tag translation cache persists negative misses with TTL without poisoning 
   await tags.loadTagTranslations(['offline']);
   assert.equal(calls, 4, 'later visits can retry a failed request');
   assert.equal(tags.tagTranslationKey('species:PONY'), 'pony');
+  assert.deepEqual(['oc:Pony', 'artist:Pony', 'Pony'].map(tags.tagTranslationKey), ['oc:pony', 'artist:pony', 'pony']);
 });
 
 test('chip removal follows committed keyboard deletes, not pointer clicks or a stale focus', async () => {
