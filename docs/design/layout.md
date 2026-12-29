@@ -59,6 +59,18 @@ Keep the section title and refresh control together. Additional actions wrap as 
 
 Search filters and blocking groups use container queries. Messages need 42 rem for an 18 rem contact pane and a 24 rem conversation. Below that width, use a full-height [content dialog](primitives.md#overlays-and-history) beside the scroller. Measure the column, not the viewport; retain the contact-collapse preference across resizing.
 
+### Settings
+
+Keep the [addressable tabs](../transitions.md#tab-state-and-history) in order. Each section uses its heading as its accessible name. `SettingsPair` puts two related controls side by side from 42 rem of page content width; narrower columns stack them in DOM order. Keep the current control in focus when the column changes.
+
+Peer settings follow the [grouped shape](surfaces.md#shape): use a 2 dp gap and 4 dp corners at each seam, with 16 dp corners at the outer ends. A disclosure counts as one row. Its `surface-container-low` heading inherits the bottom corners when closed and flattens against the continuous `surface-container` body when open. Use the `list` category’s `defaultEffects` spring for the heading and responsive pair corners. Do not divide the children with lines or gaps, even in two columns.
+
+- `偏好`: keep content filters, sort orders, favourites and notifications ahead of loading controls. Show the effective API policy in the same row as the switch, or in its place when forced. Group the two manual tests under diagnostics.
+- `账户`: put identity and profile actions before account security and bindings. A missing birthday or email links directly to the corresponding account action, with focus, without opening an editor. Keep the assistant section addressable.
+- `个性化`: put system following and the resolved scheme beside the palette. Keep motion controls and the layout preview directly accessible. Describe [sync scope](../data-requests.md#settings-synchronization) once per section.
+
+Use `SettingsDetails` for per-view quality, profile visibility and touch controls. The button describes the live values and opens a single [Collapse](primitives.md#lists-grids-and-presence). The panel stays mounted and is inert while closed. Opening it must not change settings or perform a read. Verify keyboard and touch interaction with `node tests/browser/run.mjs --design` after building.
+
 ### Image detail
 
 The `左右分栏` setting under `个性化` in `/settings` sets `html[data-detail-layout='split']`. The split grid activates at a 56 rem detail frame. A direct `/pic/[id]` load cancels the page gutters at 53 rem to create the same frame and closes the divider above the footer. Narrower frames use the stacked layout. Both layouts share one scroll container and DOM order.

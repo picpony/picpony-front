@@ -301,13 +301,17 @@ function ConversationScreen({
     returnFocus: () => document.querySelector<HTMLElement>(`[data-contact-id="${contact.id}"]`),
   });
 
-  const pose = useRef<{ opacity: string; transform: string } | null>(null);
+  const pose = useRef<{ opacity: string; transform: string; background?: string } | null>(null);
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
     const tier = motionTier('overlay');
-    const distance = tier === 'reduced' ? TRAVEL_PX.small : TRAVEL_PX.standard;
-    const hidden = { opacity: '0', transform: `translateY(${distance}px)` };
+    const slide = tier === 'standard';
+    // Push into the thread from the trailing edge. Keep both text surfaces opaque;
+    // only the short, reduced-motion handoff needs a crossfade.
+    const hidden = slide
+      ? { opacity: '1', transform: 'translateX(100%)' }
+      : { opacity: '0', transform: `translateX(${TRAVEL_PX.small}px)` };
     const from = pose.current ?? hidden;
     const target = open ? { opacity: '1', transform: 'none' } : hidden;
     Object.assign(panel.style, target);
@@ -317,16 +321,31 @@ function ConversationScreen({
     }
     const arrival = open ? surfaceArrival('slow', 'overlay') : null;
     const leave = surfaceDeparture('default', 'overlay');
-    const fade = panel.animate([{ opacity: from.opacity }, { opacity: target.opacity }], arrival?.effects ?? leave);
-    const rise = panel.animate(
-      [{ transform: from.transform }, { transform: target.transform }],
-      arrival?.spatial ?? leave,
+    const travel = arrival?.spatial ?? leave;
+    const fade = slide
+      ? null
+      : panel.animate([{ opacity: from.opacity }, { opacity: target.opacity }], arrival?.effects ?? leave);
+    const move = panel.animate([{ transform: from.transform }, { transform: target.transform }], travel);
+    const main = slide ? getAppScroller() : null;
+    // Nudge the actual list, not a snapshot. The same clock brings the contact back
+    // to the exact tap position, even when Back interrupts the opening leg.
+    const depth = main?.animate(
+      [
+        { transform: pose.current?.background ?? 'none' },
+        { transform: open ? `translateX(-${TRAVEL_PX.standard}px)` : 'none' },
+      ],
+      { ...travel, fill: 'both' },
     );
     return () => {
       const painted = getComputedStyle(panel);
-      pose.current = { opacity: painted.opacity, transform: painted.transform };
-      fade.cancel();
-      rise.cancel();
+      pose.current = {
+        opacity: painted.opacity,
+        transform: painted.transform,
+        background: main ? getComputedStyle(main).transform : undefined,
+      };
+      fade?.cancel();
+      move.cancel();
+      depth?.cancel();
     };
   }, [open, host]);
   if (!host) return null;
@@ -341,7 +360,7 @@ function ConversationScreen({
         aria-label={`与 ${contact.username} 的私信`}
         tabIndex={-1}
         onClickCapture={onClickCapture}
-        className="absolute inset-0 z-detail-overlay flex flex-col bg-surface focus-visible:outline-hidden"
+        className="edge-skirt-r absolute inset-0 z-detail-overlay flex flex-col bg-surface focus-visible:outline-hidden"
       >
         <Conversation
           token={token}

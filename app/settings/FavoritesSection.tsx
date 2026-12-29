@@ -14,6 +14,7 @@ import { useExitAnimation } from '@/lib/overlay';
 import { SPRING_MS } from '@/lib/spring';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import { FolderChoiceDialog } from '@/components/favorites/FolderDialogs';
+import { SettingsPair } from './SettingsGroup';
 import { RowButton, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 
 /**
@@ -49,21 +50,23 @@ function AccountFavorites({ token }: { token: string }) {
 
   return (
     <SettingsSection title="收藏" icon={<MdStar size={ICON.control} />}>
-      <SwitchRow
-        label="一键收藏"
-        description="开启后点击收藏将直接存入默认收藏夹"
-        checked={oneTap}
-        onChange={(on) => changeSyncedSetting('defaultFaveToMain', on)}
-      />
-      <SettingsRow
-        label="默认收藏夹"
-        supporting={`「${resolved.name}」`}
-        action={
-          <RowButton label="选择默认收藏夹" icon={<EditGlyph />} onClick={() => setChoosing(true)} collapse={false}>
-            选择
-          </RowButton>
-        }
-      />
+      <SettingsPair>
+        <SwitchRow
+          label="一键收藏"
+          description="开启后点击收藏将直接存入默认收藏夹"
+          checked={oneTap}
+          onChange={(on) => changeSyncedSetting('defaultFaveToMain', on)}
+        />
+        <SettingsRow
+          label="默认收藏夹"
+          supporting={`「${resolved.name}」`}
+          action={
+            <RowButton label="选择默认收藏夹" icon={<EditGlyph />} onClick={() => setChoosing(true)} collapse={false}>
+              选择
+            </RowButton>
+          }
+        />
+      </SettingsPair>
       <SwitchRow
         label="显示隐私空间"
         checked={showPrivacy}

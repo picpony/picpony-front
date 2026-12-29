@@ -85,7 +85,7 @@ def check_menu(page, field, *, above=None):
         const shaded = shell.boxShadow === "none" && cast.boxShadow !== "none" && head.boxShadow === cast.boxShadow &&
             head.opacity === cast.opacity && Number(cast.opacity) > 0 && Number(cast.opacity) < 1 &&
             head.pointerEvents === "none" && paint.pointerEvents === "none" &&
-            head.clipPath !== "none" && paint.clipPath !== "none" &&
+            head.clipPath !== "none" && paint.clipPath !== "none" && shell.backgroundImage !== "none" &&
             head.transform === "none" && cast.transform === "none" && cast.borderRadius === frame.borderRadius &&
             Math.abs(parseFloat(up ? head.bottom : head.top) + a.height) < 0.5 &&
             ["Left", "Right"].every(edge => radius(head, far, edge) === radius(control, far, edge) &&
@@ -728,6 +728,68 @@ def exercise(browser, base, upstream, width, scheme, motion):
         ctx.close()
 
 
+def check_motion_joints(browser, base, upstream):
+    """A matching DOM rect alone misses compositor rounding on the last row of pixels."""
+    from io import BytesIO
+    from PIL import Image, ImageChops
+
+    scale = 1.25
+    ctx = create_context(browser, base, route_handler=GalleryFixtures(base, upstream).proxy, width=1366, height=844,
+                         scheme="dark", motion="standard", device_scale_factor=scale, entrance_motion="off")
+    try:
+        page = ctx.new_page()
+        page.set_default_timeout(10000)
+        page.goto(base + "/settings?tab=personalise", wait_until="networkidle")
+        page.evaluate("document.fonts.ready")
+        for label, above in [("动画效果", False), ("动画速度", True), ("入场动画", False)]:
+            trigger = page.get_by_role("combobox", name=label, exact=True)
+            expect(trigger).to_be_enabled()
+            trigger.evaluate("""async (el, above) => {
+                const frame = () => new Promise(requestAnimationFrame);
+                const main = el.closest('main');
+                main.scrollTop += el.getBoundingClientRect().top - (above ? innerHeight - 112 : 260);
+                await frame(); await frame();
+                el.click();
+                await frame();
+            }""", above)
+            menu = page.get_by_role("listbox", name=label, exact=True)
+            expect(menu).to_have_attribute("data-list-position", "above" if above else "below")
+            moving = trigger.evaluate_handle("""el => {
+                const list = document.getElementById(el.getAttribute('aria-controls'));
+                const runs = [...list.getAnimations({subtree:true}), ...el.getAnimations()].filter(a =>
+                    Number.isFinite(a.effect.getComputedTiming().endTime));
+                runs.forEach(a => a.pause());
+                return runs;
+            }""")
+            box = trigger.bounding_box()
+            edge = box["y"] if above else box["y"] + box["height"]
+            # Align the screenshot to device pixels: otherwise the screenshot crop can jitter too.
+            x = int((box["x"] + box["width"] / 2) // 4) * 4
+            y = round(edge / 4) * 4
+            clip = dict(x=x - 8, y=y - 4, width=16, height=8)
+            first = None
+            # Sample both sides of the joint after the plate is opaque, including its rebound.
+            for ratio in (0.13, 0.20, 0.32, 0.40, 0.48, 0.72, 0.85):
+                moving.evaluate("""(runs, t) => {
+                    for (const a of runs) a.currentTime = a.effect.getComputedTiming().endTime * t;
+                }""", ratio)
+                frame = Image.open(BytesIO(page.screenshot(clip=clip))).convert("RGB")
+                middle = round((edge - clip["y"]) * scale)
+                frame = frame.crop((0, middle - 2, frame.width, middle + 2))
+                if first is None:
+                    first = frame
+                    assert len(frame.getcolors()) >= 2, (label, "missing field or list surface")
+                diff = ImageChops.difference(frame, first).getextrema()
+                assert max(hi for _, hi in diff) <= 2, (label, above, ratio, diff)
+            moving.evaluate("runs => runs.forEach(a => a.finish())")
+            moving.dispose()
+            trigger.evaluate("el => el.click()")
+            expect(page.locator("[data-list-position]")).to_have_count(0)
+        print("PASS: motion settings picker seams stay still during reveal and rebound", flush=True)
+    finally:
+        ctx.close()
+
+
 def check_settings_pickers(browser, base, upstream):
     # A hue extracted from a picture need not land on a 15-degree rail stop.
     spec = "#237a94/272"
@@ -784,6 +846,7 @@ def check_settings_pickers(browser, base, upstream):
 if __name__ == "__main__":
     origin, fixtures, _ = parse_runner_args()
     with sync_playwright() as pw, launch_browser(pw) as browser:
+        check_motion_joints(browser, origin, fixtures)
         check_settings_pickers(browser, origin, fixtures)
         exercise(browser, origin, fixtures, 1366, "light", "standard")
         exercise(browser, origin, fixtures, 640, "dark", "standard")

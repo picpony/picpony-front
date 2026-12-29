@@ -166,6 +166,37 @@ def run(origin):
             assert stops() == [-1, -1, 0], stops()
             ok('tabs-roving-stop')
 
+            # A press only primes a switch: the outgoing tab still owns the foreground until play.
+            phases = page.evaluate(
+                """async()=>{
+                  const main = document.createElement('main');
+                  main.className = 'app-scroller';
+                  main.innerHTML = `<div data-page-plane><div><div data-tab-panel>
+                    <div data-tab-pane data-tab-pane-active><div data-page-loading></div></div>
+                    <div data-tab-pane inert><div data-page-loading></div></div>
+                  </div></div></div><div><footer></footer></div>`;
+                  const panel = main.querySelector('[data-tab-panel]');
+                  const [current, next] = panel.children;
+                  const {bindPageEnd, isPageLoading} = window.pageLoading;
+                  const stop = bindPageEnd(main.querySelector('footer'));
+                  const phases = [isPageLoading()];
+                  const sample = async (prime, leaving) => {
+                    panel.toggleAttribute('data-tab-primed', prime);
+                    current.toggleAttribute('data-tab-pane-leaving', leaving);
+                    next.toggleAttribute('data-tab-pane-entering', leaving);
+                    await Promise.resolve();
+                    phases.push(isPageLoading());
+                  };
+                  await sample(true, true);
+                  await sample(false, false);
+                  await sample(false, true);
+                  stop();
+                  return phases;
+                }"""
+            )
+            assert phases == [True, True, True, False], phases
+            ok('tabs-primed-loading')
+
             # A batch costs a bounded number of layout/style passes, independent of the number removed.
             def metrics():
                 return {item['name']: item['value'] for item in cdp.send('Performance.getMetrics')['metrics']}
@@ -238,8 +269,32 @@ def run(origin):
             assert page.locator('#batch-list > li').count() == 32
             ok('presence-batch-interrupt-restore')
 
+            # A quick filter switch can reuse the actual DOM node before its old fade completes.
+            for tier in ('standard', 'reduced'):
+                reused = page.evaluate(
+                    """tier=>{
+                      window.__tier=tier;
+                      const row=document.getElementById('batch-row-0');
+                      window.batch.remove(1);
+                      const leaving=row.inert && row.style.position==='absolute' && row.getAnimations().length>0;
+                      const own=row.animate({outlineOffset:['0px','1px']},1000);
+                      window.batch.replace();
+                      const button=document.getElementById('batch-control-0');
+                      button.focus({preventScroll:true});
+                      const remaining=row.getAnimations();
+                      own.cancel();
+                      return {leaving,same:row===button.parentElement,focus:document.activeElement===button,
+                        position:row.style.position,pointer:row.style.pointerEvents,
+                        grouped:row.classList.contains('m3-row'),onlyOwn:remaining.length===1 && remaining[0]===own};
+                    }""",
+                    tier,
+                )
+                assert reused == {'leaving': True, 'same': True, 'focus': True, 'position': '',
+                                  'pointer': '', 'grouped': True, 'onlyOwn': True}, (tier, reused)
+            ok('presence-reset-interrupted-exit')
+
             # An update in a concealed, retained pane must not lay out its descendants or animate them.
-            page.evaluate('()=>{window.batch.reset();}')
+            page.evaluate("()=>{window.__tier='standard';window.batch.reset();}")
             page.wait_for_timeout(300)
             hidden = page.evaluate(
                 """()=>{

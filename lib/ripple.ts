@@ -112,7 +112,10 @@ export function spawnRipple(host: HTMLElement, x?: number, y?: number, bounds?: 
   /* Read and freeze the wave's ink from the already-styled host *before* mutating the DOM so
      pointerdown never forces a synchronous write-then-read style recalculation on the new span. */
   const hostStyle = window.getComputedStyle(host);
-  const resolvedColor = hostStyle.getPropertyValue('--ripple-color').trim() || hostStyle.color;
+  const ink = hostStyle.getPropertyValue('--ripple-color').trim();
+  // A custom property keeps the currentColor keyword. Resolve it before selection
+  // changes a categorical chip’s foreground underneath a still-spreading wave.
+  const resolvedColor = !ink || ink.toLowerCase() === 'currentcolor' ? hostStyle.color : ink;
 
   /* Centred on the host from the start; a single unified `transform` translates from the contact
      point while scaling up on the same easing curve, so the wave never slips off the pointer. */

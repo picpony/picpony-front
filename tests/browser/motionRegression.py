@@ -295,10 +295,15 @@ def check_page_end(page, base, tier, check):
         const paint = getComputedStyle(footer);
         const row = s.querySelector('[data-tab-pane=notification][data-tab-pane-active]');
         const rect = footer.getBoundingClientRect(), view = s.getBoundingClientRect();
+        const leaving = s.querySelector('[data-tab-sizing] > [data-tab-pane-leaving]');
+        const panel = leaving?.parentElement;
+        const masked = panel?.style.maskImage || panel?.style.webkitMaskImage;
+        const maskCut = masked ? Math.min(rect.top, view.bottom, leaving.getBoundingClientRect().bottom)
+          - panel.getBoundingClientRect().bottom : 0;
         const snapshot = document.querySelector('[data-route-crossfade-layer] > *');
         // In scroll coordinates, so a real wheel tick does not count as a layout jump.
         const edge = Math.round(Math.min(view.height, rect.top - view.top + s.scrollTop));
-        frames.push({height: s.scrollHeight, scroll: s.scrollTop, active: !!row, edge,
+        frames.push({height: s.scrollHeight, scroll: s.scrollTop, active: !!row, edge, maskCut,
           moving: !!s.querySelector('[data-tab-pane-leaving]'), visible: rect.top < view.bottom - 1,
           pending: !!row?.querySelector('[data-page-loading]'), shown: paint.visibility === 'visible',
           solid: paint.opacity === '1' && getComputedStyle(footer.parentElement).opacity === '1',
@@ -356,6 +361,10 @@ def check_page_end(page, base, tier, check):
     page.wait_for_function('window.endProbe.at(-1).scroll === 0')
 
     # Visit both warm directions. The footer must start with the strip, not when it lands.
+    # Reproduce the subpixel DOMRect / layout discrepancy of a fractional phone scale
+    # without relying on an engine-specific device scale flag.
+    plane = main.locator('[data-page-plane]')
+    plane.evaluate("el => el.style.transform = 'scaleX(0.99999)'")
     for label, sign in [('公告', 1), ('系统', -1)]:
         mark = page.evaluate('window.endProbe.length - 1')
         page.get_by_role('tab', name=label, exact=True).tap()
@@ -367,6 +376,7 @@ def check_page_end(page, base, tier, check):
         check(tier, f'{label} footer travels with the strip without jumping or doubling back',
               sign * (y[-1] - y[0]) > 10 and all(sign * (b - a) >= -1 for a, b in zip(y, y[1:]))
               and (len(between) >= 2 if tier.startswith('standard/') else not between), y)
+    plane.evaluate("el => el.style.transform = ''")
 
     main.locator('footer a[href="/policy"]').click()
     page.wait_for_url(base + '/policy')
@@ -392,6 +402,8 @@ def check_page_end(page, base, tier, check):
             page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
             run = page.evaluate('i => window.endProbe.slice(i)', mark)
             edges = [f['edge'] for f in run]
+            cut = max(f['maskCut'] for f in run)
+            check(tier, 'the horizontal fade covers all departing rows above the footer', cut <= 1, cut)
             check(tier, 'desktop footer follows both visible tab heights',
                   all(f['visible'] for f in run) and sign * (edges[-1] - edges[0]) > 10
                   and len(set(edges)) >= 4

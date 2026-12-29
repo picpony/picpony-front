@@ -53,6 +53,12 @@ export const LS_KEYS = {
   searchSort: 'picpony_default_search_sort',
   /** /search's recent queries, newest first. */
   searchHistory: 'trixie_search_history',
+  tagGroupOrder: 'picpony_tag_group_order',
+  searchGroupIds: 'picpony_search_group_ids',
+  searchQuickTags: 'picpony_search_quick_tags',
+  searchQuickLayout: 'picpony_search_quick_layout',
+  guestQuickTags: 'picpony_guest_quick_tags',
+  guestQuickLayout: 'picpony_guest_quick_layout',
   /** Banner announcements the visitor dismissed, as `id:revision` entries. */
   bannerAnnouncementsDismissed: 'picpony_banner_announcements_dismissed',
   /** The last /perf run's report (`lib/perf/report.ts`), so the page shows it again. */

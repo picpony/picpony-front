@@ -543,9 +543,13 @@ test('custom foregrounds meet text contrast in both schemes and harmonies withou
       assert.equal(harmony.dark.primary, dark);
       for (const scheme of ['light', 'dark']) {
         const roles = harmony[scheme];
+        const loading = rule.hctOf(roles['app-bar-loading']).tone;
+        const shift = Math.abs(loading - rule.hctOf(roles.primary).tone);
+        assert.ok(Math.abs(shift - 6) < 0.5, `${seed} ${scheme} loading fill shifted by ${shift} tones`);
         for (const [ink, fill] of [
           ['on-primary', 'primary'],
           ['on-primary-variant', 'primary'],
+          ['on-primary-variant', 'app-bar-loading'],
           ['primary-ink', 'surface'],
           ['primary-ink', 'surface-container-highest'],
           ['primary-ink', 'secondary-container'],

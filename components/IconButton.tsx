@@ -241,10 +241,9 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
    */
   selected?: boolean;
   /**
-   * Which container pair the selected state takes. `secondary` is every selection in the app;
-   * `tertiary` is the theme's accent, for the few toggles that are one of its accent moments —
-   * a favourite or a like that is on. Under 单色 the two are one colour, so a call site needs no
-   * branch for it. The focus ring is the same in both.
+   * Use `secondary` for ordinary selections. Personal marks (likes, favourites and tag groups
+   * pinned to search) use the `tertiary` accent. The palette handles 单色; the focus ring is
+   * the same for both.
    */
   selectedTone?: IconButtonSelectedTone;
   /**
@@ -347,7 +346,7 @@ export function iconButtonClasses({
           VARIANTS[variant],
           !isDisabled && VARIANT_HOVER[variant],
           /* Unselected selectable toggles anticipate their destination container hue (`tertiary`
-             for favourites/likes, `secondary-ink` for secondary-container toggles); plain neutral
+             for personal marks, `secondary-ink` for secondary-container toggles); plain neutral
              standard/outlined actions have no coloured state and keep the default grey wave. */
           (variant === 'standard' || variant === 'outlined') &&
             canSelect &&

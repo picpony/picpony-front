@@ -1,6 +1,6 @@
 'use client';
 
-import { DetailLayoutSection, ModeAndMotionSection, PaletteSection } from './AppearanceSection';
+import { DetailLayoutSection, MotionSection, PaletteSection } from './AppearanceSection';
 import MascotSettings from '@/components/mascot/MascotSettings';
 import PoniesSettings from '@/components/desktopPonies/PoniesSettings';
 
@@ -13,8 +13,8 @@ export default function PersonalisePane({ signedIn }: { signedIn: boolean }) {
   return (
     <div>
       <PaletteSection signedIn={signedIn} />
+      <MotionSection signedIn={signedIn} />
       <DetailLayoutSection signedIn={signedIn} />
-      <ModeAndMotionSection />
       <MascotSettings />
       <PoniesSettings />
     </div>

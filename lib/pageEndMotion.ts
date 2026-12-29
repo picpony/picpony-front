@@ -70,7 +70,11 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
   const pin = () => {
     end.style.translate = top > view ? `0 ${view - top}px` : '';
   };
-  const place = (nextHeight: number, nextWidth: number) => {
+  const place = () => {
+    // Read layout pixels on both paths. At fractional phone scales the DOMRect and
+    // ResizeObserver box differ by a subpixel, cancelling a fresh spring as a resize.
+    const nextHeight = plane.offsetHeight;
+    const nextWidth = plane.offsetWidth;
     const resized = width !== nextWidth || view !== scroller.clientHeight;
     const previous = top;
     const next = nextHeight - scroller.scrollTop;
@@ -114,10 +118,7 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
     else if (motion && (previous >= view || top >= view)) stop();
     if (layer?.childElementCount) crop();
   };
-  const size = new ResizeObserver(([entry]) => {
-    const box = entry.borderBoxSize[0];
-    place(box.blockSize, box.inlineSize);
-  });
+  const size = new ResizeObserver(place);
   size.observe(plane, { box: 'border-box' });
   scroller.addEventListener('scroll', onScroll, { passive: true });
 
@@ -136,8 +137,7 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
       // Turn the pose at the commit, before the next hit test or route snapshot. The
       // observer alone runs later than frame callbacks and handles subsequent reflow.
       if (!height || heroOwnsScreen() || scroller.hasAttribute('data-sidebar-resizing')) return;
-      const box = plane.getBoundingClientRect();
-      place(box.height, box.width);
+      place();
     },
     disconnect() {
       scroller.removeEventListener('scroll', onScroll);

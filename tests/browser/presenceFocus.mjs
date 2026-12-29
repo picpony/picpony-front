@@ -12,6 +12,7 @@ const virtual = {
   '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:0.7,default:1,slow:1.4};exports.motionTier=()=>window.__tier||'standard';exports.scaledMs=x=>window.__tier==='off'?0:x;`,
   '@/lib/hooks': `exports.useMediaQuery=()=>false;`,
   '@/lib/motionLazy': `exports.TabPanesMotion=()=>null;`,
+  '@/lib/pageEndMotion': 'exports.trackPageEnd=()=>({height:0,commit(){},disconnect(){}});',
   './LoadingIndicator': 'exports.PageLoadingIndicator=()=>null;',
   './EmptyState': 'module.exports=()=>null;',
   './ErrorRetry': 'module.exports=()=>null;',
@@ -25,6 +26,8 @@ import DataTable from '@/components/DataTable';
 import PresenceList from '@/components/PresenceList';
 import PresenceBlock from '@/components/PresenceBlock';
 import Tabs from '@/components/Tabs';
+import {bindPageEnd, isPageLoading} from '@/lib/pageLoadingHold';
+window.pageLoading={bindPageEnd,isPageLoading};
 const START = ['a','b','c'];
 const BATCH = Array.from({length:32},(_,index)=>String(index));
 function Row({id, busy}){
@@ -66,11 +69,13 @@ function Fixture(){
 }
 function BatchFixture(){
   const [rows,setRows]=useState(BATCH);
+  const [filter,setFilter]=useState(0);
   const [shown,setShown]=useState(true);
   const list=useRef(null);
   window.batch={
     remove:(count)=>flushSync(()=>setRows(BATCH.slice(count))),
     reset:()=>flushSync(()=>{setRows(BATCH);setShown(true);}),
+    replace:()=>flushSync(()=>{setFilter(key=>key+1);setRows(BATCH);}),
     restore:()=>flushSync(()=>setRows(BATCH)),
     show:(value)=>flushSync(()=>setShown(value)),
     claim:(ids)=>list.current.claimFocus(ids),
@@ -78,7 +83,7 @@ function BatchFixture(){
   return <section data-page-content>
     <div data-tab-panel>
       <div id="batch-pane" data-tab-pane="batch" data-tab-pane-active={shown?'':undefined}>
-        <PresenceList ref={list} items={rows} getKey={(id)=>id}>
+        <PresenceList ref={list} resetKey={filter} items={rows} getKey={(id)=>id}>
           {(entries,ref)=><ul id="batch-list" ref={ref}>{entries.map(({item,key})=>
             <li key={key} id={'batch-row-'+item} data-presence-key={key} className="m3-row batch-row">
               <button id={'batch-control-'+item}>{item}</button>

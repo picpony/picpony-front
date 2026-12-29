@@ -169,6 +169,22 @@ The toolbar stays between the query and results in all states. In advanced searc
 
 A blank numeric filter is unset. Normalize full-width digits and a typographic minus. A lone minus may remain during editing; show the error on blur. Block invalid drafts rather than silently dropping an invalid condition. Clearing also resets the comparison operator. Applied chips share one scrolling row and enter or leave with `Collapse`. Show the total beside the row only when it overflows. Fade clipped chips individually. Their remove actions wait until the label is visible; keyboard focus reveals the entire chip.
 
+Show shortcuts on the search start screen. On text and image results, start with just the `快捷标签` disclosure in the search field. Use its tag icon alone in a compact column. Reserve no space for the closed panel and defer its group and dictionary reads until first open. Keep the current folder and draft when folding. A new committed search starts folded; editing the draft does not submit or change the view.
+
+The panel follows the field by default. Its menu can move it above the field without remounting either part. In `全部`, show pinned groups and single tags in their saved mixed order. Measure three actual flex lines, keeping overflow inert until expanded. Use standard filter chips. Show all chips that fit. When checking several linked items would push the pressed chip past line three, fit the checks inside the existing insets of the affected row. Keep the 4 dp focus gutter inside the moving clip. Collapsing a long list brings a hidden panel heading back into view.
+
+Use one management action: `添加` for an empty collection, `编辑` otherwise, and `完成` while editing. In browse mode the checked state follows the search draft. Mouse picks keep the caret and focus ring in the search field through press and release. Keyboard picks leave focus on the chip. In edit mode select, file, reorder, remove and restore both kinds of shortcut together. A pinned group is one filter chip with a bookmark and a secondary container. Removing it unpins it, not its source group. Plain search terms can be saved directly.
+
+Keep the folder strip on one line. When it overflows, wheel and touch input stay within the whole row, even at the ends. Without overflow the page scrolls normally. Ellipsize a lone long folder beside `全部`. Measure other labels at their intrinsic width before deciding whether to show arrows. Keep the arrow buttons circular with external touch targets. Omit the empty `未分组` filter and fall back to `全部` when it disappears.
+
+`GroupOrderHandle` captures the grip alone. Press again to close its ordering menu before dragging. The compact touch grip is 28 dp wide with a 16 dp glyph and a 48 dp vertical target. Keep the whole item inside the list while reordering. Keep the grab point fixed until the item meets the boundary. Use the pointer, not the clamped chip, to target the strip. Fade its text over folder names and restore the strip offset after a cancelled drop. Use a tonal highlight and the natural insertion gap, not outlines. Keep the returning chip above the actions until it lands.
+
+On `/tag-groups`, drag vertically to preview the new order. Neighbours make room as the grip crosses a row. Keep the 2 dp seams and round the exposed ends in visual order. Save only on release inside the list. Escape, interrupted capture and release outside the list restore the original order. The grip menu offers the same moves without dragging.
+
+Drop directly on a folder or `未分组` to file a shortcut without changing views. Hold for 450 ms to preview a folder without writing. Hover another folder to switch previews, or the starting tab to return. Pan the strip while the pointer rests on an arrow. Dropping inside a preview commits membership and visible order together and keeps the destination open. Escape, interrupted capture or release outside valid targets restores the source. The batch menu offers the same destinations without dragging.
+
+Filling a group updates the native input immediately. Under standard feedback, animate only the new terms with staggered `fastSpatial` and `fastEffects` tracks. An edit must cancel the preview. Reduced feedback uses a single fade; off skips the preview.
+
 `SemanticLine` keeps one row height across pending, tags and fallback states. Use its sentence shimmer and `SwapContent`, not a fabricated progress percentage. Query parsing rules belong to [Data requests](../data-requests.md#search-queries).
 
 ## Cards, badges and avatars

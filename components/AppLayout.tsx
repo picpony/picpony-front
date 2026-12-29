@@ -27,6 +27,7 @@ import Logo from './Logo';
 import Avatar from './Avatar';
 import { CountBadge } from './Badge';
 import DevBanner from './DevBanner';
+import AppBarProgress from './AppBarProgress';
 import OfflineBanner from './OfflineBanner';
 import BannerAnnouncementBar from './BannerAnnouncementBar';
 import CompanionHost from './mascot/CompanionHost';
@@ -1139,6 +1140,7 @@ export default function AppLayout({
             inert={chromeInert || undefined}
             className="relative box-content flex h-16 shrink-0 select-none items-center bg-primary text-on-primary-variant [--touch-floor:48px] pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(6.5rem,env(safe-area-inset-left))] sm:pr-[max(6.5rem,env(safe-area-inset-right))]"
           >
+            <AppBarProgress pathname={pathname} search={liveSearch} covered={detailCovers} />
             <span
               aria-hidden="true"
               className="seasonal-bar pointer-events-none absolute inset-x-0 bottom-0 h-16 overflow-hidden"

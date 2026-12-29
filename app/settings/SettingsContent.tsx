@@ -26,6 +26,7 @@ import {
   landingTab,
   readSettingsSection,
   replaceSettingsAddress,
+  requestSettingsSection,
   settingsTabs,
   subscribeSettingsSection,
   type SettingsTab,
@@ -106,7 +107,7 @@ function SettingsScreen({ initialSemantic }: { initialSemantic: SemanticSearchCo
   }, [shown, tabParam, requested]);
   useEffect(() => dropQueuedSettingsAddress, []);
 
-  /* The AI panel's settings button asks for 「彩彩 AI」 to be in view. The pane's own reads land
+  /* Bring an account prerequisite action or the assistant section into view. The pane's own reads land
      after the screen does — the section mounts on one, the rows above it on another — so the
      placement repeats while the page is still growing, and ends when the reader takes the
      scroller. Bounded by the same wait the shell gives a returning page. */
@@ -118,11 +119,16 @@ function SettingsScreen({ initialSemantic }: { initialSemantic: SemanticSearchCo
     if (!scroller || !page) return;
     const deadline = performance.now() + SECTION_SETTLE_MS;
     let timer = 0;
+    let focused = false;
     const place = () => {
       const anchor = document.getElementById(sectionRequest);
       /* Not mounted yet, or in a pane that is not on screen: the next size change answers both. */
-      if (!anchor || !anchor.getBoundingClientRect().height) return;
+      if (!anchor || anchor.closest('[inert]') || !anchor.getBoundingClientRect().height) return;
       scrollAppToElement(anchor, { align: 'comfortable', smooth: false });
+      if (!focused && anchor instanceof HTMLButtonElement && !anchor.disabled) {
+        anchor.focus({ preventScroll: true });
+        focused = true;
+      }
     };
     const stop = () => {
       observer.disconnect();
@@ -132,6 +138,7 @@ function SettingsScreen({ initialSemantic }: { initialSemantic: SemanticSearchCo
       clearSettingsSection();
       scroller.removeEventListener('wheel', stop);
       scroller.removeEventListener('pointerdown', stop);
+      document.removeEventListener('keydown', stop);
     };
     const observer = new ResizeObserver(() => {
       if (performance.now() > deadline) {
@@ -145,6 +152,7 @@ function SettingsScreen({ initialSemantic }: { initialSemantic: SemanticSearchCo
     timer = window.setTimeout(stop, SECTION_SETTLE_MS);
     scroller.addEventListener('wheel', stop, { passive: true });
     scroller.addEventListener('pointerdown', stop, { passive: true });
+    document.addEventListener('keydown', stop);
     return stop;
   }, [sectionRequest]);
 
@@ -191,7 +199,13 @@ function SettingsScreen({ initialSemantic }: { initialSemantic: SemanticSearchCo
           showing placeholders marks itself loading, which the lean stands down for. */}
       <TabPanes value={shown} lean>
         <TabPane value="preferences">
-          <PreferencesPane onOpenAccount={() => select('account')} semanticAvailable={semantic.availability === 'on'} />
+          <PreferencesPane
+            onOpenAccount={(action) => {
+              select('account');
+              requestSettingsSection(action);
+            }}
+            semanticAvailable={semantic.availability === 'on'}
+          />
         </TabPane>
         {settingsTabs(signedIn).some((item) => item.value === 'account') && (
           <TabPane value="account">

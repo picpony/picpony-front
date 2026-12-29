@@ -35,6 +35,7 @@ import EmailDialog, { type EmailStep } from './EmailDialog';
 import PasswordDialog from './PasswordDialog';
 import ProfileDialog, { profileOf } from './ProfileDialog';
 import UsernameDialog from './UsernameDialog';
+import { SettingsDetails, SettingsPair } from './SettingsGroup';
 import { RowButton, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 import { emailVerified, pendingEmailChange, saveAccountFields, text, useAccount, type Account } from './useAccount';
 import AssistantSettings from '@/components/assistant/AssistantSettings';
@@ -266,6 +267,14 @@ function AccountSections({ account }: { account: Account }) {
   const showPosts = useSyncedSetting('showPosts');
   const showComments = useSyncedSetting('showComments');
   const hideIpLocation = useSyncedSetting('hideIpLocation');
+  const visibleOnProfile = [
+    showUploads && '上传',
+    showFaves && '公开收藏夹',
+    showPosts && '帖子',
+    showComments && '评论',
+  ]
+    .filter(Boolean)
+    .join('、');
 
   const placeholder = <Skeleton aria-hidden="true" className="mt-1 h-3.5 w-32 rounded-xs" />;
   const unreadable = '无法读取';
@@ -284,114 +293,113 @@ function AccountSections({ account }: { account: Account }) {
       )}
 
       <SettingsSection title="个人主页" icon={<MdPerson size={ICON.control} />}>
-        <SettingsRow
-          label="头像"
-          wrap="sm"
-          supporting="JPG、PNG 或 WebP，不超过 5 MB（裁剪后保存为静态图片）"
-          leading={
-            <div className="relative shrink-0">
-              <Avatar size={56} src={avatar} name={username} />
-              {uploading === 'avatar' && (
-                <div className="bg-media-plate text-on-media absolute inset-0 flex items-center justify-center rounded-full">
-                  <Spinner tone="inherit" />
-                </div>
-              )}
-            </div>
-          }
-          action={
-            <RowButton
-              label="更换头像"
-              icon={<MdPhotoCamera />}
-              onClick={() => avatarInput.current?.click()}
-              loading={uploading === 'avatar'}
-              collapse={false}
-            >
-              更换
-            </RowButton>
-          }
-        />
-        <SettingsRow
-          label="主页横幅"
-          supporting="宽高比 4:1，不超过 10 MB"
-          wrap="sm"
-          leading={
-            <div className="bg-surface-container-high text-on-surface-variant relative grid aspect-[4/1] w-28 shrink-0 place-items-center overflow-hidden rounded-sm @sm/row:w-32">
-              {!banner && <MdImage size={ICON.control} aria-hidden="true" />}
-              {banner && (
-                /* The picture covers the plate only when it is its own layer: a grid child would
+        <SettingsPair>
+          <SettingsRow
+            label="用户名"
+            supporting={unknown('username') ? placeholder : username || unreadable}
+            action={
+              <RowButton
+                label="修改用户名"
+                icon={<EditGlyph />}
+                onClick={() => show('username')}
+                disabled={!username}
+                collapse={false}
+              >
+                修改
+              </RowButton>
+            }
+          />
+          <SettingsRow
+            label="个人资料"
+            supporting={
+              unknown('bio') ? (
+                placeholder
+              ) : (
+                <span className="line-clamp-1">{profile.bio || '简介、性别、生日与种族'}</span>
+              )
+            }
+            action={
+              <RowButton
+                id="settings-profile"
+                label="编辑个人资料"
+                icon={<EditGlyph />}
+                onClick={() => show('profile')}
+                collapse={false}
+              >
+                编辑
+              </RowButton>
+            }
+          />
+        </SettingsPair>
+        <SettingsPair>
+          <SettingsRow
+            label="头像"
+            supporting="JPG、PNG 或 WebP，限 5 MB，保存为静态图"
+            leading={
+              <div className="relative shrink-0">
+                <Avatar size={56} src={avatar} name={username} />
+                {uploading === 'avatar' && (
+                  <div className="bg-media-plate text-on-media absolute inset-0 flex items-center justify-center rounded-full">
+                    <Spinner tone="inherit" />
+                  </div>
+                )}
+              </div>
+            }
+            action={
+              <RowButton
+                label="更换头像"
+                icon={<MdPhotoCamera />}
+                onClick={() => avatarInput.current?.click()}
+                loading={uploading === 'avatar'}
+                collapse={false}
+              >
+                更换
+              </RowButton>
+            }
+          />
+          <SettingsRow
+            label="主页横幅"
+            supporting="4:1，限 10 MB"
+            leading={
+              <div className="bg-surface-container-high text-on-surface-variant relative grid aspect-[4/1] w-20 shrink-0 place-items-center overflow-hidden rounded-sm @xs/row:w-24 @sm/row:w-32">
+                {!banner && <MdImage size={ICON.control} aria-hidden="true" />}
+                {banner && (
+                  /* The picture covers the plate only when it is its own layer: a grid child would
                    take a second row and leave the placeholder glyph above it. */
-                <div className="absolute inset-0">
-                  <FadeInImage
-                    key={banner}
-                    src={getAssetUrl(banner)}
-                    alt="主页横幅"
-                    fill
-                    sizes={MEDIA_SIZES.accountPreview}
-                    className="object-cover"
-                  />
-                </div>
-              )}
-              {uploading === 'banner' && (
-                <div className="bg-media-plate text-on-media absolute inset-0 flex items-center justify-center">
-                  <Spinner tone="inherit" />
-                </div>
-              )}
-            </div>
-          }
-          action={
-            <RowButton
-              label="更换横幅"
-              icon={<MdImage />}
-              onClick={() => bannerInput.current?.click()}
-              loading={uploading === 'banner'}
-              collapse={false}
-            >
-              更换
-            </RowButton>
-          }
-        />
-        <SettingsRow
-          label="用户名"
-          supporting={unknown('username') ? placeholder : username || unreadable}
-          action={
-            <RowButton
-              label="修改用户名"
-              icon={<EditGlyph />}
-              onClick={() => show('username')}
-              disabled={!username}
-              collapse={false}
-            >
-              修改
-            </RowButton>
-          }
-        />
-        <SettingsRow
-          label="个人资料"
-          supporting={
-            unknown('bio') ? (
-              placeholder
-            ) : (
-              <span className="line-clamp-1">{profile.bio || '简介、性别、生日与种族'}</span>
-            )
-          }
-          action={
-            <RowButton label="编辑个人资料" icon={<EditGlyph />} onClick={() => show('profile')} collapse={false}>
-              编辑
-            </RowButton>
-          }
-        />
+                  <div className="absolute inset-0">
+                    <FadeInImage
+                      key={banner}
+                      src={getAssetUrl(banner)}
+                      alt="主页横幅"
+                      fill
+                      sizes={MEDIA_SIZES.accountPreview}
+                      className="object-cover"
+                    />
+                  </div>
+                )}
+                {uploading === 'banner' && (
+                  <div className="bg-media-plate text-on-media absolute inset-0 flex items-center justify-center">
+                    <Spinner tone="inherit" />
+                  </div>
+                )}
+              </div>
+            }
+            action={
+              <RowButton
+                label="更换横幅"
+                icon={<MdImage />}
+                onClick={() => bannerInput.current?.click()}
+                loading={uploading === 'banner'}
+                collapse={false}
+              >
+                更换
+              </RowButton>
+            }
+          />
+        </SettingsPair>
       </SettingsSection>
 
-      <SettingsSection title="账户安全" icon={<MdLock size={ICON.control} />}>
-        <SettingsRow
-          label="密码"
-          supporting="修改后需要重新登录"
-          action={
-            <RowButton label="修改密码" icon={<EditGlyph />} onClick={() => show('password')} collapse={false}>
-              修改
-            </RowButton>
-          }
-        />
+      <SettingsSection title="账户安全与绑定" icon={<MdLock size={ICON.control} />}>
         <SettingsRow
           label="邮箱"
           wrap={emailChange ? 'md' : undefined}
@@ -424,6 +432,7 @@ function AccountSections({ account }: { account: Account }) {
                 </RowButton>
               )}
               <RowButton
+                id="settings-email"
                 ref={emailAction}
                 label={email ? '更换邮箱' : '绑定邮箱'}
                 icon={<EditGlyph />}
@@ -439,11 +448,17 @@ function AccountSections({ account }: { account: Account }) {
             </>
           }
         />
-      </SettingsSection>
-
-      <SettingsSection title="Derpibooru 账号" icon={<MdLink size={ICON.control} />}>
         <SettingsRow
-          label="API Key"
+          label="密码"
+          supporting="修改后需要重新登录"
+          action={
+            <RowButton label="修改密码" icon={<EditGlyph />} onClick={() => show('password')} collapse={false}>
+              修改
+            </RowButton>
+          }
+        />
+        <SettingsRow
+          label="Derpibooru API Key"
           wrap={bound ? 'lg' : undefined}
           badge={
             bound ? (
@@ -520,19 +535,29 @@ function AccountSections({ account }: { account: Account }) {
       </SettingsSection>
 
       <SettingsSection title="隐私" icon={<MdShield size={ICON.control} />}>
-        <SwitchRow label="公开我的上传" checked={showUploads} onChange={(v) => changeSyncedSetting('showUploads', v)} />
-        <SwitchRow
-          label="公开我的收藏"
-          description="仅在开启后于个人主页显示公开收藏夹"
-          checked={showFaves}
-          onChange={(v) => changeSyncedSetting('showFaves', v)}
-        />
-        <SwitchRow label="公开我的帖子" checked={showPosts} onChange={(v) => changeSyncedSetting('showPosts', v)} />
-        <SwitchRow
-          label="公开我的评论"
-          checked={showComments}
-          onChange={(v) => changeSyncedSetting('showComments', v)}
-        />
+        <SettingsDetails label="个人主页公开内容" summary={visibleOnProfile || '上传、收藏、帖子和评论均不展示'}>
+          <SettingsPair>
+            <SwitchRow
+              label="公开我的上传"
+              checked={showUploads}
+              onChange={(v) => changeSyncedSetting('showUploads', v)}
+            />
+            <SwitchRow
+              label="公开我的收藏"
+              description="仅在开启后于个人主页显示公开收藏夹"
+              checked={showFaves}
+              onChange={(v) => changeSyncedSetting('showFaves', v)}
+            />
+          </SettingsPair>
+          <SettingsPair>
+            <SwitchRow label="公开我的帖子" checked={showPosts} onChange={(v) => changeSyncedSetting('showPosts', v)} />
+            <SwitchRow
+              label="公开我的评论"
+              checked={showComments}
+              onChange={(v) => changeSyncedSetting('showComments', v)}
+            />
+          </SettingsPair>
+        </SettingsDetails>
         <SwitchRow
           label="隐藏 IP 属地"
           checked={hideIpLocation}

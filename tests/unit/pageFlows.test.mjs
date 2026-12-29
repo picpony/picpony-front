@@ -387,6 +387,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   await searchHooks.effects();
   tree = renderSearch();
   assert.equal(reads.feed.sortField, 'random', 'random reaches the request explicitly');
+  assert.equal(byType(tree, './SearchField:default').props.resultKey, `q:${reads.feed.query}`);
   assert.equal(reads.feed.page, 2);
   assert.equal(reads.feed.sortDir, 'asc');
   url = new URL('https://example.test/search?q=fluttershy&sort=width&dir=desc&page=4');
@@ -602,8 +603,12 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     'shared ?tags links honour explicit tags without calling semanticQuery when off',
   );
   assert.equal(reads.feed.query, 'rain, umbrella');
+  assert.equal(byType(tree, './SearchField:default').props.resultKey, 'q:在下雨天撑伞的小蝶');
+  url = new URL('https://example.test/search?image=abcd1234');
+  assert.equal(byType(renderSearch(), './SearchField:default').props.resultKey, 'image:abcd1234');
   url = new URL('https://example.test/search');
   tree = renderSearch();
+  assert.equal(byType(tree, './SearchField:default').props.resultKey, undefined, 'Back to the start screen');
   assert.equal(byType(tree, '@/components/EmptyState:default').props.description, '支持中英文标签');
   semanticSearchSetting = true;
   tree = renderSearch();
@@ -647,10 +652,16 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   const fieldHooks = harness();
   const fieldReads = [];
   const useCombobox = load('lib/useCombobox.ts', fieldHooks.dependencies);
+  const shortcutModel = createTsLoader({ overrides: { './searchQuery': searchQuery, './http': {} } });
   const { default: SearchField } = load(
     'app/search/SearchField.tsx',
     {
       ...fieldHooks.dependencies,
+      '@/lib/hooks': { useSession: () => ({ ready: true, token: null }) },
+      '@/lib/settingsSync': { useAccountSettingsReady: () => true },
+      './useQuickTags': { useQuickTags: () => ({ tags: ['sky'], folders: [], placement: 'below' }) },
+      './shortcutMotion': { useShortcutPlacement: () => null },
+      '@/lib/shortcutSelection': shortcutModel('lib/shortcutSelection.ts'),
       '@/lib/useCombobox': useCombobox,
       '@/lib/searchQuery': searchQuery,
       '@/lib/resource': {
@@ -686,6 +697,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     { window: windowMock, requestAnimationFrame: (callback) => setTimeout(callback, 0) },
   );
   let fieldValue = '';
+  let resultKey;
   const submitted = [];
   const Field = () =>
     SearchField({
@@ -696,6 +708,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       onSubmit: (text) => submitted.push(text),
       onRecentPick: () => {},
       onImageSearch: () => {},
+      resultKey,
       safeMode: true,
       placeholder: '搜索图片…',
     });
@@ -731,6 +744,31 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   input().props.onChange('');
   fieldHooks.render(Field);
   assert.equal(popover().props.open, false, 'late results cannot reopen a cleared combobox');
+  const shortcuts = () => byType(fieldHooks.render(Field), './SearchShortcuts:default').props;
+  shortcuts().onToggle('tag:sky', ['sky'], true);
+  assert.equal(input().props.value, 'sky');
+  assert.equal(shortcuts().selection.has(['sky']), true);
+  shortcuts().onToggle('tag:sky', ['sky'], true);
+  assert.equal(input().props.value, '');
+  assert.equal(keyword(), 'SKIP');
+  assert.deepEqual(submitted, ['pony, 碧琪'], 'shortcut picks do not submit a new search');
+
+  resultKey = 'q:night';
+  fieldValue = 'night';
+  const togglePanel = () => find(input().props.trailing, (node) => node.props.children === '快捷标签').props;
+  assert.equal(togglePanel()['aria-expanded'], false);
+  assert.equal(byType(fieldHooks.render(Field), './SearchShortcuts:default'), undefined, 'defer shortcut reads');
+  togglePanel().onClick();
+  assert.equal(shortcuts().selection.has(['night']), true);
+  shortcuts().onToggle('group:7', ['night', 'sky'], true);
+  togglePanel().onClick();
+  assert.equal(togglePanel()['aria-expanded'], false);
+  togglePanel().onClick();
+  shortcuts().onToggle('group:7', ['night', 'sky'], true);
+  assert.equal(input().props.value, 'night', 'a folded group still owns only what it inserted');
+  resultKey = 'image:abcd1234';
+  fieldHooks.render(Field);
+  assert.equal(togglePanel()['aria-expanded'], false, 'each new result starts folded');
   fieldHooks.dispose();
 
   /* A closed `Collapse` is inert, and the accessibility tree drops it with the tab order. */

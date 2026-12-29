@@ -1436,6 +1436,11 @@ def detail_slideshow(page, label):
 
     def select_size(current, target):
         tab.goto(BASE + '/settings', wait_until='networkidle')
+        quality = tab.get_by_role('button', name='图片与视频画质', exact=True)
+        expect(quality).to_have_attribute('aria-expanded', 'false')
+        expect(tab.get_by_role('combobox', name='幻灯片图片大小')).to_have_count(0)
+        quality.click()
+        expect(quality).to_have_attribute('aria-expanded', 'true')
         tab.get_by_role('combobox', name='幻灯片图片大小').click()
         choices = tab.get_by_role('listbox', name='幻灯片图片大小')
         expect(choices.get_by_role('option')).to_have_count(2)

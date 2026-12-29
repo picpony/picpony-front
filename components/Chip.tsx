@@ -14,6 +14,8 @@ interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'child
   tone?: ChipTone;
   /** `filter` chips show a leading check when selected and fill with the tone. */
   selected?: boolean;
+  /** Fit the check inside the existing label insets at a hard line limit. */
+  fitCheck?: boolean;
   icon?: ReactNode;
   /**
    * Renders a trailing dismiss button, which is what makes this an *input* chip.
@@ -114,6 +116,7 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
     variant = 'assist',
     tone = 'neutral',
     selected = false,
+    fitCheck = false,
     icon,
     onRemove,
     removeLabel,
@@ -131,6 +134,8 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
   // control — render it as text so it is neither a tab stop nor a "button".
   const isInteractive = Boolean(onClick) || variant === 'filter';
   const isFilter = variant === 'filter';
+  // 4 + 18 + 4 + 6 = 32 dp, the same space as the unselected 16 dp insets.
+  const fitted = isFilter && fitCheck && !onRemove;
   // Selection always has the same checked surface, regardless of the resting category hue.
   const colors = isFilter && selected ? undefined : categoryColors;
   const hasGlyph = isFilter || Boolean(icon);
@@ -158,6 +163,7 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
           aria-hidden="true"
           className={cn(
             'grid shrink-0 transition-[grid-template-columns] spring-fast-spatial',
+            fitted && 'absolute left-1',
             selected ? CHECK_SLOT.open : CHECK_SLOT.closed,
           )}
         >
@@ -165,7 +171,11 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
             className={cn('min-w-0 overflow-hidden transition-transform spring-fast-spatial', !selected && 'scale-80')}
           >
             <CheckGlyph
-              className={cn('mr-2 size-4.5 transition-opacity spring-fast-effects', !selected && 'opacity-0')}
+              className={cn(
+                'size-4.5 transition-opacity spring-fast-effects',
+                fitted ? 'mr-1' : 'mr-2',
+                !selected && 'opacity-0',
+              )}
             />
           </span>
         </span>
@@ -176,7 +186,15 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
           </span>
         )
       )}
-      <span className="truncate">{children}</span>
+      <span
+        className={cn(
+          'truncate',
+          fitted && 'transition-transform spring-fast-spatial',
+          fitted && selected && 'translate-x-2.5',
+        )}
+      >
+        {children}
+      </span>
     </>
   );
 
@@ -189,7 +207,7 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
     'inline-flex min-w-0 items-center self-stretch',
     isInteractive && onRemove ? 'rounded-l-sm rounded-r-xs pointer-coarse:min-w-12' : 'rounded-sm',
     isFilter
-      ? cn('transition-[padding] spring-fast-spatial', selected ? 'pl-2' : 'pl-4')
+      ? cn('transition-[padding] spring-fast-spatial', selected && !fitted ? 'pl-2' : 'pl-4')
       : hasGlyph
         ? LEAD.withGlyph
         : LEAD.bare,

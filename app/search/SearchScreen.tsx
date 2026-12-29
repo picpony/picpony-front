@@ -797,47 +797,49 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
           onSubmit={runQuery}
           onRecentPick={runQuery}
           onImageSearch={openImageSearch}
+          resultKey={location.query || location.image ? viewKey : undefined}
           safeMode={settings.contentFilter === 'safe'}
           placeholder="搜索图片…"
           inputRef={inputRef}
-        />
-        {location.sharedBy && !location.image && (
-          <div className="mt-2">
-            <SharedByNotice
-              name={location.sharedBy}
-              onDismiss={() => {
-                writeHistory(hrefFor({ sharedBy: null }), 'replace');
-                inputRef.current?.focus({ preventScroll: true });
-              }}
-            />
-          </div>
-        )}
-        {semanticState && (
-          <div className="mt-2">
-            <SemanticLine
-              state={semanticState}
-              onSearchOriginal={() => refine({ literal: true, tags: null })}
-              onUseTags={() => refine({ literal: false, tags: null })}
-              onToggleTag={toggleTag}
-              onRetry={() => parse.refresh()}
-            />
-          </div>
-        )}
-        {location.query && !location.image && (
-          <div className="mt-4">
-            <SearchToolbar
-              sortBy={sortBy}
-              sortDir={sortDir}
-              defaultSort={prefs.defaultSort}
-              canRank={queryHasRanking(rankingText)}
-              onSort={(sort) => refine({ sort })}
-              onDirection={(direction) => refine({ direction })}
-              onResetSort={() => refine({ sort: prefs.defaultSort, direction: 'desc' })}
-              filters={filters}
-              onApplyFilters={applyFilters}
-            />
-          </div>
-        )}
+        >
+          {location.sharedBy && !location.image && (
+            <div className="mt-2">
+              <SharedByNotice
+                name={location.sharedBy}
+                onDismiss={() => {
+                  writeHistory(hrefFor({ sharedBy: null }), 'replace');
+                  inputRef.current?.focus({ preventScroll: true });
+                }}
+              />
+            </div>
+          )}
+          {semanticState && (
+            <div className="mt-2">
+              <SemanticLine
+                state={semanticState}
+                onSearchOriginal={() => refine({ literal: true, tags: null })}
+                onUseTags={() => refine({ literal: false, tags: null })}
+                onToggleTag={toggleTag}
+                onRetry={() => parse.refresh()}
+              />
+            </div>
+          )}
+          {location.query && !location.image && (
+            <div className="mt-4">
+              <SearchToolbar
+                sortBy={sortBy}
+                sortDir={sortDir}
+                defaultSort={prefs.defaultSort}
+                canRank={queryHasRanking(rankingText)}
+                onSort={(sort) => refine({ sort })}
+                onDirection={(direction) => refine({ direction })}
+                onResetSort={() => refine({ sort: prefs.defaultSort, direction: 'desc' })}
+                filters={filters}
+                onApplyFilters={applyFilters}
+              />
+            </div>
+          )}
+        </SearchField>
       </div>
 
       {/* One tag searched: the dictionary's entry for it, full width above the feed. Keyed on
