@@ -38,7 +38,9 @@ Use HCT for M3 tonal palettes. The categorical `accent-*` scale remains in OKLCH
 
 Use [tagCategories](../../lib/tagCategories.ts) for the paired `accent-*` chip and badge colours and the matching suggestion dots. Resolve the original tag, never its translated label. Ratings and explicit namespaces take precedence over a dictionary match on the bare name. General and unknown tags keep the neutral surface. A selected filter chip uses the checked `chip-selected` pair instead of its resting category colour.
 
-Keep rating and artist colours stable. OC, character, species, origin, official content, fan content and error tags use separate hue pairs. `bun run colors` checks `ACCENT_HUES` against the Tailwind safelist, aliases and both CSS schemes. Each pair needs 4.5:1 text contrast. Containers and suggestion dots each require at least ΔE00 6 between colours.
+Keep rating and artist colours stable. OC, character, species, origin, official content, fan content and error tags use distinct low-chroma pairs. Vary lightness as well as hue to separate neighbouring colours, such as slate for characters and blue for artists.
+
+`bun run colors` checks `ACCENT_HUES` against the Tailwind safelist, aliases and both CSS schemes. Each pair needs 4.5:1 text contrast. Containers and suggestion dots each require at least ΔE00 6 between colours.
 
 ## Built-in themes and harmony
 

@@ -220,7 +220,7 @@ test('tag colours use the same hue for chip pairs and suggestion dots', () => {
   for (const [tag, category, hue] of [
     ['artist:safe', 'rating', 'blue'],
     ['oc:rainbow', 'character', 'iris'],
-    ['rainbow dash', 'character', 'rose'],
+    ['rainbow dash', 'character', 'slate'],
     ['SPECIES:pony', 'general', 'lime'],
     ['g4', 'origin', 'jade'],
     ['show', 'content_official', 'glacier'],
