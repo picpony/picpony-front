@@ -31,6 +31,7 @@ import {
   mediaControlPatch,
   relayFields,
   quotaFields,
+  lensPayload,
   textTranslationPayload,
   ratePayload,
   optionalCount,
@@ -522,12 +523,68 @@ export async function readStatistics(token: string, signal?: AbortSignal): Promi
 // ---- 文本翻译（Azure） -----------------------------------------------------------
 
 /** `GET /admin/text-translation`: the saved settings; the key only as `has_key` and its mask. */
+interface LensConfig {
+  translate_enabled: boolean;
+  endpoint: string;
+  timeout_ms: number;
+  cache_mib: number;
+  revision: number;
+  has_key: boolean;
+  key_readable: boolean;
+  api_key_masked: string;
+  cache_entries: number;
+  cache_bytes: number;
+}
+export async function readLens(token: string, signal?: AbortSignal) {
+  const d = await api<LensConfig>('GET', '/admin/translation', { token, signal, ...READ });
+  if (
+    !Number.isSafeInteger(d.revision) ||
+    !Number.isInteger(d.timeout_ms) ||
+    !Number.isInteger(d.cache_mib) ||
+    typeof d.translate_enabled !== 'boolean' ||
+    typeof d.endpoint !== 'string'
+  )
+    throw new ApiError('invalid', { message: '请先更新后端并完成 Lens 数据库迁移' });
+  return {
+    values: {
+      translate_enabled: d.translate_enabled,
+      timeout_ms: String(d.timeout_ms),
+      cache_mib: String(d.cache_mib),
+      revision: String(d.revision),
+      api_key: '',
+      clear_key: false,
+    } as Values,
+    endpoint: d.endpoint,
+    masked: d.api_key_masked,
+    hasKey: d.has_key,
+    readable: d.key_readable,
+    entries: d.cache_entries,
+    bytes: d.cache_bytes,
+  };
+}
+export const saveLens = (token: string, v: Values) =>
+  write<{ revision: number }>(token, 'PUT', '/admin/translation', lensPayload(v));
+export async function probeLens(token: string, real: boolean) {
+  const r = real
+    ? await adminWrite<{ ok: boolean; elapsed_ms: number; bytes: number }>('POST', '/admin/translation/test', {
+        token,
+        timeoutMs: 78000,
+      })
+    : await api<{ ok: boolean; elapsed_ms: number; bytes?: number }>('GET', '/admin/translation/health', {
+        token,
+        ...READ,
+      });
+  if (r.ok !== true || !Number.isFinite(r.elapsed_ms) || (real && !r.bytes)) throw new ApiError('invalid');
+  return r;
+}
 export interface TextTranslationConfig {
+  readable: boolean;
   values: Values;
   hasKey: boolean;
   masked: string;
 }
 interface WireTextTranslation {
+  key_readable?: boolean;
   enabled: boolean;
   endpoint: string;
   region: string;
@@ -538,6 +595,7 @@ interface WireTextTranslation {
 }
 function textTranslationOf(d: WireTextTranslation): TextTranslationConfig {
   return {
+    readable: d.key_readable !== false,
     values: {
       enabled: d.enabled,
       endpoint: d.endpoint,

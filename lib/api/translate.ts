@@ -5,15 +5,8 @@
  * - `POST /api/v1/translations {text}` → `{translation, detected_language, target_language,
  *   provider}`; the backend's Azure Translator. A 503 `TRANSLATION_NOT_CONFIGURED` means an
  *   administrator has not set it up; other failures carry the backend's own sentence.
- * - `POST /api/v1/translation/requests {image}` queues the picture with the translation nodes, or
- *   answers at once when it has been translated before; `GET …/requests?image=` reads the job.
- *   Both answer `{status, translated_url, error_message, queue_ahead}`, `status` being
- *   `pending` / `translating` / `completed` / `failed` (the read also `not_found`, with nothing
- *   else). The request is refused with 503 `IMAGE_TRANSLATION_DISABLED` when an administrator
- *   switched it off and `IMAGE_TRANSLATION_PROVIDER_UNAVAILABLE` when the configured line (Lens)
- *   is not migrated — neither is worth retrying, so both carry the backend's sentence as final.
- *   The `image` is the picture's raw full-size URL — the queue keys its cache on it, so every
- *   visitor must send the same string.
+ * - POST /translation/requests starts a Lens translation or returns a cached JPEG.
+ *   GET /translation/requests reads the same job; there is no extension queue.
  * - `GET /api/v1/translations/settings` carries `translate_enabled`; `false` hides the image
  *   translation (text translation was never behind the switch).
  */
@@ -55,74 +48,39 @@ export async function translateText(text: string, signal?: AbortSignal): Promise
   }
 }
 
-export type ImageTranslationState = 'pending' | 'translating' | 'completed' | 'failed';
-
+export type ImageTranslationState = 'translating' | 'completed' | 'failed';
 export interface ImageTranslationStatus {
   state: ImageTranslationState;
-  /** The translated picture, absolute (or same-origin `/api/v1/…`), once `completed`. */
   translatedUrl: string | null;
-  /** Jobs ahead of this one while `pending`; 0 when a node is about to take it. */
-  queueAhead: number;
-  /** The service's own sentence for a failed job. */
   message?: string;
 }
-
-/** `relay_admin::translation_request` / `translation_poll`; `not_found` carries only `status`. */
-type QueueAnswer =
-  | {
-      status: 'pending' | 'translating' | 'completed' | 'failed';
-      translated_url: string | null;
-      error_message: string | null;
-      queue_ahead: number;
-    }
-  | { status: 'not_found' };
-
-/** The two 503s that say the image translation cannot take work at all (switch off, line not migrated). */
+interface LensAnswer {
+  status: string;
+  translated_url?: string | null;
+  error_message?: string | null;
+}
 const UNAVAILABLE_CODES = new Set(['IMAGE_TRANSLATION_DISABLED', 'IMAGE_TRANSLATION_PROVIDER_UNAVAILABLE']);
-
-/** The finished file is served by the backend under `/api/v1/translation/files/…`: through the
-    same-origin proxy, like every other `/api/v1` read. */
-function pictureUrl(url: string): string {
-  if (/^(?:https?:|data:|blob:)/i.test(url)) return url;
-  return url.startsWith(`${API_V1}/`) ? url : '';
+function readStatus(data: LensAnswer): ImageTranslationStatus {
+  if (data.status === 'translating') return { state: 'translating', translatedUrl: null };
+  if (
+    data.status === 'completed' &&
+    typeof data.translated_url === 'string' &&
+    data.translated_url.startsWith(API_V1 + '/translation/files/') &&
+    /^[a-f0-9]{64}\.jpg$/.test(data.translated_url.slice((API_V1 + '/translation/files/').length))
+  )
+    return { state: 'completed', translatedUrl: data.translated_url };
+  return {
+    state: 'failed',
+    translatedUrl: null,
+    message:
+      data.status === 'not_found' ? '翻译任务已失效，请重新翻译' : data.error_message || '未收到有效译图，请稍后重试',
+  };
 }
 
-function readStatus(data: QueueAnswer): ImageTranslationStatus {
-  /* The queue no longer knows the picture (it keeps 2000 finished jobs): asking again re-queues it. */
-  if (data.status === 'not_found')
-    return {
-      state: 'failed',
-      translatedUrl: null,
-      queueAhead: 0,
-      message: '翻译任务已失效，请重新翻译',
-    };
-  const translatedUrl = data.translated_url ? pictureUrl(data.translated_url) : null;
-  const queueAhead = data.queue_ahead > 0 ? data.queue_ahead : 0;
-  switch (data.status) {
-    case 'completed':
-      /* A completed job without its file cannot be shown: keep waiting rather than show nothing. */
-      return translatedUrl
-        ? { state: 'completed', translatedUrl, queueAhead }
-        : { state: 'pending', translatedUrl, queueAhead };
-    case 'failed':
-      return {
-        state: 'failed',
-        translatedUrl,
-        queueAhead,
-        message: data.error_message ?? undefined,
-      };
-    case 'translating':
-      return { state: 'translating', translatedUrl, queueAhead };
-    default:
-      return { state: 'pending', translatedUrl, queueAhead };
-  }
-}
-
-/** Queue the picture (or read the finished translation of it). */
 export async function requestImageTranslation(imageUrl: string, signal?: AbortSignal) {
   try {
     return readStatus(
-      await api<QueueAnswer>('POST', '/translation/requests', {
+      await api<LensAnswer>('POST', '/translation/requests', {
         json: { image: imageUrl },
         cache: 'no-store',
         timeoutMs: 20_000,
@@ -145,10 +103,10 @@ export async function requestImageTranslation(imageUrl: string, signal?: AbortSi
   }
 }
 
-/** Read the queued job for the picture. */
+/** Read the Lens job for the picture. */
 export async function pollImageTranslation(imageUrl: string, signal?: AbortSignal) {
   return readStatus(
-    await api<QueueAnswer>('GET', '/translation/requests', {
+    await api<LensAnswer>('GET', '/translation/requests', {
       query: { image: imageUrl },
       cache: 'no-store',
       signal,

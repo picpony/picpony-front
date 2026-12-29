@@ -1263,7 +1263,7 @@ test('badge description delete shows progress on just that row, without spinning
   fx.hooks.dispose();
 });
 
-test('maintenance load failure replaces the switch skeleton without affecting the translation row', () => {
+test('maintenance failure shows retry only, with translation moved to its own panel', () => {
   const fx = fixture(
     'OtherTab',
     {},
@@ -1273,15 +1273,14 @@ test('maintenance load failure replaces the switch skeleton without affecting th
       modules: (deps) => ({
         '@/lib/resource': {
           ...deps['@/lib/resource'],
-          useResource: ({ name }) =>
-            name === 'admin-site-status' ? { error: new Error('失败') } : { data: { translate_enabled: true } },
+          useResource: ({ name }) => (name === 'admin-site-status' ? { error: new Error('失败') } : { data: {} }),
         },
       }),
     },
   );
   const settings = find(fx.render(), (node) => node.props?.['aria-label'] === '站点开关');
   assert.equal(byType(settings, 'ErrorRetry').props.title, '站点状态加载失败');
-  assert.equal(byType(settings, 'ToggleSwitch').props.checked, true);
+  assert.ok(!byType(settings, 'ToggleSwitch'));
   const maintenance = byType(settings, 'Card');
   assert.ok(!byType(maintenance, 'Skeleton'));
   fx.hooks.dispose();

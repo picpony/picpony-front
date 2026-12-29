@@ -149,8 +149,7 @@ function CookiePolicy() {
             性能与加速」中开启。管理员可为全站开启加速或指定线路，解除后恢复本设备的选择。
           </li>
           <li>
-            <strong>第三方翻译引擎：</strong>评论翻译通过第三方翻译接口（如 Lingva API 或 MyMemory API）完成，不使用追踪
-            Cookie。
+            <strong>翻译服务：</strong>由本站服务器转发翻译请求，不向翻译服务发送你的站点登录 Cookie。
           </li>
         </UL>
         <H2>5. 管理与清除</H2>
@@ -408,7 +407,9 @@ function PrivacyPolicy() {
           </li>
           <li>
             <strong>第三方翻译引擎：</strong>
-            点击评论区的「翻译」按钮时，评论原文会发送至第三方翻译接口（如 Lingva API 或 MyMemory API）以获取中文翻译。
+            使用文本翻译时，所选评论或说明文字会由本站发送至 Microsoft Azure
+            Translator。使用图片翻译时，若未命中缓存，本站将公开原图发送至 Google Lens
+            识别和翻译。译图可由本站缓存并供其他用户查看。
           </li>
         </UL>
         <H2>3. 数据存储与安全</H2>

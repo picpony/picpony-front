@@ -1009,7 +1009,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const translationBusy =
     checkingSwitchId === imageId ||
     imageTranslation.phase === 'requesting' ||
-    imageTranslation.phase === 'queued' ||
     imageTranslation.phase === 'translating' ||
     imageTranslation.phase === 'loading';
   /* The site switch is read on the first press, not on every picture: an administrator's switch

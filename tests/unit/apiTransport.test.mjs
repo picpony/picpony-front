@@ -98,10 +98,8 @@ test('JSON mutations preserve payloads and explicit authentication', async () =>
     maintenance_mode: false,
     maintenance_message: '',
   });
-  await admin.adminToggleTranslate('session', { translate_enabled: true });
   const contracts = [
     ['PUT', '/api/v1/admin/maintenance', { maintenance_mode: false, maintenance_message: '' }, 'Bearer session'],
-    ['PUT', '/api/v1/admin/translation', { translate_enabled: true }, 'Bearer session'],
   ];
   assert.equal(calls.length, contracts.length);
   for (const [index, [method, path, body, authorization]] of contracts.entries()) {

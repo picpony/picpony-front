@@ -368,7 +368,12 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
      request gets one budget; a streamed body gets a pace instead (see `BODY_IDLE_MS`). */
   const streamed = hasBody && buffered === null;
   const paceController = streamed ? new AbortController() : null;
-  const answerMs = request.method === 'POST' && suffix === '/me/auto-tags' ? AUTO_TAG_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS;
+  const answerMs =
+    request.method === 'POST' && suffix === '/admin/translation/test'
+      ? 75000
+      : request.method === 'POST' && suffix === '/me/auto-tags'
+        ? AUTO_TAG_TIMEOUT_MS
+        : UPSTREAM_TIMEOUT_MS;
   const paced = streamed && paceController ? pacedBody(overflowBody ?? request.body!, paceController, answerMs) : null;
   /* A streamed body with a declared length (every browser upload, XHR or fetch with FormData)
      keeps that length upstream, so it is not sent chunked either. Without one it has to be. */

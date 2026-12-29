@@ -115,6 +115,15 @@ To trim quotes, post `{confirm:false}` to `/editor/wiki/maintenance/trim-quotes`
 
 Full-table maintenance is separate from ordinary editing and editor-authorized: `POST /editor/wiki/maintenance/{merge-alternates|deduplicate|split-names} {confirm:true}`. Clear unlocked entries only using `POST /admin/wiki/clearing {confirm:true}`. Show an action-specific confirmation first. These operations run transactionally; a lost answer is unknown, not permission to resubmit. All maintenance skips locked entries. Deletion requires unlocking first, using a separate revision-checked save without changing text. Deduplication keeps locked entries first, then the richer row, then the lower ID. Splitting copies entry fields to each new name. Route-level role checks remain authoritative.
 
+## Translation services
+
+Use `/admin?tab=text-translation` for both services. Text uses the existing Azure configuration and POST /translations. Tests use saved settings, not draft values. Only the server handles provider credentials.
+
+- GET/PUT /admin/translation reads or replaces Lens settings. Send translate_enabled, timeout_ms (5000–60000), cache_mib (16–2048), expected_revision, api_key (empty to keep), clear_key and an idempotency key. A 409 requires review. The loopback address is not user-editable.
+- GET /admin/translation/health is a liveness probe only. Confirm before POST /admin/translation/test, which sends a fixed test image using the saved key. Allow up to 75 seconds on the frontend proxy. A successful response confirms that the JPEG decoded.
+- POST /translation/requests with the canonical HTTPS gallery image URL in `image`. Repeated requests for the same image share one translation. Poll GET /translation/requests?image=… only while translating; stop on completed, failed or not_found. A completed result references a same-origin JPEG under /api/v1/translation/files/. A different picture while busy returns 429. No plugin fallback, claim, submission or queue administration endpoints remain.
+- Run PostgreSQL migration 0073 before deploying. The switch defaults off. The server needs its secret keyring and a Lens worker reachable on loopback that returns JPEG. Do not put internal keys in public environment variables or browser storage.
+
 ## Image auto-tagging
 
 - After an image is selected, `GET /me/auto-tags/status` reports `{available}`. Selection alone must not send the image.

@@ -653,26 +653,6 @@ export async function adminToggleMaintenance(token: string, data: MaintenanceSta
   return adminWrite('PUT', '/admin/maintenance', { token, json: data });
 }
 
-export async function adminToggleTranslate(token: string, data: { translate_enabled: boolean }) {
-  return adminWrite('PUT', '/admin/translation', { token, json: data });
-}
-
-/** `GET /admin/translation`: the image-translation switch, its provider, and the queue by status. */
-export interface TranslationQueue {
-  pending: number;
-  translating: number;
-  completed: number;
-  failed: number;
-}
-export interface AdminTranslation {
-  translate_enabled: boolean;
-  image_translation_provider: string;
-  queue: TranslationQueue;
-}
-export async function adminGetTranslation(token: string, signal?: AbortSignal): Promise<AdminTranslation> {
-  return api<AdminTranslation>('GET', '/admin/translation', { token, signal, ...READ });
-}
-
 export interface SiteStats {
   images: number;
   tags: number;

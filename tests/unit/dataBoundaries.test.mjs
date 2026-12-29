@@ -1402,19 +1402,12 @@ test('clearing server filters during an in-flight read cannot restore the old ru
 test('OtherTab refreshes real statistics and saves text without changing maintenance mode', async () => {
   let state;
   let statusValue = { maintenanceMode: true, maintenanceMessage: 'old text' };
-  let translationValue = {
-    translate_enabled: true,
-    image_translation_provider: 'extension',
-    queue: { pending: 1, translating: 0, completed: 5, failed: 2 },
-  };
   let statusError;
   let statsError = 'statistics unavailable';
   const maintenanceWrites = [];
   let statsRefreshes = 0;
   let statusRefreshes = 0;
-  const translateWrites = [];
   const publishedStatus = [];
-  let acceptTranslation = false;
   let patched;
   const toasts = [];
   const element = (type, props) => ({ type, props: props ?? {} });
@@ -1439,13 +1432,6 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
     '@/components/Input': { Textarea: 'Textarea' },
     '@/lib/icons': { ICON: {} },
     '@/lib/format': { formatCount: String, formatDateTime: String },
-    '@/lib/resources': {
-      translateSwitch: {
-        write: (_args, value) => {
-          translateWrites.push(value);
-        },
-      },
-    },
     '@/lib/siteStatus': {
       publishSavedSiteStatus: (value) => {
         publishedStatus.push(value);
@@ -1464,10 +1450,6 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
         maintenanceWrites.push(values);
         return {};
       },
-      adminToggleTranslate: async () => {
-        if (!acceptTranslation) throw new Error('拒绝');
-        return { already_applied: false };
-      },
     },
     './SectionHeader': componentStub('SectionHeader'),
     './RefreshButton': componentStub('RefreshButton'),
@@ -1479,13 +1461,6 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
           statusValue = patched;
         },
       },
-      translationQuery: {
-        name: 'translation',
-        peek: () => ({ data: translationValue }),
-        write: (_token, value) => {
-          translationValue = typeof value === 'function' ? value(translationValue) : value;
-        },
-      },
     },
     './queries': {
       defineAdminQuery: (name) => ({ name, write: () => {} }),
@@ -1495,37 +1470,28 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
         message: message && message !== title ? message : undefined,
       }),
       useAdminQuery: (resource) =>
-        resource.name === 'translation'
+        resource.name === 'site-status'
           ? {
-              data: translationValue,
-              error: translationValue ? undefined : 'not loaded',
+              data: statusValue,
+              error: statusError,
               loading: false,
               refreshing: false,
               retryable: true,
-              refresh: () => {},
-            }
-          : resource.name === 'site-status'
-            ? {
-                data: statusValue,
-                error: statusError,
-                loading: false,
-                refreshing: false,
-                retryable: true,
-                refresh: () => {
-                  assert.ok(patched, 'the accepted write must be patched before refresh');
-                  statusRefreshes += 1;
-                },
-              }
-            : {
-                data: undefined,
-                error: statsError,
-                loading: false,
-                refreshing: false,
-                retryable: true,
-                refresh: () => {
-                  statsRefreshes += 1;
-                },
+              refresh: () => {
+                assert.ok(patched, 'the accepted write must be patched before refresh');
+                statusRefreshes += 1;
               },
+            }
+          : {
+              data: undefined,
+              error: statsError,
+              loading: false,
+              refreshing: false,
+              retryable: true,
+              refresh: () => {
+                statsRefreshes += 1;
+              },
+            },
     },
     './useAdminMutation': {
       useAdminMutation: () => ({
@@ -1552,15 +1518,12 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
   }
   let tree = exports.default({ token: 'fake' });
   const switches = find(tree, (node) => node.type === 'ToggleSwitch');
-  assert.equal(switches.length, 2);
+  assert.equal(switches.length, 1);
   assert.ok(
     switches.every((node) => node.props.disabled === false),
     'statistics failure cannot disable loaded status controls',
   );
-  assert.ok(
-    JSON.stringify(tree).includes('翻译队列：排队 1 · 翻译中 0 · 已完成 5 · 失败 2'),
-    'the queue is shown from GET /admin/translation',
-  );
+  assert.ok(!JSON.stringify(tree).includes('翻译队列'));
   const textarea = find(tree, (node) => node.type === 'Textarea')[0];
   textarea.props.onChange({ target: { value: 'saved independently' } });
   tree = exports.default({ token: 'fake' });
@@ -1580,17 +1543,7 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
   const refresh = find(tree, (node) => node.type === 'RefreshButton' && node.props.label === '刷新统计')[0];
   refresh.props.onClick();
   assert.equal(statsRefreshes, 1);
-  find(tree, (node) => node.type === 'ToggleSwitch')[1].props.onChange(false);
-  for (let i = 0; i < 6; i++) await flush();
-  assert.equal(translateWrites.length, 0, 'a translate write the backend has not accepted publishes nothing');
-  acceptTranslation = true;
-  find(tree, (node) => node.type === 'ToggleSwitch')[1].props.onChange(false);
-  for (let i = 0; i < 6; i++) await flush();
-  assert.deepEqual(translateWrites, [false], 'an acknowledged change reaches mounted image details at once');
-  assert.equal(translationValue.translate_enabled, false, "and the console's own read is corrected in place");
-  assert.equal(translationValue.queue.failed, 2);
   statusValue = undefined;
-  translationValue = undefined;
   statusError = 'not loaded';
   tree = exports.default({ token: 'fake' });
   assert.equal(

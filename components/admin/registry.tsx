@@ -183,7 +183,6 @@ export const ADMIN_TABS = [
     entry('semantic', 'admin', () => import('./siteTools/SemanticTab')),
     entry('text-translation', 'admin', () => import('./siteTools/TextTranslationTab')),
     entry('ai-assistant', 'admin', () => import('./siteTools/AssistantTab')),
-    entry('data-import', 'admin', () => import('./catalogTools/ImportToolsTab')),
     entry('other', 'admin', () => import('./OtherTab')),
   ]),
 ] as const;
