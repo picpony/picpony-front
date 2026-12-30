@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import CachePolicy from './CachePolicy';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import {
   MdAdd,
@@ -801,6 +802,7 @@ export default function GlossaryTab({ token, active, role, initialTag = '' }: Ad
 
   return (
     <div className="@container/glossary space-y-4">
+      {admin && <CachePolicy token={token} />}
       <SectionHeader
         section="glossary"
         subtitle={

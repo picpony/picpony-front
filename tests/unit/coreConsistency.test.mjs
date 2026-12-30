@@ -10,7 +10,12 @@ requireTypeStripping('coreConsistency');
 const { formatCount } = await import('@/lib/format.ts');
 const { validateNewPassword, passwordLength } = await import('@/lib/validation.ts');
 
-const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
+const load = (file, overrides = {}, globals = {}) =>
+  loadTsModule(file, {
+    overrides: { '@/lib/useGlossaryEpoch': { useGlossaryEpoch: () => 0 }, ...overrides },
+    globals,
+    resolveImports: false,
+  });
 
 const constants = { SITE_ORIGIN: 'https://picpony.top', LS_KEYS: {}, MEDIA: {} };
 

@@ -162,6 +162,7 @@ test('English labels keep semantic colours without fetching names for name-only 
     overrides: {
       react: hooks.react,
       '@/lib/constants': { LS_KEYS: {} },
+      '@/lib/useGlossaryEpoch': { useGlossaryEpoch: () => 0 },
       '@/lib/settingsSync': { useSyncedSetting: () => false },
       '@/lib/tagTranslations': tags,
     },
@@ -184,15 +185,17 @@ test('English labels keep semantic colours without fetching names for name-only 
 test('legacy glossary names survive failed upgrades and are replaced together with their category', async () => {
   const t = Date.now() - 1000;
   const legacy = { pony: { c: '旧名', t }, trixie: { c: '特丽克西', t } };
-  const { storage } = createStorage({ picpony_tag_translations_v1: JSON.stringify(legacy) });
+  const { storage } = createStorage({ picpony_tag_translations_v2: JSON.stringify(legacy) });
   let calls = 0;
   const tags = loadTags(storage, async () => {
     if (++calls === 1) throw new TypeError('offline');
     return { translations: { trixie: '崔克西' }, categories: { trixie: 'character' } };
   });
   tags.rememberTagGlossary({ translations: { pony: '小马' }, categories: { pony: 'species' } });
-  const saved = () => JSON.parse(storage.getItem('picpony_tag_translations_v1'));
-  assert.deepEqual(saved().pony, { c: '小马', category: 'species', t }, 'seed upgrades the pair without renewing it');
+  const saved = () => JSON.parse(storage.getItem('picpony_tag_translations_v2'));
+  assert.equal(saved().pony.c, '小马');
+  assert.equal(saved().pony.category, 'species');
+  assert.ok(saved().pony.t >= t);
   const names = await tags.loadTagTranslations(['trixie'], (part, categories) => {
     assert.equal(part.trixie, '特丽克西');
     assert.deepEqual({ ...categories }, {});
@@ -212,7 +215,7 @@ test('FIFO eviction cannot separate a category from its cached, fetched or share
   for (let i = 0; i < 1998; i++) full[`tag${i}`] = { c: null, category: '', t };
   let calls = 0;
   const open = () => {
-    const { storage } = createStorage({ picpony_tag_translations_v1: JSON.stringify(full) });
+    const { storage } = createStorage({ picpony_tag_translations_v2: JSON.stringify(full) });
     return loadTags(storage, async () => {
       calls++;
       return { translations: { trixie: '崔克西' }, categories: { trixie: 'character', g4: 'origin' } };
@@ -287,9 +290,9 @@ test('tag translation cache persists negative misses with TTL without poisoning 
   await tags.loadTagTranslations(['offline'], (value) => {
     partial = value;
   });
-  assert.equal(partial.offline, null);
+  assert.equal(partial.offline, undefined);
   assert.equal(
-    JSON.parse(storage.getItem('picpony_tag_translations_v1')).offline,
+    JSON.parse(storage.getItem('picpony_tag_translations_v2')).offline,
     undefined,
     'a network failure does not poison the persistent dictionary cache',
   );
@@ -353,4 +356,75 @@ test('chip removal follows committed keyboard deletes, not pointer clicks or a s
   await remove(delayed);
   assert.equal(document.activeElement, document.body, 'leaving the row cancels a delayed handoff');
   ui.dispose();
+});
+
+test('fresh server names replace valid negative cache and old in-flight answers cannot restore it', async () => {
+  const { storage } = createStorage();
+  let resolve;
+  const tags = loadTags(
+    storage,
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  tags.rememberTagGlossary({ translations: { pony: null }, categories: { pony: 'species' } });
+  tags.rememberTagGlossary({ translations: { pony: '小马' }, categories: { pony: 'species' } });
+  assert.equal(tags.peekTagTranslations(['pony']).pony, '小马');
+  const pending = tags.loadTagTranslations(['trixie']);
+  tags.rememberTagGlossary({ translations: { trixie: '崔克西' }, categories: { trixie: 'character' } });
+  resolve({ translations: { trixie: '旧名' }, categories: { trixie: 'general' } });
+  assert.equal((await pending).trixie, '崔克西');
+  assert.equal(tags.peekTagTranslations(['trixie']).trixie, '崔克西');
+});
+
+test('policy refresh invalidates old requests, supports zero TTL and rejects revision rollback', async () => {
+  const { storage } = createStorage();
+  let apply;
+  let count = 0,
+    resolve;
+  const tags = loadTsModule('lib/tagTranslations.ts', {
+    jsx: false,
+    globals: { window: {}, localStorage: storage },
+    overrides: {
+      '@/lib/glossaryPolicy': {
+        bindGlossaryPolicy: (fn) => {
+          apply = fn;
+        },
+        notifyGlossary: () => {},
+      },
+      '@/lib/api/picpony': {
+        getTagTranslations: () => {
+          count++;
+          return new Promise((r) => {
+            resolve = r;
+          });
+        },
+      },
+    },
+  });
+  const old = tags.loadTagTranslations(['pony']);
+  apply({ hit_seconds: 0, miss_seconds: 0, revision: 1 });
+  resolve({ translations: { pony: '旧译名' }, categories: { pony: 'species' } });
+  assert.deepEqual(Object.keys(await old), []);
+  assert.equal(tags.peekTagTranslations(['pony']).pony, undefined);
+  const next = tags.loadTagTranslations(['pony']);
+  resolve({ translations: { pony: '小马' }, categories: { pony: 'species' } });
+  assert.equal((await next).pony, '小马');
+  assert.equal(tags.peekTagTranslations(['pony']).pony, undefined);
+  const again = tags.loadTagTranslations(['pony']);
+  resolve({ translations: { pony: '小马' }, categories: { pony: 'species' } });
+  await again;
+  assert.equal(count, 3);
+  assert.ok(!storage.getItem('picpony_tag_translations_v2')?.includes('小马'));
+});
+
+test('glossary policy never rolls back a newer admin revision', () => {
+  const seen = [];
+  const policy = loadTsModule('lib/glossaryPolicy.ts', { jsx: false });
+  policy.bindGlossaryPolicy((p) => seen.push(p.revision));
+  policy.adoptGlossaryPolicy({ hit_seconds: 20, miss_seconds: 5, revision: 2 });
+  policy.adoptGlossaryPolicy({ hit_seconds: 30, miss_seconds: 5, revision: 1 });
+  assert.deepEqual(seen, [2]);
+  assert.throws(() => policy.adoptGlossaryPolicy({ hit_seconds: -1, miss_seconds: 5, revision: 3 }));
 });

@@ -1,4 +1,5 @@
 'use client';
+import { useGlossaryEpoch } from '@/lib/useGlossaryEpoch';
 
 import {
   memo,
@@ -231,6 +232,7 @@ const DetailBodyTail = memo(function DetailBodyTail({
   onReplyActiveChange,
   cancelReplyRef,
 }: DetailBodyTailProps) {
+  const glossaryEpoch = useGlossaryEpoch();
   /* Keyed by image id so stepping to a neighbour keeps both `tagsPublished` and `bodyTailReady`
      false on the swap frame without a render-phase `setState` double-render, and waits until
      `isImageHeroStepAnimating()` clears before advancing. On overlay mount (`deferredBodyReady`),
@@ -356,10 +358,11 @@ const DetailBodyTail = memo(function DetailBodyTail({
         },
       );
     };
-    const missing = seedGlossary
-      ? lookup.filter((tag) => !Object.hasOwn(seedGlossary.translations, tagTranslationKey(tag)))
-      : lookup;
-    const known = { ...seedGlossary?.categories };
+    const missing =
+      seedGlossary && glossaryEpoch === 0
+        ? lookup.filter((tag) => seedGlossary.translations[tagTranslationKey(tag)] == null)
+        : lookup;
+    const known = { ...(glossaryEpoch === 0 ? seedGlossary?.categories : peekTagGlossary(tags).categories) };
     const glossary = missing.length
       ? loadTagTranslations(missing, (translations, categories) => {
           Object.assign(known, categories);
@@ -383,7 +386,17 @@ const DetailBodyTail = memo(function DetailBodyTail({
       cancelled = true;
       cancelPublish?.();
     };
-  }, [imageId, limitArtists, limitOcs, limitRegular, seedGlossary, showChineseTags, showTagCounts, tags]);
+  }, [
+    imageId,
+    limitArtists,
+    limitOcs,
+    limitRegular,
+    seedGlossary,
+    showChineseTags,
+    showTagCounts,
+    tags,
+    glossaryEpoch,
+  ]);
 
   /* 显示更多: the batch's names first, then the batch — its chips appear once, as they stay. */
   const handleShowMore = (section: TagSection) => {

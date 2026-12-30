@@ -114,6 +114,7 @@ async function readGlossary(tags: string[], deadline: number): Promise<TagGlossa
         keys.map((key) => [key, typeof translations[key] === 'string' ? translations[key] : null]),
       ),
       categories: categories ?? {},
+      fetchedAt: Date.now(),
     };
   } catch {
     return null;

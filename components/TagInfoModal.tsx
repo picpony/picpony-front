@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Badge from '@/components/Badge';
 import ButtonLink from '@/components/ButtonLink';
@@ -23,6 +23,7 @@ import { readToken, useMediaQuery, useSession } from '@/lib/hooks';
 import { addPendingTag, MAX_PENDING } from '@/lib/pendingTags';
 import { SKIP, useResource } from '@/lib/resource';
 import { tagEntry } from '@/lib/resources';
+import { rememberTagGlossary, tagTranslationKey } from '@/lib/tagTranslations';
 import { tagCategory, tagChipColors } from '@/lib/tagCategories';
 import { cn } from '@/lib/utils';
 
@@ -98,6 +99,13 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
   const view = mode.tag === shown ? mode.view : 'entry';
   const result = useResource(tagEntry, tag ? { tag } : SKIP);
   const entry = result.data;
+  useEffect(() => {
+    if (!entry || !tag || result.isPrevious) return;
+    rememberTagGlossary({
+      translations: { [tagTranslationKey(tag)]: entry.cn && entry.cn !== '未翻译' ? entry.cn : null },
+      categories: { [tagTranslationKey(tag)]: entry.category },
+    });
+  }, [entry, tag, result.isPrevious]);
   const loading = Boolean(shown) && entry === undefined && result.error === undefined;
 
   const bodyRef = useRef<HTMLDivElement>(null);

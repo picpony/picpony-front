@@ -1,4 +1,5 @@
 'use client';
+import { useGlossaryEpoch } from '@/lib/useGlossaryEpoch';
 
 import { useEffect, useState } from 'react';
 import { LS_KEYS } from '@/lib/constants';
@@ -84,6 +85,7 @@ const NOTHING_WAITED: ReadonlySet<string> = new Set();
  * `NAME_WAIT_MS`; a late answer still lands. Answers accumulate for as long as the screen is up.
  */
 export function useTagLabels(tags: readonly string[], { categories: needCategories = true } = {}) {
+  const epoch = useGlossaryEpoch();
   const enabled = useSyncedSetting('showChineseTags');
   // Semantic chips still need their category in English. Name-only consumers skip the read.
   const lookup = enabled || needCategories ? tags : [];
@@ -110,7 +112,7 @@ export function useTagLabels(tags: readonly string[], { categories: needCategori
       live = false;
       window.clearTimeout(timer);
     };
-  }, [key]);
+  }, [key, epoch]);
 
   return {
     nameOf: (tag: string) => tagNameOf(tag, { enabled, peeked, answers, waited }),

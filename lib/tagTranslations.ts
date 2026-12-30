@@ -1,4 +1,5 @@
 import { getTagTranslations } from '@/lib/api/picpony';
+import { bindGlossaryPolicy, notifyGlossary, type GlossaryPolicy } from '@/lib/glossaryPolicy';
 
 /**
  * Artist and OC names are full dictionary keys. Category prefixes such as character: remain aliases for bare names.
@@ -9,12 +10,12 @@ import { getTagTranslations } from '@/lib/api/picpony';
  * 的标签重新 POST 一遍。
  */
 
-const CACHE_KEY = 'picpony_tag_translations_v1';
+const CACHE_KEY = 'picpony_tag_translations_v2';
 const CACHE_LIMIT = 2000;
 const CACHE_EVICT = 500;
 /** 已翻译条目几乎不变；未翻译条目可能被社区补上，一天后重试。 */
-const HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const MISS_TTL_MS = 24 * 60 * 60 * 1000;
+let HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+let MISS_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** 单次请求上限。 */
 const BATCH_SIZE = 500;
@@ -23,6 +24,7 @@ const BATCH_SIZE = 500;
 export interface TagGlossary {
   translations: Record<string, string | null>;
   categories: Record<string, string>;
+  fetchedAt?: number;
 }
 
 interface CacheEntry {
@@ -35,6 +37,23 @@ interface CacheEntry {
 }
 
 let cache: Map<string, CacheEntry> | null = null;
+let generation = 0;
+let refreshedAt = 0;
+let policyRevision: number | null = null;
+bindGlossaryPolicy((p: GlossaryPolicy) => {
+  if (p.revision === policyRevision) return;
+  const previous = policyRevision;
+  policyRevision = p.revision;
+  HIT_TTL_MS = p.hit_seconds * 1000;
+  MISS_TTL_MS = p.miss_seconds * 1000;
+  if (previous === null && p.revision === 0) return;
+  generation++;
+  refreshedAt = Date.now();
+  cache = null;
+  inFlight.clear();
+  notifyGlossary();
+});
+const storageKey = () => (policyRevision ? CACHE_KEY + '_' + policyRevision : CACHE_KEY);
 
 function store(): Map<string, CacheEntry> {
   if (cache) return cache;
@@ -42,6 +61,7 @@ function store(): Map<string, CacheEntry> {
   if (typeof window === 'undefined') return cache;
   try {
     const raw = localStorage.getItem(CACHE_KEY);
+    if ((localStorage.getItem(CACHE_KEY + '_revision') ?? CACHE_KEY) !== storageKey()) return cache;
     if (raw) {
       const now = Date.now();
       for (const [tag, entry] of Object.entries(JSON.parse(raw) as Record<string, CacheEntry>)) {
@@ -69,7 +89,11 @@ function persist() {
     }
   }
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    localStorage.setItem(
+      CACHE_KEY,
+      JSON.stringify(Object.fromEntries([...entries].filter(([, entry]) => fresh(entry)))),
+    );
+    localStorage.setItem(CACHE_KEY + '_revision', storageKey());
   } catch {
     /* 超出配额：缓存只是优化，不是状态。 */
   }
@@ -84,8 +108,10 @@ export function tagTranslationKey(tag: string): string {
 
 /** A local edit can change the spelling, category or visibility of a cached answer. */
 export function clearTagGlossary() {
+  generation++;
   cache = null;
   inFlight.clear();
+  notifyGlossary();
   try {
     localStorage.removeItem(CACHE_KEY);
   } catch {
@@ -125,23 +151,27 @@ export function peekTagTranslations(tags: readonly string[]): Record<string, str
 
 /**
  * 把别处读到的翻译（服务端随详情首屏带来的那份）记进缓存，下次打开同一批标签时直接命中。
- * 只写入字符串译名与"词库未收录"的确定答案；已有且仍新鲜的完整条目不覆盖。
+ * 只写入字符串译名与"词库未收录"的确定答案；不同的新结果覆盖旧缓存。
  */
-export function rememberTagGlossary({ translations, categories }: TagGlossary) {
+export function rememberTagGlossary({ translations, categories, fetchedAt }: TagGlossary) {
   if (typeof window === 'undefined') return;
   const entries = store();
   const now = Date.now();
   let changed = false;
   for (const [key, value] of Object.entries(translations)) {
     const hit = entries.get(key);
+    if (fetchedAt !== undefined && ((hit && hit.t > fetchedAt) || fetchedAt < refreshedAt)) continue;
     const valid = fresh(hit, now);
-    if (valid && typeof hit.category === 'string') continue;
-    // Upgrade a legacy entry as a pair, without extending its lifetime or mixing two answers.
+    if (valid && hit.c === value && hit.category === (categories[key] ?? '')) continue;
+    // A newly obtained answer replaces the old name and category together.
     const category = typeof categories[key] === 'string' ? categories[key] : '';
-    entries.set(key, { c: value, category, t: valid ? hit.t : now });
+    entries.set(key, { c: value, category, t: now });
     changed = true;
   }
-  if (changed) persist();
+  if (changed) {
+    persist();
+    notifyGlossary();
+  }
 }
 
 // Keep the rows themselves until every reader has received them. FIFO eviction can happen
@@ -150,7 +180,9 @@ type Batch = Map<string, CacheEntry | undefined>;
 const inFlight = new Map<string, Promise<Batch>>();
 
 async function readBatch(keys: string[]): Promise<Batch> {
+  const started = generation;
   const entries = store();
+  const prior = new Map(keys.map((key) => [key, entries.get(key)]));
   const rows: Batch = new Map();
   // A failed category upgrade must not erase a fresh legacy name or cache a transient miss.
   for (const key of keys) {
@@ -158,10 +190,15 @@ async function readBatch(keys: string[]): Promise<Batch> {
     rows.set(key, fresh(hit) ? hit : undefined);
   }
   const data = await getTagTranslations(keys).catch(() => null);
-  if (!data?.translations) return rows;
+  if (started !== generation) return new Map();
+  if (!data?.translations || typeof data.translations !== 'object' || Array.isArray(data.translations)) return rows;
 
   const now = Date.now();
   for (const key of keys) {
+    if (entries.get(key) !== prior.get(key)) {
+      rows.set(key, entries.get(key));
+      continue;
+    }
     const name = data.translations[key];
     const category = data.categories?.[key];
     const entry = {
@@ -219,15 +256,18 @@ export async function loadTagTranslations(
     });
   }
 
+  const started = generation;
   const result: Record<string, string | null> = Object.create(null);
   await Promise.all(
     Array.from(groups, async ([request, keys]) => {
       const rows = await request;
+      if (started !== generation) return;
       const translations: TagGlossary['translations'] = Object.create(null);
       const categories: TagGlossary['categories'] = Object.create(null);
       for (const key of keys) {
-        const entry = rows.get(key);
-        translations[key] = entry?.c ?? null;
+        const entry = entries.get(key) ?? rows.get(key);
+        if (!entry) continue;
+        translations[key] = entry.c;
         if (typeof entry?.category === 'string' && entry.category) categories[key] = entry.category;
       }
       Object.assign(result, translations);

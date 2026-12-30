@@ -179,3 +179,13 @@ Upload only the remaining bytes; stop on any mismatch or missing part. Refresh a
 POST /admin/dictionary/imports/{id}/decision requests publish, cancel or rollback. Publishing the
 dictionary replaces source counts and categories only; rollback applies to versioned image indexes
 only. GET /editor/dictionary/restriction-stats is an on-demand suggestion, never a flag write.
+
+## Tag glossary cache
+
+The chip layout window is 1500 ms. Later results retain the existing offscreen-layout rule. A newly obtained dictionary answer replaces a different cached answer, including negative entries, without waiting for the old TTL. Network failures are unknown, not persistent negative results. Artist and OC prefixes remain part of the lookup key.
+
+Administrators open 词库编辑 → 查译缓存设置. GET/PUT /admin/dictionary/cache-policy uses hit_seconds (0–7776000), miss_seconds (0–604800), expected_revision and an idempotency key. Defaults remain 30 days / one day. Zero disables reuse. Every accepted save increments the revision; saving unchanged durations is an explicit global refresh. A stale save returns 409; reload and review it. The read-only public endpoint is GET /dictionary/cache-policy.
+
+Mounted glossary consumers check revisions every 15 seconds while visible and on focus/reconnect. This is invalidation, not a push service: offline, suspended or older clients require reconnect or a page reload. The administrator's current document adopts an acknowledged revision immediately. No user settings or unrelated cache are removed. Responses begun before invalidation cannot restore old entries. Cached SSR seeds have an acquisition timestamp; old seeds cannot replace newer client answers.
+
+Apply PostgreSQL migration 0074 before deploying these frontend controls. Policy lookup failure preserves the last known policy (or the documented defaults), and never clears data as a side effect. This affects tag labels and categories only, not Azure or Lens.

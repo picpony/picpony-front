@@ -1,4 +1,5 @@
 'use client';
+import { useGlossaryEpoch } from '@/lib/useGlossaryEpoch';
 
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import Button from '@/components/Button';
@@ -125,7 +126,7 @@ function TagChip({
  * — that one waits until the list is off screen. Measured: at a second, a direct load's late
  * names were a layout shift.
  */
-const SETTLE_MS = 300;
+const SETTLE_MS = 1500;
 
 function labelOf(name: string, translations: Record<string, string | null> | undefined, prefix = ''): string {
   const translation = translations?.[tagTranslationKey(prefix + name)];
@@ -183,11 +184,12 @@ export default function TagList({
   onShowMore,
   preparing = null,
 }: TagListProps) {
+  const epoch = useGlossaryEpoch();
   const rootRef = useRef<HTMLDivElement>(null);
 
   /* Which chips, and in which mode: switching names or counts on or off is a new set, not a late
      arrival — it applies at once. */
-  const chipSet = `${visibleTagLimits.imageId}|${visibleTagLimits.artists}|${visibleTagLimits.ocs}|${visibleTagLimits.regular}|${tags?.length ?? 0}|${translations ? 'cn' : 'en'}|${counts ? 'n' : '-'}|${pending}`;
+  const chipSet = `${epoch}|${visibleTagLimits.imageId}|${visibleTagLimits.artists}|${visibleTagLimits.ocs}|${visibleTagLimits.regular}|${tags?.length ?? 0}|${translations ? 'cn' : 'en'}|${counts ? 'n' : '-'}|${pending}`;
   const [offscreen, setOffscreen] = useState(false);
   const [settledFor, setSettledFor] = useState<string | null>(null);
   const settling = settledFor !== chipSet;
