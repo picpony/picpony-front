@@ -801,6 +801,24 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
           safeMode={settings.contentFilter === 'safe'}
           placeholder="搜索图片…"
           inputRef={inputRef}
+          renderToolbar={
+            location.query && !location.image
+              ? (shortcutButton) => (
+                  <SearchToolbar
+                    shortcutButton={shortcutButton}
+                    sortBy={sortBy}
+                    sortDir={sortDir}
+                    defaultSort={prefs.defaultSort}
+                    canRank={queryHasRanking(rankingText)}
+                    onSort={(sort) => refine({ sort })}
+                    onDirection={(direction) => refine({ direction })}
+                    onResetSort={() => refine({ sort: prefs.defaultSort, direction: 'desc' })}
+                    filters={filters}
+                    onApplyFilters={applyFilters}
+                  />
+                )
+              : undefined
+          }
         >
           {location.sharedBy && !location.image && (
             <div className="mt-2">
@@ -821,21 +839,6 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
                 onUseTags={() => refine({ literal: false, tags: null })}
                 onToggleTag={toggleTag}
                 onRetry={() => parse.refresh()}
-              />
-            </div>
-          )}
-          {location.query && !location.image && (
-            <div className="mt-4">
-              <SearchToolbar
-                sortBy={sortBy}
-                sortDir={sortDir}
-                defaultSort={prefs.defaultSort}
-                canRank={queryHasRanking(rankingText)}
-                onSort={(sort) => refine({ sort })}
-                onDirection={(direction) => refine({ direction })}
-                onResetSort={() => refine({ sort: prefs.defaultSort, direction: 'desc' })}
-                filters={filters}
-                onApplyFilters={applyFilters}
               />
             </div>
           )}

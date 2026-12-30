@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { MdArrowDownward, MdExpandMore } from 'react-icons/md';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
@@ -121,6 +121,7 @@ function filtersOf(draft: Draft): SearchFilters {
 const filtersKey = (filters: SearchFilters) => JSON.stringify(filters);
 
 interface SearchToolbarProps {
+  shortcutButton: ReactNode;
   sortBy: string;
   sortDir: 'asc' | 'desc';
   defaultSort: string;
@@ -148,6 +149,7 @@ interface SearchToolbarProps {
  * holds, 应用并搜索 writes them back in place, and each active one is also a chip that removes it.
  */
 export default function SearchToolbar({
+  shortcutButton,
   sortBy,
   sortDir,
   defaultSort,
@@ -230,6 +232,7 @@ export default function SearchToolbar({
           >
             高级筛选
           </Button>
+          {shortcutButton}
           {(sortBy !== defaultSort || sortDir !== 'desc') && (
             <Button variant="surface" onClick={onResetSort}>
               重置排序

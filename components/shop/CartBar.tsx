@@ -156,6 +156,7 @@ export default function CartBar({
           rests in its room. */}
       <div
         ref={slotRef}
+        data-sidebar-sticky="center"
         className="pointer-events-none sticky bottom-[calc(max(1rem,env(safe-area-inset-bottom))+5rem)] z-page-chrome h-0 @4xl/shop:hidden"
       >
         <div className="absolute inset-x-0 top-6 flex justify-center px-2">

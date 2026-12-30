@@ -80,7 +80,9 @@ interface SearchFieldProps {
   safeMode: boolean;
   placeholder: string;
   inputRef?: React.RefObject<HTMLInputElement | null>;
-  /** Committed query details and toolbar. */
+  /** Text results put the shortcut button in the toolbar; image results keep it in the field. */
+  renderToolbar?: (shortcutButton: ReactNode) => ReactNode;
+  /** Committed query details. */
   children?: ReactNode;
 }
 
@@ -104,6 +106,7 @@ export default function SearchField({
   safeMode,
   placeholder,
   inputRef: externalRef,
+  renderToolbar,
   children,
 }: SearchFieldProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -251,6 +254,22 @@ export default function SearchField({
     onSubmit(value);
   };
 
+  const shortcutButton = resultKey && (
+    <Button
+      variant={showShortcuts ? 'tonal' : renderToolbar ? 'surface' : 'text'}
+      responsiveLabel
+      icon={<MdOutlineLocalOffer />}
+      aria-controls={shortcutsId}
+      aria-expanded={showShortcuts}
+      onClick={() => {
+        lookup('');
+        setListOpen(false);
+        setPanel({ result: resultKey, open: !showShortcuts });
+      }}
+    >
+      快捷标签
+    </Button>
+  );
   const field = (
     <div key="field" className="min-w-0">
       <form role="search" onSubmit={handleSubmit} action="">
@@ -286,25 +305,9 @@ export default function SearchField({
              only open a list that has rows. */
           onFocus={() => setRecents(readSearchHistory())}
           onBlur={() => setListOpen(false)}
-          /* Use the existing action row for the result disclosure, even in a compact column. */
           trailing={
             <>
-              {resultKey && (
-                <Button
-                  variant={showShortcuts ? 'tonal' : 'text'}
-                  responsiveLabel
-                  icon={<MdOutlineLocalOffer />}
-                  aria-controls={shortcutsId}
-                  aria-expanded={showShortcuts}
-                  onClick={() => {
-                    lookup('');
-                    setListOpen(false);
-                    setPanel({ result: resultKey, open: !showShortcuts });
-                  }}
-                >
-                  快捷标签
-                </Button>
-              )}
+              {!renderToolbar && shortcutButton}
               <IconButton
                 variant="standard"
                 onClick={onImageSearch}
@@ -372,6 +375,7 @@ export default function SearchField({
         {above ? [shelf, field] : [field, shelf]}
       </div>
       {children}
+      {renderToolbar && <div className="mt-4">{renderToolbar(shortcutButton)}</div>}
     </>
   );
 }
