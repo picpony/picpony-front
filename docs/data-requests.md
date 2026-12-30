@@ -65,6 +65,8 @@ Keys are pure and identical on server and client. `lib/feedKeys.ts` supplies sha
 
 Keep the translation and category from the same `/dictionary/translations` batch and cache entry. A missing translation does not imply a missing category. The language preference controls labels, not classification. Skip keys already answered by the direct-page seed.
 
+A local dictionary edit clears the glossary and notifies other tabs through `LS_KEYS.tagGlossaryChanged`. Drop their in-memory translations, invalidate lookup and suggestion resources, and ignore responses started before that change. Receiving tabs must not rebroadcast.
+
 Keep the artist and OC sections separate. Rank the full regular list by [tag category](design/colour.md#tag-categories) before applying the visible limit, preserving source order within each category. Fetch counts only for the visible slice. Late colours can paint immediately; a change of order follows the same layout gate as a label change.
 
 ### Home cache and filtering

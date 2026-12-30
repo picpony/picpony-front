@@ -210,14 +210,10 @@ test('mascot and pony reads keep the revision; scan preserves drafts and missing
   assert.equal((await api.getPonySpeeches('t', 'p/ts'))[0].text, '你好');
   assert.equal(requests.at(-1).path, '/admin/ponies/p%2Fts/speeches');
 });
-test('translation cleanup sends bodyless POSTs', async () => {
-  const { api, requests } = fixtureApi();
-  await api.clearTranslationQueue('t');
-  await api.clearTranslationFailures('t');
-  assert.deepEqual(shape(requests), [
-    { method: 'POST', path: '/admin/translation/queue-clearances' },
-    { method: 'POST', path: '/admin/translation/failure-resets' },
-  ]);
+test('extension queue actions are retired', () => {
+  const { api } = fixtureApi();
+  assert.equal(api.clearTranslationQueue, undefined);
+  assert.equal(api.clearTranslationFailures, undefined);
 });
 test('mascot image MIME and size bounds follow the backend; unsafe asset schemes are refused', () => {
   const model = load('lib/adminCatalogTools/model.ts');

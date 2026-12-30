@@ -244,12 +244,3 @@ export function savePonySpeech(token: string, revision: number, path: string, na
     new_text: text(value, 2000),
   })(token);
 }
-
-// ---- Translation queue -----------------------------------------------------
-
-export function clearTranslationQueue(token: string) {
-  return write('POST', '/admin/translation/queue-clearances')(token);
-}
-export function clearTranslationFailures(token: string) {
-  return write('POST', '/admin/translation/failure-resets')(token);
-}

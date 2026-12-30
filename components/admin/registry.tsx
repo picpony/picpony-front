@@ -13,7 +13,7 @@ import { ADMIN_SECTIONS, type AdminSectionId } from './sections';
  *
  * A panel is a default-exported component taking `AdminPanelProps`, built from the console's
  * panel pattern (`SectionHeader`, `AdminNote`, `AdminForm`, `DataTable` + `AdminPager`, the
- * inline editor): see the D3 handoff §2 and the note on each of those modules.
+ * inline editor): compose the shared admin primitives without local copies of their contracts.
  *
  * Panels load lazily on first visit through a plain client loader rather than `next/dynamic`:
  * `next/dynamic` wraps `React.lazy` in `<Suspense>`, whose 300ms fallback throttle in React 19
@@ -23,6 +23,7 @@ import { ADMIN_SECTIONS, type AdminSectionId } from './sections';
  */
 
 export interface AdminPanelProps {
+  initialTag?: string;
   /** Retained panels must not consume a pending action that opens a portal while hidden. */
   active: boolean;
   token: string;
@@ -151,6 +152,7 @@ export const ADMIN_TABS = [
   ...group('工作台', [entry('welcome', 'staff', () => import('./WelcomeTab'))]),
   ...group('内容与审核', [
     entry('glossary', 'staff', () => import('./glossary/GlossaryTab')),
+    entry('wiki', 'staff', () => import('./wiki/WikiTab')),
     entry('reports', 'admin', () => import('./ReportsTab')),
     entry('blocktags', 'admin', () => import('./BlockTagsTab')),
     entry('blacklist', 'admin', () => import('./BlacklistTab')),
@@ -181,7 +183,6 @@ export const ADMIN_TABS = [
     entry('semantic', 'admin', () => import('./siteTools/SemanticTab')),
     entry('text-translation', 'admin', () => import('./siteTools/TextTranslationTab')),
     entry('ai-assistant', 'admin', () => import('./siteTools/AssistantTab')),
-    entry('data-import', 'admin', () => import('./catalogTools/ImportToolsTab')),
     entry('other', 'admin', () => import('./OtherTab')),
   ]),
 ] as const;

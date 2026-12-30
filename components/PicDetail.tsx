@@ -1001,41 +1001,43 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const translationSource = facts && !facts.isVideo && image?.view_url ? image.view_url : null;
   const translationEnabled = useSyncExternalStore(subscribeTranslateSwitch, readTranslateSwitch, serverTranslateSwitch);
   const translateOff = translationEnabled === false;
-  const [checkingSwitchId, setCheckingSwitchId] = useState<number | null>(null);
+  const [switchCheck, setSwitchCheck] = useState<{ imageId: number; source: string; start: () => void } | null>(null);
+  if (switchCheck && (switchCheck.imageId !== imageId || switchCheck.source !== translationSource))
+    setSwitchCheck(null);
   const imageTranslation = useImageTranslation(translateOff ? null : translationSource, {
     onFinished: () => showToast('翻译完成，已显示译图', 'success'),
     onBroken: () => showToast('译图暂时无法显示，已恢复原图', 'error'),
   });
   const translationBusy =
-    checkingSwitchId === imageId ||
+    switchCheck !== null ||
     imageTranslation.phase === 'requesting' ||
-    imageTranslation.phase === 'queued' ||
     imageTranslation.phase === 'translating' ||
     imageTranslation.phase === 'loading';
-  /* The site switch is read on the first press, not on every picture: an administrator's switch
-     is not worth a request per visit, and a press that finds it off hides the control. */
-  const handleTranslate = () => {
-    if (imageTranslation.phase !== 'idle') {
-      imageTranslation.toggle();
-      return;
-    }
-    const targetId = imageId;
-    const start = imageTranslation.toggle;
-    setCheckingSwitchId(targetId);
-    translateSwitch.read({}).then(
+  // The setting read is shared; the intent to start a job belongs to this visit to this picture only.
+  useLayoutEffect(() => {
+    if (!switchCheck) return;
+    let current = true;
+    void translateSwitch.read({}).then(
       (enabled) => {
-        setCheckingSwitchId((current) => (current === targetId ? null : current));
-        if (!enabled) {
-          showToast('图片翻译暂未开放', 'info');
-          return;
-        }
-        start();
+        if (!current) return;
+        setSwitchCheck(null);
+        if (enabled) switchCheck.start();
+        else showToast('图片翻译暂未开放', 'info');
       },
       (error: unknown) => {
-        setCheckingSwitchId((current) => (current === targetId ? null : current));
+        if (!current) return;
+        setSwitchCheck(null);
         showToast(apiErrorMessage(error, '图片翻译暂时不可用'), 'error');
       },
     );
+    return () => {
+      current = false;
+    };
+  }, [switchCheck]);
+  const handleTranslate = () => {
+    if (!translationSource || translationBusy) return;
+    if (imageTranslation.phase !== 'idle') imageTranslation.toggle();
+    else setSwitchCheck({ imageId, source: translationSource, start: imageTranslation.toggle });
   };
 
   // ---- Download (shared by DetailActionsBar and PicLightbox) ----

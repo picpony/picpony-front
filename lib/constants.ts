@@ -54,6 +54,8 @@ export const LS_KEYS = {
   /** /search's recent queries, newest first. */
   searchHistory: 'trixie_search_history',
   tagGroupOrder: 'picpony_tag_group_order',
+  tagTranslations: 'picpony_tag_translations_v1',
+  tagGlossaryChanged: 'picpony_tag_glossary_changed',
   searchGroupIds: 'picpony_search_group_ids',
   searchQuickTags: 'picpony_search_quick_tags',
   searchQuickLayout: 'picpony_search_quick_layout',

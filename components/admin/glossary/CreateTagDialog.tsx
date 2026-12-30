@@ -24,15 +24,16 @@ export default function CreateTagDialog({
   onSave,
 }: {
   open: boolean;
-  /** A Derpibooru tag the dialog opens on — from 搜原站标签, or a feedback naming a missing tag. */
+  /** A Derpibooru tag the dialog opens on — from 搜索 Derpibooru 标签, or a feedback naming a missing tag. */
   prefill: Partial<DerpiTagRow> | null;
   saving: boolean;
   workOrder: Feedback | null;
   /** The tag the last save found already in the dictionary, lower-cased. */
   duplicate: string | null;
   onClose: () => void;
-  onSave: (form: TagForm) => void;
+  onSave: (form: TagForm, note: string) => void;
 }) {
+  const [note, setNote] = useState('');
   const [form, setForm] = useState<TagForm>(() => emptyTagForm(prefill ?? undefined));
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState<TagFormErrors>({});
@@ -47,7 +48,11 @@ export default function CreateTagDialog({
       setErrors({ en: '请填写英文标签' });
       return;
     }
-    onSave(form);
+    if (workOrder && en !== workOrder.tag.trim().toLowerCase()) {
+      setErrors({ en: '请保持反馈中的英文标签，或取消后单独添加' });
+      return;
+    }
+    onSave(form, note);
   };
 
   return (
@@ -78,10 +83,13 @@ export default function CreateTagDialog({
         {workOrder && (
           <WorkOrderNote
             workOrder={workOrder}
-            onUse={() =>
+            note={note}
+            onNote={setNote}
+            busy={saving}
+            onUse={(suggestion) =>
               setForm((previous) => ({
                 ...previous,
-                translations: withSuggestion(previous.translations, workOrder.content),
+                translations: withSuggestion(previous.translations, suggestion),
               }))
             }
           />

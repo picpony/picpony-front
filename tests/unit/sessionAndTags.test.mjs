@@ -218,13 +218,43 @@ test('P2-F10: clearing a session answers true once, even when storage refuses th
   assert.equal(session.clearUserInfo('stuck'), true);
 });
 
-function loadTags(storage, getTagTranslations) {
+const tagKeys = { tagTranslations: 'picpony_tag_translations_v1', tagGlossaryChanged: 'glossary-change' };
+function loadTags(storage, getTagTranslations, window = {}) {
   return loadTsModule('lib/tagTranslations.ts', {
     jsx: false,
-    globals: { window: {}, localStorage: storage },
-    overrides: { '@/lib/api/picpony': { getTagTranslations } },
+    globals: { window, localStorage: storage },
+    overrides: { '@/lib/api/picpony': { getTagTranslations }, '@/lib/constants': { LS_KEYS: tagKeys } },
   });
 }
+
+test('a dictionary change in another tab invalidates memory and suppresses late glossary batches', async () => {
+  const { storage } = createStorage();
+  let resolve;
+  const pending = new Promise((done) => {
+    resolve = done;
+  });
+  const events = new EventTarget();
+  const tags = loadTags(storage, () => pending, events);
+  let refreshes = 0;
+  const unbind = tags.bindTagGlossaryRefresh(() => refreshes++);
+  tags.rememberTagGlossary({ translations: { cached: '旧词' }, categories: {} });
+  let delivered = false;
+  const read = tags.loadTagTranslations(['pony'], () => {
+    delivered = true;
+  });
+  const editor = loadTags(storage, () => null);
+  editor.clearTagGlossary();
+  events.dispatchEvent(Object.assign(new Event('storage'), { key: 'glossary-change' }));
+  resolve({ translations: { pony: '过期词' }, categories: {} });
+  await read;
+  assert.equal(tags.peekTagTranslations(['cached']).cached, undefined);
+  assert.equal(tags.peekTagTranslations(['pony']).pony, undefined);
+  assert.equal(storage.getItem('picpony_tag_translations_v1'), null);
+  assert.equal(delivered, false);
+  unbind();
+  events.dispatchEvent(Object.assign(new Event('storage'), { key: 'glossary-change' }));
+  assert.equal(refreshes, 1);
+});
 
 test('tag categories travel with glossary hits, untranslated rows, concurrent reads and SSR seeds', async () => {
   const { storage } = createStorage();
@@ -354,6 +384,7 @@ test('tag translation cache persists negative misses with TTL without poisoning 
     loadTsModule('lib/tagTranslations.ts', {
       jsx: false,
       overrides: {
+        '@/lib/constants': { LS_KEYS: tagKeys },
         '@/lib/api/picpony': {
           getTagTranslations: async () => {
             calls += 1;
@@ -398,6 +429,7 @@ test('tag translation cache persists negative misses with TTL without poisoning 
   await tags.loadTagTranslations(['offline']);
   assert.equal(calls, 4, 'later visits can retry a failed request');
   assert.equal(tags.tagTranslationKey('species:PONY'), 'pony');
+  assert.deepEqual(['oc:Pony', 'artist:Pony', 'Pony'].map(tags.tagTranslationKey), ['oc:pony', 'artist:pony', 'pony']);
 });
 
 test('chip removal follows committed keyboard deletes, not pointer clicks or a stale focus', async () => {

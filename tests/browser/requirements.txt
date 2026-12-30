@@ -2,7 +2,8 @@
 # and hero probes (`scripts/probes/probeHero*.py`).
 # Playwright drives the installed Microsoft Edge (`channel="msedge"`) by default,
 # or `PICPONY_BROWSER` / `HERO_BROWSER_CHANNEL=chromium`.
-playwright>=1.49,<2
+# Older drivers can lose the in-flight download target when closing an Edge context.
+playwright>=1.56,<2
 pillow>=11,<13
 opencv-python-headless>=4.10,<5
 numpy>=2,<3

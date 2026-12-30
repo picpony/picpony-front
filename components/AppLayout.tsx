@@ -44,7 +44,8 @@ import { BackgroundLocationProvider, useBackgroundSearchParams } from './Backgro
 import { readDetailBackground, rememberDetailBackground } from '@/lib/detailBackground';
 import { bindResourceRefresh, clearAllResources, SKIP, useResource } from '@/lib/resource';
 import { clearScreenState } from '@/lib/screenState';
-import { sessionUser, unreadCounts } from '@/lib/resources';
+import { sessionUser, tagEntry, tagSuggestions, unreadCounts } from '@/lib/resources';
+import { bindTagGlossaryRefresh } from '@/lib/tagTranslations';
 /* The runtime store only: the engine binds itself where a picture can open, and the shell renders
    on every route — see `lib/hero/runtime.ts`. */
 import type { ImageHeroRuntimeState } from '@/lib/hero/types';
@@ -768,6 +769,14 @@ export default function AppLayout({
   /* Coming back to the tab after a while, and coming back online, re-read whatever is on screen —
      underneath it, with no loading state and nothing removed. See `bindResourceRefresh`. */
   useEffect(() => bindResourceRefresh(), []);
+  useEffect(
+    () =>
+      bindTagGlossaryRefresh(() => {
+        tagEntry.invalidate();
+        tagSuggestions.invalidate();
+      }),
+    [],
+  );
 
   /* The animation engine, after the page is on screen: both are needed at the *first
    * interaction*, which is at minimum a user gesture away, so neither belongs in the

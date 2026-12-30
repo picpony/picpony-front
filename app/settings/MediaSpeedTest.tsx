@@ -22,7 +22,7 @@ import {
 } from '@/lib/mediaSpeed';
 import { SettingsRow } from './SettingsRow';
 
-const LABELS = { direct: '原站直连', ...MEDIA_METHOD_LABELS };
+const LABELS = { direct: 'Derpibooru 直连', ...MEDIA_METHOD_LABELS };
 const LINE_COUNT = MEDIA_TEST_LINES.length === 4 ? '四条线路' : '三条线路';
 
 function summary(result: MediaSpeedResult) {

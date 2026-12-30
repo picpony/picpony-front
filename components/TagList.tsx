@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import Button from '@/components/Button';
+import IconButton from '@/components/IconButton';
+import { MdInfoOutline } from 'react-icons/md';
 import Chip from '@/components/Chip';
 import EmptyState from '@/components/EmptyState';
 import FollowHeight from '@/components/FollowHeight';
@@ -125,8 +127,8 @@ function TagChip({
  */
 const SETTLE_MS = 300;
 
-function labelOf(name: string, translations: Record<string, string | null> | undefined): string {
-  const translation = translations?.[tagTranslationKey(name)];
+function labelOf(name: string, translations: Record<string, string | null> | undefined, prefix = ''): string {
+  const translation = translations?.[tagTranslationKey(prefix + name)];
   return typeof translation === 'string' && translation ? translation : name;
 }
 
@@ -135,13 +137,13 @@ function buildSectionLayoutKey(
   remaining: number,
   translations: Record<string, string | null> | undefined,
   counts: Record<string, number | null> | undefined,
-  includeCounts: boolean,
+  prefix: string,
 ): string {
   let key = String(remaining);
   for (let i = 0; i < visible.length; i += 1) {
     const tag = visible[i]!;
-    key += `\0${labelOf(tag, translations)}`;
-    if (includeCounts) {
+    key += `\0${labelOf(tag, translations, prefix)}`;
+    if (!prefix) {
       const count = counts?.[tag];
       if (typeof count === 'number') key += `\x01${count}`;
     }
@@ -235,7 +237,7 @@ export default function TagList({
           ? 'empty'
           : pending
             ? 'pending'
-            : buildSectionLayoutKey(visible, remaining, appliedTranslations, appliedCounts, section.key === 'regular');
+            : buildSectionLayoutKey(visible, remaining, appliedTranslations, appliedCounts, section.prefix);
         return {
           section,
           colors: section.category ? tagCategoryChip(section.category) : undefined,
@@ -258,16 +260,31 @@ export default function TagList({
           ) : (
             <>
               <div className="flex flex-wrap gap-2">
-                {visible.map((tag) => (
-                  <TagChip
-                    key={tag}
-                    tag={tag}
-                    label={labelOf(tag, appliedTranslations)}
-                    count={isRegular ? appliedCounts?.[tag] : undefined}
-                    colors={colors ?? tagChipColors(tag, categories?.[tagTranslationKey(tag)])}
-                    onClick={() => (section.prefix ? navigateToTagSearch(section.prefix + tag) : onTagClick(tag))}
-                  />
-                ))}
+                {visible.map((tag) => {
+                  const full = section.prefix + tag;
+                  const chip = (
+                    <TagChip
+                      key={tag}
+                      tag={tag}
+                      label={labelOf(tag, appliedTranslations, section.prefix)}
+                      count={isRegular ? appliedCounts?.[tag] : undefined}
+                      colors={colors ?? tagChipColors(tag, categories?.[tagTranslationKey(full)])}
+                      onClick={() => (section.prefix ? navigateToTagSearch(full) : onTagClick(full))}
+                    />
+                  );
+                  if (!section.prefix) return chip;
+                  return (
+                    <span key={tag} className="inline-flex min-w-0 max-w-full items-center gap-1">
+                      {chip}
+                      <IconButton
+                        icon={<MdInfoOutline />}
+                        size="sm"
+                        aria-label={'查看词条 ' + full}
+                        onClick={() => onTagClick(full)}
+                      />
+                    </span>
+                  );
+                })}
               </div>
               {remaining > 0 && (
                 <Button

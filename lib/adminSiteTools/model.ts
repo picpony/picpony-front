@@ -258,6 +258,51 @@ export const quotaFields: FieldSpec[] = [
   { key: 'daily_points', label: '每日赠送点数', kind: 'number', min: 0, max: 100000 },
   { key: 'points_per_coin', label: '每金币兑换点数', kind: 'number', min: 1, max: 10000 },
 ];
+export const lensFields: FieldSpec[] = [
+  {
+    key: 'translate_enabled',
+    kind: 'boolean',
+    label: '启用图片翻译',
+    helper: '在图片详情中显示一键翻译。关闭后不再提供译图。',
+  },
+  {
+    key: 'timeout_ms',
+    kind: 'number',
+    min: 5000,
+    max: 60000,
+    label: '翻译超时（毫秒）',
+    helper: '建议 40000，包含图片识别和转码时间',
+  },
+  {
+    key: 'cache_mib',
+    kind: 'number',
+    min: 16,
+    max: 2048,
+    label: '译图缓存（MiB）',
+    helper: '调低容量会清理最近最少使用的译图',
+  },
+  {
+    key: 'api_key',
+    kind: 'password',
+    max: 512,
+    optional: true,
+    label: 'Lens 服务密钥',
+    helper: '填写独立服务的内部密钥，留空保留已保存的密钥',
+  },
+  { key: 'clear_key', kind: 'boolean', label: '清除 Lens 密钥' },
+];
+export function lensPayload(values: Values): Row {
+  const body = fieldsPayload(lensFields, values);
+  const key = text(body.api_key);
+  if (key && !/^[\x21-\x7e]{16,512}$/.test(key)) throw new FormProblem({ api_key: '请填写 16–512 位不含空格的密钥' });
+  if (body.clear_key && (key || body.translate_enabled))
+    throw new FormProblem({ form: '清除密钥前请关闭图片翻译并清空新密钥' });
+  const revision = Number(values.revision);
+  if (typeof values.revision !== 'string' || !values.revision.trim() || !Number.isSafeInteger(revision) || revision < 0)
+    throw new FormProblem({ form: '请刷新后重新核对设置' });
+  return { ...body, expected_revision: revision };
+}
+
 /** 文本翻译 (Azure Translator), `text_translation::Save`. The key is write-only: the read shows its mask. */
 export const textTranslationFields: FieldSpec[] = [
   { key: 'enabled', label: '启用文本翻译', kind: 'boolean', helper: '启用前须已保存密钥' },

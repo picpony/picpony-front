@@ -203,7 +203,9 @@ function fixture(file, api = {}, initialData = {}, { expose = '', expand = [], m
       ...api,
     },
     '@/lib/api/derpi': { searchDerpiTags: async () => ({ tags: [] }), ...api },
+    '@/lib/tagTranslations': { clearTagGlossary: () => {} },
     '@/lib/resources': {
+      tagSuggestions: { invalidate: () => {} },
       teamMembers: { invalidate: () => refreshes.push('team-members') },
       tagEntry: {
         invalidate: () => {
@@ -276,7 +278,12 @@ function fixture(file, api = {}, initialData = {}, { expose = '', expand = [], m
     if (dependencies[`./${name}`]) dependencies[`../${name}`] = dependencies[`./${name}`];
   }
   dependencies['./model'] = load('components/admin/glossary/model.ts', dependencies);
+  dependencies['./batchModel'] = load('components/admin/glossary/batchModel.ts', dependencies);
   dependencies['./resources'] = load('components/admin/glossary/resources.ts', dependencies);
+  dependencies['./UpdateDialog'] = 'UpdateDialog';
+  dependencies['./TranslationProgress'] = 'TranslationProgress';
+  dependencies['./TranslationDesk'] = 'TranslationDesk';
+  dependencies['./WikiReference'] = 'WikiReference';
   dependencies['./TagEditor'] = load('components/admin/glossary/TagEditor.tsx', dependencies);
   if (file?.startsWith('siteTools/'))
     dependencies['./queries'] = load('components/admin/siteTools/queries.ts', dependencies);
@@ -1256,7 +1263,7 @@ test('badge description delete shows progress on just that row, without spinning
   fx.hooks.dispose();
 });
 
-test('maintenance load failure replaces the switch skeleton without affecting the translation row', () => {
+test('maintenance failure shows retry only, with translation moved to its own panel', () => {
   const fx = fixture(
     'OtherTab',
     {},
@@ -1266,15 +1273,14 @@ test('maintenance load failure replaces the switch skeleton without affecting th
       modules: (deps) => ({
         '@/lib/resource': {
           ...deps['@/lib/resource'],
-          useResource: ({ name }) =>
-            name === 'admin-site-status' ? { error: new Error('失败') } : { data: { translate_enabled: true } },
+          useResource: ({ name }) => (name === 'admin-site-status' ? { error: new Error('失败') } : { data: {} }),
         },
       }),
     },
   );
   const settings = find(fx.render(), (node) => node.props?.['aria-label'] === '站点开关');
   assert.equal(byType(settings, 'ErrorRetry').props.title, '站点状态加载失败');
-  assert.equal(byType(settings, 'ToggleSwitch').props.checked, true);
+  assert.ok(!byType(settings, 'ToggleSwitch'));
   const maintenance = byType(settings, 'Card');
   assert.ok(!byType(maintenance, 'Skeleton'));
   fx.hooks.dispose();
@@ -1653,6 +1659,7 @@ const glossaryTags = [1, 2].map((id) => ({
 }));
 /* `GET /editor/dictionary/feedback` rows. */
 const feedbackRow = (id, tag, content) => ({
+  revision: 4,
   id,
   user_id: 3,
   username: '访客',
@@ -1795,6 +1802,12 @@ test('the editor sends the tag body: the restricted mark kept, no translation is
   };
   const form = model.tagFormOf(tag);
   assert.equal(form.translations, '', '未翻译 is no translation, not a name');
+  for (const cn of ['未翻译', '']) {
+    const row = { ...tag, cn, aliases: ['晴日', '晴，天'] };
+    const saved = model.tagSavePayload({ ...model.tagFormOf(row), description: '新简介' }, row);
+    assert.deepEqual(plainOf(saved.aliases), row.aliases);
+    assert.equal(saved.cn, '未翻译');
+  }
   assert.deepEqual(plainOf(model.tagSavePayload({ ...form, translations: '小马，马 , 小马' }, tag)), {
     en: 'pony',
     cn: '小马',
@@ -1813,10 +1826,31 @@ test('the editor sends the tag body: the restricted mark kept, no translation is
   );
   assert.deepEqual(
     JSON.parse(JSON.stringify(model.parseImport(model.exportText([{ ...tag, cn: '小马', aliases: ['马'] }])).tasks)),
-    [{ en: 'pony', cn: '小马', aliases: ['马'], category: 'general', search_count: 0, description: '' }],
+    [
+      {
+        en: 'pony',
+        cn: '小马',
+        aliases: ['马'],
+        category: 'general',
+        search_count: 0,
+        description: '',
+        sourceIndex: 1,
+      },
+    ],
     'an export imports again',
   );
   assert.equal(model.historyTime('2026-09-30T16:30:00Z'), '2026/10/01 00:30', 'history times are RFC 3339');
+  for (const [en, cn, aliases] of [
+    ['a=b', '甲', []],
+    ['#pony', '井号', []],
+    ['a', '甲，乙', ['丙,丁', '引号"']],
+    ['line', '多\n行', []],
+  ]) {
+    const text = model.exportText([{ ...tag, en, cn, aliases }]);
+    const result = model.parseImport(text).tasks[0];
+    assert.deepEqual([result.en, result.cn, plainOf(result.aliases)], [en, cn, aliases]);
+  }
+  assert.equal(model.parseImport('#!picpony-v1 [bad').skipped, 1);
   assert.equal(model.pageSizeOf('150'), 150);
   assert.equal(model.pageSizeOf('15'), 100);
 });
@@ -1833,8 +1867,13 @@ for (const operation of ['import', 'delete', 'sync']) {
     const fx = fixture(
       'glossary/GlossaryTab',
       {
-        batchImportDictionaryTags: answer({ created: 2, skipped: 0, failed: 0 }),
-        batchDeleteDictionaryTags: answer({ deleted_count: 2 }),
+        batchImportDictionaryTags: answer({
+          created: 2,
+          skipped: 0,
+          failed: 0,
+          failedIndices: [],
+          uncertainIndices: [],
+        }),
       },
       glossaryData(),
     );
@@ -1853,16 +1892,37 @@ for (const operation of ['import', 'delete', 'sync']) {
       const editor = () => byType(fx.render(), 'DataTable').props.expandedRow(glossaryTags[0]);
       editor().props.onDirtyChange(true);
       find(tree, (node) => node.props?.label === '全选本页标签').props.onChange(true);
-      button(fx.render(), '批量删除（2）').props.onClick();
-      assert.equal(editor().props.deleting, true, 'the editor cannot save a row being deleted');
-      assert.equal(
-        fx.asked.at(-1).message,
-        '确定要永久删除选中的 2 个标签吗？tag-1、tag-2。此操作无法恢复。',
-        'it names what it deletes (review P6-O7)',
-      );
+      const menu = find(fx.render(), (n) => n.props?.['aria-label'] === '更多批量操作' && n.props.onSelect);
+      menu.props.onSelect('delete');
+      assert.equal(fx.asked.at(-1).title, '确认放弃修改');
+      assert.equal(editor(), null, 'an open draft cannot silently follow a batch');
+      const props = dialog(fx.render(), 'BatchDialog').props;
+      const batch = fixture('glossary/BatchDialog', {
+        previewDictionaryBatch: async (_, plan) => {
+          assert.deepEqual(plainOf(plan.items), [
+            { id: 1, expected_revision: 1 },
+            { id: 2, expected_revision: 1 },
+          ]);
+          return {
+            batch_id: 'delete-preview',
+            rows: props.rows.map((row) => ({ id: row.id, status: 'changed', before: row, after: null })),
+            summary: { changed: 2, unchanged: 0, conflicts: 0, denied: 0 },
+          };
+        },
+        commitDictionaryBatch: answer({ batch_id: 'delete-preview', changed: 2 }),
+      });
+      Object.assign(batch.viewer, props);
+      const footer = () => byType(batch.render(), 'Modal').props.footer;
+      button(footer(), '预览删除').props.onClick();
       await settle();
-      assert.deepEqual(JSON.parse(JSON.stringify(writes)), [[[1, 2]]], 'one request names every id');
-      assert.equal(button(fx.render(), '批量删除（2）'), undefined, 'the selection is gone with the rows');
+      assert.equal(writes.length, 0);
+      assert.equal(button(footer(), '确认删除').props.disabled, true);
+      byType(batch.render(), 'Checkbox').props.onChange(true);
+      button(footer(), '确认删除').props.onClick();
+      await settle();
+      assert.deepEqual(writes, [['delete-preview']]);
+      assert.equal(button(fx.render(), '批量编辑'), undefined, 'the selection is gone with the rows');
+      batch.hooks.dispose();
       assert.equal(editor(), null, 'a deleted row no longer owns a draft or a discard prompt');
     } else {
       dialog(tree, 'SyncDialog').props.onFinished({
@@ -1882,18 +1942,8 @@ for (const operation of ['import', 'delete', 'sync']) {
   });
 }
 
-test('P6-O7: bulk delete names the selected tags, including ones on other pages', async () => {
-  const writes = [];
-  const fx = fixture(
-    'glossary/GlossaryTab',
-    {
-      batchDeleteDictionaryTags: async (_, ids) => {
-        writes.push(ids);
-        return { deleted_count: ids.length };
-      },
-    },
-    glossaryData(),
-  );
+test('P6-O7: batches keep selected names and original revisions across pages', async () => {
+  const fx = fixture('glossary/GlossaryTab', {}, glossaryData());
   const page = fx.data['admin-dictionary'];
   page.total = 101;
   const first = await openGlossary(fx);
@@ -1906,14 +1956,226 @@ test('P6-O7: bulk delete names the selected tags, including ones on other pages'
   byType(fx.render(), 'Pagination').props.onPageChange(2);
   page.tags = [{ ...page.tags[0], id: 101, en: 'tag-101' }];
   select(fx.render(), page.tags[0]);
-  button(fx.render(), '批量删除（2）').props.onClick();
-  assert.equal(
-    fx.asked.at(-1).message,
-    '确定要永久删除选中的 2 个标签吗？tag-1、tag-101。其中 1 个不在当前页。此操作无法恢复。',
-  );
-  await settle();
-  assert.deepEqual(plainOf(writes), [[1, 101]]);
+  button(fx.render(), '查看已选').props.onClick();
+  const props = dialog(fx.render(), 'BatchDialog').props;
+  assert.deepEqual(plainOf(props.rows.map((r) => [r.id, r.en, r.revision])), [
+    [1, 'tag-1', 1],
+    [101, 'tag-101', 1],
+  ]);
+  assert.equal(props.visible.has(1), false);
+  assert.equal(props.visible.has(101), true);
+  props.onRemove([1]);
+  assert.deepEqual(plainOf(dialog(fx.render(), 'BatchDialog').props.rows.map((r) => r.id)), [101]);
   fx.hooks.dispose();
+});
+
+function exportFixture(api, snapshot, resume = 'job') {
+  const closed = [];
+  const fx = fixture(
+    'glossary/DictionaryExportDialog',
+    api,
+    {},
+    {
+      modules(deps) {
+        const errors = load('lib/api/errors.ts');
+        const catalog = load('lib/api/adminCatalogTools.ts', { ...deps, './errors': errors });
+        return {
+          '@/lib/api/adminCatalogTools': catalog,
+          '../catalogTools/useCatalogMutation': load('components/admin/catalogTools/useCatalogMutation.ts', {
+            ...deps,
+            '@/lib/api/errors': errors,
+            '@/lib/api/adminCatalogTools': catalog,
+          }),
+          '@/lib/resource': {
+            ...deps['@/lib/resource'],
+            useResource: (_, args) => ({
+              ...(args === SKIP ? {} : snapshot),
+              refresh: () => {
+                snapshot.refreshes = (snapshot.refreshes ?? 0) + 1;
+              },
+            }),
+          },
+        };
+      },
+    },
+  );
+  Object.assign(fx.viewer, { open: true, filters: {}, mode: 'filtered', resume, onClose: (id) => closed.push(id) });
+  const footer = () => byType(fx.render(), 'Modal').props.footer;
+  return { fx, footer, closed };
+}
+
+test('glossary export keeps a retrievable job on read failure, without replaying POST', async () => {
+  const snapshot = { error: new Error() };
+  const { fx, footer, closed } = exportFixture({}, snapshot);
+  assert.equal(button(footer(), '关闭').props.disabled, false);
+  assert.equal(button(footer(), '创建后台导出'), undefined);
+  byType(fx.render(), 'ErrorRetry').props.onRetry();
+  assert.equal(snapshot.refreshes, 1);
+  button(footer(), '关闭').props.onClick();
+  assert.deepEqual(closed, ['job']);
+  fx.hooks.dispose();
+});
+
+test('glossary export cancellation uses one refresh and disables repeated cancellation', async () => {
+  const snapshot = { data: { id: 'job', state: 'running', processed: 0, total: null } };
+  let calls = 0;
+  const { fx, footer } = exportFixture(
+    {
+      cancelDictionaryExport: async () => {
+        calls++;
+        return { state: 'running', cancel_requested: true };
+      },
+    },
+    snapshot,
+  );
+  const cancel = button(footer(), '安全取消').props;
+  fx.hooks.effects();
+  cancel.onClick();
+  cancel.onClick();
+  await settle();
+  assert.equal(calls, 1);
+  assert.equal(snapshot.refreshes, 1);
+  assert.equal(button(footer(), '安全取消').props.disabled, true);
+  fx.hooks.dispose();
+});
+
+test('glossary export guards empty jobs and aborts downloads when the owner leaves', async () => {
+  const wait = deferred();
+  let args;
+  const snapshot = { data: { id: 'job', state: 'completed', total: 0, size_bytes: 0 } };
+  const { fx, footer } = exportFixture(
+    {
+      downloadDictionaryExport: (...call) => {
+        args = call;
+        return wait.promise;
+      },
+    },
+    snapshot,
+  );
+  assert.equal(button(footer(), '下载 JSONL'), undefined);
+  assert.equal(byType(fx.render(), 'EmptyState').props.title, '没有符合筛选条件的词条');
+  fx.hooks.effects();
+  Object.assign(snapshot.data, { total: 1, size_bytes: 31 });
+  button(footer(), '下载 JSONL').props.onClick();
+  assert.equal(args[4], 31);
+  assert.equal(args[3].aborted, false);
+  fx.hooks.dispose();
+  assert.equal(args[3].aborted, true);
+  wait.resolve(31);
+  await settle();
+  assert.deepEqual(fx.toasts, []);
+});
+
+test('glossary export holds an unknown creation receipt instead of offering a blind retry', async () => {
+  let attempts = 0;
+  const { fx, footer } = exportFixture(
+    {
+      createDictionaryExport: async () => {
+        attempts++;
+        return {};
+      },
+    },
+    {},
+    null,
+  );
+  const create = () => button(footer(), '创建后台导出').props;
+  create().onClick();
+  await settle();
+  assert.equal(create().disabled, true);
+  create().onClick();
+  await settle();
+  assert.equal(attempts, 1);
+  fx.hooks.dispose();
+});
+
+test('glossary source publication locks stale decisions and observes its own completed job after close', async () => {
+  const job = { id: 'publish', state: 'preview', mine: true, kind: 'tags', size: 42 };
+  let refreshes = 0;
+  const decided = [];
+  const fx = fixture(
+    'glossary/SourceDialog',
+    {
+      sourceDecision: async (_, id, action) => {
+        decided.push(action);
+        return { id };
+      },
+    },
+    { 'admin-dictionary-source-jobs': { jobs: [job] } },
+  );
+  Object.assign(fx.viewer, {
+    open: true,
+    publication: null,
+    onWatch: (id) => {
+      fx.viewer.publication = id;
+    },
+    onPublished: () => {
+      refreshes++;
+    },
+  });
+  const publish = () => button(byType(fx.render(), 'Modal').props.footer, '确认发布').props;
+  publish().onClick();
+  await settle();
+  assert.deepEqual(decided, ['publish']);
+  assert.equal(publish().disabled, true);
+  fx.viewer.open = false;
+  fx.data['admin-dictionary-source-jobs'] = {
+    jobs: [
+      { ...job, id: 'next', state: 'cancelled' },
+      { ...job, state: 'completed' },
+    ],
+  };
+  fx.render();
+  fx.hooks.effects();
+  assert.equal(refreshes, 1);
+  assert.equal(fx.viewer.publication, null);
+  fx.hooks.dispose();
+});
+
+test('glossary delete refreshes stale revisions without repeating the deletion', async () => {
+  const sent = [];
+  const fx = fixture(
+    'glossary/GlossaryTab',
+    {
+      deleteDictionaryTag: async (_, id, revision) => {
+        sent.push([id, revision]);
+        throw new fx.errors.ApiError('http', { status: 409, serverMessage: '标签已更新' });
+      },
+    },
+    glossaryData(),
+  );
+  const tree = await openGlossary(fx);
+  iconButton(actionCell(tree, glossaryTags[0]), '删除标签 tag-1').props.onClick();
+  await settle();
+  assert.deepEqual(sent, [[1, 1]]);
+  assert.ok(fx.refreshes.includes('admin-dictionary'));
+  assert.ok(fx.refreshes.includes('admin-dictionary-duplicates'));
+  assert.equal(fx.toasts.at(-1)[1], 'error');
+  fx.hooks.dispose();
+});
+
+test('glossary import stops new requests when the dialog owner leaves', async () => {
+  const wait = deferred();
+  let stillCurrent;
+  const fx = fixture(
+    'glossary/GlossaryTab',
+    {
+      batchImportDictionaryTags: (_, tasks, current) => {
+        stillCurrent = current;
+        return wait.promise;
+      },
+    },
+    glossaryData(),
+  );
+  const tree = await openGlossary(fx);
+  dialog(tree, 'BatchImportDialog').props.onImport([{ en: 'a' }, { en: 'b' }]);
+  await flush();
+  assert.equal(stillCurrent(), true);
+  fx.hooks.dispose();
+  assert.equal(stillCurrent(), false);
+  wait.resolve({ created: 1, skipped: 0, failed: 0, remaining: 1, stopped: true, uncertainIndices: [] });
+  await settle();
+  assert.ok(fx.refreshes.includes('admin-dictionary'));
+  assert.deepEqual(fx.toasts, []);
 });
 
 test('a bulk write confirmed after leaving the glossary still invalidates lookup caches', async () => {
@@ -1937,7 +2199,10 @@ test('handling a feedback opens its tag under its row, and saving the tag closes
   const fx = fixture(
     'glossary/GlossaryTab',
     {
-      saveDictionaryTag: (_, payload) => Promise.resolve({ id: payload.id, revision: 2 }),
+      saveDictionaryTag: (_, payload) => {
+        handled.push(payload.feedback);
+        return Promise.resolve({ id: payload.id, revision: 2 });
+      },
       handleTagFeedback: (...args) => {
         handled.push(args.slice(1));
         return Promise.resolve({ id: args[1], status: args[2] });
@@ -1970,7 +2235,11 @@ test('handling a feedback opens its tag under its row, and saving the tag closes
     restricted: true,
   });
   await settle();
-  assert.deepEqual(plainOf(handled), [[31, 'processed']], 'the status alone: the backend keeps no handling note');
+  assert.deepEqual(
+    plainOf(handled),
+    [{ id: 31, expected_revision: 4, note: '' }],
+    'one linked write, no second review request',
+  );
   assert.ok(fx.refreshes.includes('admin-tag-feedback'), 'the queue reads again');
   fx.hooks.dispose();
 });
@@ -2079,7 +2348,9 @@ test('glossary bulk toasts say each count that is not zero, and a partial import
     {
       batchImportDictionaryTags: async () => {
         imports.push(1);
-        return imports.length === 1 ? { created: 2, skipped: 1, failed: 1 } : { created: 1, skipped: 0, failed: 0 };
+        return imports.length === 1
+          ? { created: 2, skipped: 1, failed: 1, failedIndices: [3], uncertainIndices: [] }
+          : { created: 1, skipped: 0, failed: 0, failedIndices: [], uncertainIndices: [] };
       },
     },
     glossaryData(),
@@ -2123,7 +2394,10 @@ test('review P6-F2: a feedback closes only when its own tag is saved, never on a
   const fx = fixture(
     'glossary/GlossaryTab',
     {
-      saveDictionaryTag: (_, payload) => Promise.resolve({ id: payload.id ?? 9, revision: 2 }),
+      saveDictionaryTag: (_, payload) => {
+        if (payload.feedback) handled.push(payload.feedback);
+        return Promise.resolve({ id: payload.id ?? 9, revision: 2 });
+      },
       checkTagExists: async () => false,
       handleTagFeedback: (...args) => {
         handled.push(args.slice(1));
@@ -2157,6 +2431,7 @@ test('review P6-F2: a feedback closes only when its own tag is saved, never on a
   await settle();
   assert.deepEqual(handled, [], 'saving another tag leaves the feedback pending');
 
+  neighbour.props.onExitComplete();
   /* Nor does adding an unrelated tag through 添加新标签. */
   button(fx.render(), '添加新标签').props.onClick();
   assert.equal(dialog(fx.render(), 'CreateTagDialog').props.workOrder, null, 'an unprefilled add is not the feedback');
@@ -2170,7 +2445,7 @@ test('review P6-F2: a feedback closes only when its own tag is saved, never on a
   await settle();
   assert.deepEqual(handled, [], 'adding another tag leaves the feedback pending');
 
-  /* Saving the tag it names closes it. */
+  /* Opening that spelling again must not revive a detached order. */
   const own =
     byType(fx.render(), 'DataTable').props.expandedRow(glossaryTags[1]) ??
     (await iconButton(actionCell(fx.render(), glossaryTags[1]), '编辑标签 tag-2').props.onClick({
@@ -2189,7 +2464,7 @@ test('review P6-F2: a feedback closes only when its own tag is saved, never on a
     restricted: true,
   });
   await settle();
-  assert.deepEqual(plainOf(handled), [[31, 'processed']]);
+  assert.deepEqual(plainOf(handled), []);
   fx.hooks.dispose();
 });
 

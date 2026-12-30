@@ -27,6 +27,14 @@ export const SUITES = new Map([
   ['--design', 'tests/browser/designConsistency.py'],
   ['--detail-access', 'tests/browser/detailAccess.py'],
   ['--admin-editors', 'tests/browser/adminEditors.py'],
+  ['--dictionary-d1', 'tests/browser/dictionaryD1.py'],
+  ['--dictionary-d2', 'tests/browser/dictionaryD2.py'],
+  ['--dictionary-d3', 'tests/browser/dictionaryD3.py'],
+  ['--dictionary-d5', 'tests/browser/dictionaryD5.py'],
+  ['--dictionary-d6', 'tests/browser/dictionaryD6.py'],
+  ['--dictionary-update', 'tests/browser/dictionaryUpdate.py'],
+  ['--translation-services', 'tests/browser/translationServices.py'],
+  ['--wiki-d4', 'tests/browser/wikiD4.py'],
   ['--auto-tags', 'tests/browser/autoTags.py'],
   ['--pickers', 'tests/browser/pickers.py'],
   ['--favorites', 'tests/browser/favorites.py'],
@@ -177,11 +185,13 @@ const overrides = {
 function fixture(raw, method = 'GET') {
   const url = new URL(raw);
   if (url.pathname.startsWith('/api/v1/json')) {
-    // Reserved synthetic single-image reads for detailAccess.py; never injected into a feed.
+    // Reserved synthetic single-image reads for detail and dictionary tests; never injected into a feed.
     if (url.pathname === '/api/v1/json/images/2000000001')
       return json({ image: { ...image(2000000001), tags: ['explicit'] } });
     if (url.pathname === '/api/v1/json/images/2000000002')
       return json({ image: { ...image(2000000002), tags: ['suggestive'] } });
+    if (url.pathname === '/api/v1/json/images/2000000003')
+      return json({ image: { ...image(2000000003), tags: ['safe', 'pony', 'oc:pony', 'artist:pony'] } });
     url.hostname = 'trixiebooru.org';
   } else if (isPicponyApi(url)) {
     const op = opOf(method, url.href);

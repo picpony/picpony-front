@@ -117,6 +117,16 @@ jobs:
       - name: Routes and profiles
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bun run test:browser
+      - name: Translation services and dictionary workbenches
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          failed=0
+          for suite in --dictionary-d1 --dictionary-d2 --dictionary-d3 --dictionary-d5 --dictionary-d6 --dictionary-update --translation-services --wiki-d4; do
+            echo "::group::$suite"
+            node tests/browser/run.mjs "$suite" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
       - name: Cross-route layout and keyboard navigation
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node tests/browser/run.mjs --design

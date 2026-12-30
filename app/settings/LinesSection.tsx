@@ -177,7 +177,7 @@ export default function LinesSection() {
             label="启用 PicPony API"
             description={
               lines.ready
-                ? `当前线路：${lines.api}。${relay ? '关闭后直连原站' : '开启后通过 PicPony 获取图库数据'}`
+                ? `当前线路：${lines.api}。${relay ? '关闭后直连 Derpibooru' : '开启后通过 PicPony 获取图库数据'}`
                 : '正在检测线路…'
             }
             checked={relay}

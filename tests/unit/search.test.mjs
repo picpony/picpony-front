@@ -640,3 +640,41 @@ test('image search transports target the unified /api/search/* BFF routes', asyn
   assert.equal(result.total, 1);
   assert.equal(result.images[0].id, 7);
 });
+
+test('D1 public lookup preserves full tag names, does not paginate, and distinguishes errors', async () => {
+  const name = 'oc:Littlepip (alternate) & 100%';
+  const tag = {
+    id: 77,
+    en: name,
+    cn: '小皮',
+    aliases: ['小马'],
+    description: '说明',
+    search_count: 5,
+    category: 'oc',
+    restricted: false,
+    sensitive: false,
+  };
+  const calls = [];
+  let payload = { tag };
+  env.setFetch(async (url, init) => {
+    calls.push(new URL(url, 'https://app.invalid'));
+    assert.equal(new Headers(init.headers).get('authorization'), null);
+    return payload === null
+      ? Response.json({ error: { code: 'BUSY', message: '暂不可用' } }, { status: 503 })
+      : Response.json(payload);
+  });
+  assert.equal((await semantic.lookupTag(name)).id, 77);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].pathname, '/api/v1/dictionary/tags/exact');
+  assert.equal(calls[0].searchParams.get('name'), name);
+  assert(!calls[0].searchParams.has('suggest'));
+  payload = { tag: null };
+  assert.equal(await semantic.lookupTag(name), null);
+  payload = { tag: { ...tag, sensitive: true } };
+  assert.equal(await semantic.lookupTag(name), null);
+  payload = { tag: { ...tag, en: 'littlepip' } };
+  await assert.rejects(semantic.lookupTag(name), { kind: 'invalid' });
+  payload = null;
+  await assert.rejects(semantic.lookupTag(name), { status: 503 });
+  assert.equal(calls.length, 5);
+});

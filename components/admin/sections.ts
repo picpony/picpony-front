@@ -13,6 +13,8 @@ import {
   MdGroups,
   MdManageSearch,
   MdMessage,
+  MdMenuBook,
+  MdOutlineMenuBook,
   MdNotifications,
   MdOutlineAnalytics,
   MdOutlineAnimation,
@@ -38,7 +40,6 @@ import {
   MdRouter,
   MdShield,
   MdSpeed,
-  MdStorage,
   MdStore,
   MdToll,
   MdTranslate,
@@ -60,7 +61,7 @@ type Glyph = ComponentType<{ size?: number }>;
  * `glyph` is the filled mark the heading shows. `outline` is the rail's rest state — the rail
  * swaps to `glyph` on the selected tab (the navigation-drawer rule in `docs/design/primitives.md`).
  * It is omitted wherever Material Icons draws the pair *identically* — 开发者模式, 吉祥物管理,
- * 数据维护, 图片屏蔽库, 经验与金币, 其他功能, 全站线路, 智能搜索, 文本翻译 — and there the
+ * 图片屏蔽库, 经验与金币, 其他功能, 全站线路, 智能搜索, 翻译服务 — and there the
  * selected pill, the emphasized label and the ink carry the state alone, exactly as `SidebarNav`
  * does for its magnifier. Do not substitute a different concept to get a second weight: the
  * heading and the tab would stop naming one thing.
@@ -68,6 +69,7 @@ type Glyph = ComponentType<{ size?: number }>;
 export const ADMIN_SECTIONS = {
   welcome: { label: '概览', glyph: MdDashboard, outline: MdOutlineDashboard },
   glossary: { label: '词库编辑', glyph: MdBook, outline: MdOutlineBook },
+  wiki: { label: '百科管理', glyph: MdMenuBook, outline: MdOutlineMenuBook },
   users: { label: '用户管理', glyph: MdPeople, outline: MdOutlinePeople },
   notifications: { label: '通知管理', glyph: MdNotifications, outline: MdOutlineNotifications },
   announcement: { label: '公告管理', glyph: MdCampaign, outline: MdOutlineCampaign },
@@ -80,7 +82,6 @@ export const ADMIN_SECTIONS = {
   mascots: { label: '吉祥物管理', glyph: MdPets },
   ponies: { label: '桌面小马', glyph: MdAnimation, outline: MdOutlineAnimation },
   'seasonal-themes': { label: '节日主题', glyph: MdPalette, outline: MdOutlinePalette },
-  'data-import': { label: '数据维护', glyph: MdStorage },
   reports: { label: '举报处理', glyph: MdReport, outline: MdOutlineReport },
   blacklist: { label: '图片屏蔽库', glyph: MdBlock },
   wealth: { label: '经验与金币', glyph: MdToll },
@@ -88,7 +89,7 @@ export const ADMIN_SECTIONS = {
   routes: { label: '全站线路', glyph: MdAltRoute },
   statistics: { label: '访问统计', glyph: MdAnalytics, outline: MdOutlineAnalytics },
   semantic: { label: '智能搜索', glyph: MdManageSearch },
-  'text-translation': { label: '文本翻译', glyph: MdTranslate },
+  'text-translation': { label: '翻译服务', glyph: MdTranslate },
   relay: { label: '中转服务', glyph: MdRouter, outline: MdOutlineRouter },
   'rate-management': { label: '频率与临时封禁', glyph: MdSpeed, outline: MdOutlineSpeed },
   'ai-assistant': { label: '模型配置', glyph: MdAutoAwesome, outline: MdOutlineAutoAwesome },

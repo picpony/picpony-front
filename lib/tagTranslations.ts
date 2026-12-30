@@ -1,9 +1,8 @@
 import { getTagTranslations } from '@/lib/api/picpony';
+import { LS_KEYS } from '@/lib/constants';
 
 /**
- * 词库中文翻译的批量加载与缓存。词库的 en 存的是不带命名空间前缀的纯标签名
- * （接口验证：`character:trixie` 查不到、`trixie` 查得到），所以查询与缓存
- * 的 key 统一剥离 `xxx:` 前缀并转小写。
+ * Artist and OC names are full dictionary keys. Category prefixes such as character: remain aliases for bare names.
  *
  * 与 `tagCounts` 不同，未翻译的标签（miss）也会缓存，但 TTL 短得多：
  * 计数 miss 通常是查询失败，翻译 miss 则是"词库确实没有"这一稳定状态，
@@ -11,7 +10,7 @@ import { getTagTranslations } from '@/lib/api/picpony';
  * 的标签重新 POST 一遍。
  */
 
-const CACHE_KEY = 'picpony_tag_translations_v1';
+const CACHE_KEY = LS_KEYS.tagTranslations;
 const CACHE_LIMIT = 2000;
 const CACHE_EVICT = 500;
 /** 已翻译条目几乎不变；未翻译条目可能被社区补上，一天后重试。 */
@@ -77,10 +76,39 @@ function persist() {
   }
 }
 
-/** 剥离命名空间前缀：`artist:xxx` → `xxx` */
+/** Keep identities separate from category-only prefixes. */
 export function tagTranslationKey(tag: string): string {
+  if (/^(?:artist|oc)[:：]/i.test(tag)) return tag.toLowerCase();
   const colon = tag.indexOf(':');
   return (colon === -1 ? tag : tag.slice(colon + 1)).toLowerCase();
+}
+
+function forgetGlossary() {
+  cache = null;
+  inFlight.clear();
+}
+
+/** A local edit can change the spelling, category or visibility of a cached answer. */
+export function clearTagGlossary() {
+  forgetGlossary();
+  try {
+    localStorage.removeItem(CACHE_KEY);
+    // A removal alone sends no event if only another tab has a memory entry.
+    localStorage.setItem(LS_KEYS.tagGlossaryChanged, String(Date.now()));
+  } catch {
+    /* Storage is optional. */
+  }
+}
+
+/** Clear memory only on the receiving side; never echo another tab’s notification. */
+export function bindTagGlossaryRefresh(refresh: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== LS_KEYS.tagGlossaryChanged) return;
+    forgetGlossary();
+    refresh();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
 }
 
 function fresh(entry: CacheEntry | undefined, now = Date.now()): entry is CacheEntry {
@@ -148,7 +176,7 @@ async function readBatch(keys: string[]): Promise<Batch> {
     rows.set(key, fresh(hit) ? hit : undefined);
   }
   const data = await getTagTranslations(keys).catch(() => null);
-  if (!data?.translations) return rows;
+  if (cache !== entries || !data?.translations) return rows;
 
   const now = Date.now();
   for (const key of keys) {
@@ -167,7 +195,7 @@ async function readBatch(keys: string[]): Promise<Batch> {
 }
 
 /**
- * 各标签的中文翻译，key 为剥离前缀后的小写名；词库未收录的标签对应 null
+ * Translations use tagTranslationKey; a known miss maps to null.
  * （与 `tagCounts` 的 null 语义一致：null 也是"已查询过"的结果，调用方据此
  * 停止追问）。`onPartial` 会在每组结果到达时被调用（缓存命中在下一微任务、
  * 请求逐批），让画面先拿到手头已有的翻译。
@@ -213,6 +241,7 @@ export async function loadTagTranslations(
   await Promise.all(
     Array.from(groups, async ([request, keys]) => {
       const rows = await request;
+      if (cache !== entries) return;
       const translations: TagGlossary['translations'] = Object.create(null);
       const categories: TagGlossary['categories'] = Object.create(null);
       for (const key of keys) {

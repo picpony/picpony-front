@@ -48,6 +48,18 @@ const UPSTREAM_TIMEOUT_MS = 30_000;
 const AUTO_TAG_TIMEOUT_MS = 80_000;
 /** The server allows 90s for Derpibooru to fetch and process the staged image. */
 const PUBLISH_TIMEOUT_MS = 105_000;
+const DICTIONARY_DOWNLOAD = /^\/editor\/dictionary\/exports\/(?:translated|[^/]+\/download)$/;
+const EXPORT_IDLE_MS = 60_000;
+
+/** Allow the backend to report its own timeouts without extending unrelated requests. */
+function responseTimeout(method: string, path: string) {
+  if (method !== 'POST') return UPSTREAM_TIMEOUT_MS;
+  if (path === '/translations') return 40_000;
+  if (path === '/admin/translation/test') return 75_000;
+  if (path === '/me/auto-tags') return AUTO_TAG_TIMEOUT_MS;
+  if (path === '/me/derpi/images') return PUBLISH_TIMEOUT_MS;
+  return UPSTREAM_TIMEOUT_MS;
+}
 
 /**
  * A request **body** is not bounded by `UPSTREAM_TIMEOUT_MS` (review P1-F1). The backend answers only
@@ -170,6 +182,50 @@ function pacedBody(body: ReadableStream<Uint8Array>, controller: AbortController
     }),
   );
   return { stream, done: () => clearTimeout(timer) };
+}
+
+/** A large export can take minutes. Respect backpressure and fail a stalled stream
+ * rather than letting a partial file look complete. */
+function pacedExport(body: ReadableStream<Uint8Array>, signal: AbortSignal, upstream: AbortController) {
+  const reader = body.getReader();
+  // Errors can arrive between pulls while the client is still draining the last chunk.
+  void reader.closed.catch((error) => upstream.abort(error));
+  const timer = setTimeout(
+    () => upstream.abort(new DOMException('export stalled', 'TimeoutError')),
+    EXPORT_IDLE_MS,
+  ).unref();
+  let onAbort: () => void;
+  const finish = () => {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', onAbort);
+    reader.releaseLock();
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      start(sink) {
+        onAbort = () => {
+          sink.error(signal.reason);
+          void reader.cancel(signal.reason).catch(() => {});
+          finish();
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      },
+      async pull(sink) {
+        const { done, value } = await reader.read();
+        if (signal.aborted) return;
+        if (done) {
+          finish();
+          sink.close();
+        } else {
+          if (value.byteLength) timer.refresh();
+          sink.enqueue(value);
+        }
+      },
+      cancel: (reason) => upstream.abort(reason),
+    },
+    { highWaterMark: 0 },
+  );
 }
 
 /**
@@ -365,19 +421,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     }
   }
 
-  /* Bounded: without a signal the handler inherits the platform's socket timeout, so a hung
-     upstream hangs this route with it, holding a Node connection open. A bodyless or buffered
-     request gets one budget; a streamed body gets a pace instead (see `BODY_IDLE_MS`). */
+  /* A streamed upload gets an idle timeout and a separate answer budget. */
   const streamed = hasBody && buffered === null;
   const paceController = streamed ? new AbortController() : null;
-  const answerMs =
-    request.method !== 'POST'
-      ? UPSTREAM_TIMEOUT_MS
-      : suffix === '/me/auto-tags'
-        ? AUTO_TAG_TIMEOUT_MS
-        : suffix === '/me/derpi/images'
-          ? PUBLISH_TIMEOUT_MS
-          : UPSTREAM_TIMEOUT_MS;
+  const answerMs = responseTimeout(request.method, suffix);
   const paced = streamed && paceController ? pacedBody(overflowBody ?? request.body!, paceController, answerMs) : null;
   /* A streamed body with a declared length (every browser upload, XHR or fetch with FormData)
      keeps that length upstream, so it is not sent chunked either. Without one it has to be. */
@@ -385,16 +432,20 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   if (streamed && declaredLength !== null && /^\d+$/.test(declaredLength)) {
     headers.set('content-length', declaredLength);
   }
-  /* Bound the SSE response-headers handshake to `UPSTREAM_TIMEOUT_MS` so a dead upstream cannot
-     hold a Node socket open forever, then clear the timer as soon as headers arrive so the live
-     stream itself stays open for the turn's full duration. */
-  const sseConnectController = eventStream && !paceController ? new AbortController() : null;
-  const sseConnectTimer = sseConnectController
+  /* SSE and dictionary downloads share a response-header deadline, not a total deadline. */
+  const download = request.method === 'GET' && DICTIONARY_DOWNLOAD.test(suffix);
+  const streamController = (eventStream || download) && !paceController ? new AbortController() : null;
+  const connectTimer = streamController
     ? setTimeout(
-        () => sseConnectController.abort(new DOMException('upstream did not answer', 'TimeoutError')),
+        () => streamController.abort(new DOMException('upstream did not answer', 'TimeoutError')),
         UPSTREAM_TIMEOUT_MS,
       )
     : null;
+  const signal = paceController
+    ? AbortSignal.any([request.signal, paceController.signal, AbortSignal.timeout(BODY_TOTAL_MS)])
+    : streamController
+      ? AbortSignal.any([request.signal, streamController.signal])
+      : AbortSignal.any([request.signal, AbortSignal.timeout(answerMs)]);
   let upstream: Response;
   try {
     const init: RequestInit & { duplex: 'half' } = {
@@ -406,17 +457,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       duplex: 'half',
       redirect: 'manual',
       cache: 'no-store',
-      signal: paceController
-        ? AbortSignal.any([request.signal, paceController.signal, AbortSignal.timeout(BODY_TOTAL_MS)])
-        : sseConnectController
-          ? AbortSignal.any([request.signal, sseConnectController.signal])
-          : AbortSignal.any([request.signal, AbortSignal.timeout(answerMs)]),
+      signal,
     };
     upstream = await fetch(target, init);
-    if (sseConnectTimer) clearTimeout(sseConnectTimer);
   } catch {
-    if (sseConnectTimer) clearTimeout(sseConnectTimer);
-    paced?.done();
     /* The client's own body stopped arriving while its connection stayed open (review P4-O2): that
        is the visitor's network, not ours, and a 502 read as 「服务暂时不可用」. A 408 is the honest
        status — the request never finished — and `stageUpload` words it as an interrupted upload.
@@ -430,10 +474,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
        for. A timeout and a refused connection are one answer here — the backend is
        not answering. */
     return sandboxJsonError(502, 'UPSTREAM_UNAVAILABLE', 'PicPony 接口暂时不可用');
+  } finally {
+    if (connectTimer) clearTimeout(connectTimer);
+    paced?.done();
   }
-
-  /* Headers are in: the answer's own body is bounded by the total cap, not the pace. */
-  paced?.done();
 
   /* Only a write the backend has actually accepted may invalidate the public search definitions,
      the public image blacklist or the site status. Expire immediately: showing old rules after a
@@ -502,7 +546,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     void upstream.body.cancel().catch(() => {});
   }
 
-  return new Response(nullBody ? null : upstream.body, {
+  const body = nullBody ? null : upstream.body;
+  return new Response(download && streamController && body ? pacedExport(body, signal, streamController) : body, {
     status: upstream.status,
     statusText: upstream.statusText,
     headers: responseHeaders,

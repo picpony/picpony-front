@@ -1992,3 +1992,60 @@ test('an announcement body is Markdown, sent as the editor wrote it', () => {
   );
   assert.equal(model.announcementHtml, undefined, 'the HTML converter is gone');
 });
+
+test('Lens accepts only editable fields, enforces key, cache and timeout limits and preserves the read revision', () => {
+  const cfg = {
+    translate_enabled: true,
+    timeout_ms: '40000',
+    cache_mib: '256',
+    revision: '0',
+    api_key: '',
+    clear_key: false,
+    endpoint: 'https://ignored.invalid',
+  };
+  const body = model.lensPayload(cfg);
+  assert.equal(body.endpoint, undefined);
+  assert.equal(body.expected_revision, 0);
+  assert.equal(body.cache_mib, 256);
+  for (const wrong of [
+    { cache_mib: '15' },
+    { cache_mib: '2049' },
+    { timeout_ms: '4999' },
+    { api_key: 'short' },
+    { clear_key: true },
+    { revision: '' },
+  ])
+    assert.throws(() => model.lensPayload({ ...cfg, ...wrong }));
+});
+
+test('Lens saves only a versioned write and tests the saved service without sending credentials', async () => {
+  const { api, calls } = fixture(() => ({ ok: true, elapsed_ms: 42, bytes: 107 }));
+  await api.saveLens('fixture-token', {
+    translate_enabled: true,
+    timeout_ms: '40000',
+    cache_mib: '256',
+    revision: '0',
+    api_key: '',
+    clear_key: false,
+  });
+  await api.probeLens('fixture-token', false);
+  await api.probeLens('fixture-token', true);
+  assert.deepEqual(plain(calls[0].options.json), {
+    translate_enabled: true,
+    timeout_ms: 40000,
+    cache_mib: 256,
+    expected_revision: 0,
+    api_key: '',
+    clear_key: false,
+  });
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.path]),
+    [
+      ['PUT', '/admin/translation'],
+      ['GET', '/admin/translation/health'],
+      ['POST', '/admin/translation/test'],
+    ],
+  );
+  assert.ok(calls.every((c) => c.options.token === 'fixture-token'));
+  assert.ok(calls.slice(1).every((c) => !c.options.json));
+});

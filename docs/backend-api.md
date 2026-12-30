@@ -62,6 +62,72 @@ A `CSRF_MISMATCH` refusal happens before the handler runs. Transport refreshes v
 
 Adapters map Rust's actual field names to domain types. Validate real inputs and nullable fields; do not add speculative aliases or coercions for fields whose types are guaranteed. `readObject` and `listOf` remain appropriate for third-party Derpibooru and image-search responses.
 
+## Dictionary workbench
+
+- Apply migrations 0069 (feedback) and 0070 (batch plans and history), then deploy the Rust API before the client. Image details use `GET /dictionary/tags/exact?name=…`, never a page of fuzzy results. Keep `oc:` and `artist:` in the lookup and translation cache key. A successful miss is `{ "tag": null }`; transport errors are not misses.
+- Single tag deletion uses `DELETE /editor/dictionary/tags/{id}?expected_revision=N`. Include zero. Missing or stale revisions return 409; refresh before reconfirming.
+- Create-only TXT exchange uses `en = cn, alias` or `#!picpony-v1 ` followed by a JSON string array `[en, cn, ...aliases]` for delimiter-sensitive rows. Use JSON for full metadata and translation updates.
+- Editors follow `/admin?tab=glossary&editTag=…` to the authenticated `GET /editor/dictionary/tags/exact` read. The authenticated list is `GET /editor/dictionary/tags`. Public lists, suggestions, exact reads and bulk translations exclude sensitive rows.
+- Search is literal by default. The expanded filter sends `advanced=true`, optionally `exact=true`. For example, `(en:oc:* OR en:artist:*) AND 原创` finds original translations in both namespaces. The list and filtered exports share the same grammar.
+- POST/PUT send independent `original_translation`, `sensitive` and `restricted` flags. Omitted flags retain their values on update. Keep the revision guard and handle `409 ALREADY_EXISTS` on a duplicate canonical name, even after a successful preflight check.
+
+### Batch management
+
+Selection is local to one signed-in console. Keep each selected ID, spelling and original revision across ordinary page and filter changes, including when a new page contains a selected row. Re-select a changed item explicitly. Duplicate mode uses `GET /editor/dictionary/duplicates?group_by=en|cn&page=1&limit=20` with group-based pagination. Only complete English groups are eligible for conservative suggestions; the operator always decides what to delete.
+
+- POST `/editor/dictionary/batches/preview` with `operation` (attributes or delete), `note` and `items`. Each item names `id` and `expected_revision`. Only attribute items include `patch`: omit a field to leave it untouched. Quick marking uses the same endpoint with one patch per changed item. Limits are 500 attribute edits or 200 deletions. The preview reports changes, no-ops, conflicts and refused items. Any conflict blocks the entire submission.
+- POST `/editor/dictionary/corrections/preview` with `terms`, `method` (alias, reset or replace), optional replacement, excluded IDs and a note. Match whole names only. A reset clears every alias on a matching row, not just the matching alias. Re-preview any exclusion.
+- GET `/editor/dictionary/batches` (12 records per page) and `/editor/dictionary/batches/{id}` show committed changes. POST `/editor/dictionary/batches/{id}/undo` only previews an undo. Deletion is permanent; never offer undo on a deletion or another undo.
+- All valid previews are actor-bound for ten minutes. Only POST `/editor/dictionary/batches` with `{ batch_id }` and an idempotency key commits a plan. On conflict, preserve the user's edits and refresh the list. On an unknown outcome, check history before taking any further action; do not automatically resubmit.
+- Editors can mark individual tags sensitive. Only administrators can remove the mark, manage it in bulk, filter by it, delete a sensitive tag or inspect sensitive history. Public dictionary visibility remains unchanged.
+
+### Feedback review
+
+- Apply backend migration 0069 before deploying this API and frontend. The UI still requires sign-in for submissions; the backend accepts guest submissions for compatibility. POST /dictionary/feedback sends separate `tag`, `content` and `suggestion` values. Only legacy rows with a null suggestion use a marked final line from the report.
+- GET /editor/dictionary/feedback returns cursor-paged reports and global counts for pending, processed, rejected, all and pending guests. Each row includes a revision, the current translation, the number of pending reports for that name and a staff-only review note. Overview and glossary reuse the pending queue resource.
+- To accept a report, POST or PUT the dictionary tag **once**, adding `feedback: { id, expected_revision, note }` alongside the tag fields and its own version. Do not send a second status write. Cancel, switching entries or leaving a creation dialog detaches the report. A conflict leaves the draft available for review.
+- To reject or reopen a report, PUT /editor/dictionary/feedback/{id} with `status`, `expected_revision` and an optional internal `note`. Do not retry unconfirmed writes. POST /admin/guest-feedback/deletions requires explicit confirmation in the UI and an idempotency key; it affects **all** pending guest reports, not just the current page.
+
+## Translation workbench
+
+The optional translation desk splits names into local reference words without changing the full tag. Derpibooru reads are opt-in; only exact matches are shown. References modify the draft only. The existing text translation hook translates individual descriptions only on request. Whole-library progress uses stats.total and stats.translated; ten_plus excludes artist and OC prefixes and requires at least ten pictures. The leaderboard counts translated tags by last editor. Select a contributor to reset conflicting filters and search for the exact username with the ordinary translator filter. The first ten rows come from list statistics, and the full list is requested only on expansion.
+
+Admins can open the sensitive-only view from the glossary toolbar. Advanced conditions invalid_name, invalid_category and invalid_alias find naming, category and normalized alias issues without modifying data.
+
+## Dictionary imports and exports
+
+- The existing plain-text import remains create-only. JSON and JSONL accept an array, `{tags:[…]}`, `{entries:[…]}`, or one JSON object per line. Preview invalid and duplicate source rows before submitting; new rows must pass the editor role and current backend validation. This release does not import the legacy UPDATE .txt format.
+- The separate `更新已有翻译` tool allows per-field selection after choosing a row. It accepts legacy JSON/JSONL (including comment lines), keeps the first valid spelling and reports physical line numbers or one-based array positions. POST /editor/dictionary/import-preview reads at most 20 names per page. A missing or ambiguous match is not writable. Empty fields preserve existing content. Category, popularity and flags cannot be supplied by the file. Review and select replacements explicitly. Each selected PUT carries the preview revision and a fresh idempotency key; a conflict needs a new preview. An unknown receipt stops subsequent writes.
+- Create-only imports use one write per row. A 409 is a known skip. Network/timeouts/5xx are uncertain outcomes; report their source rows and do not retry automatically. Check for an exact existing tag before any manual retry. The client caps each serialized import at 900 KiB and at 10,000 rows.
+- Current-page TXT remains round-trippable through the text parser. Current-page JSON includes only the row fields intended for re-import. Neither is a full-library export.
+- Export translated-only with GET /editor/dictionary/exports/translated (streaming NDJSON). Filtered full export uses the existing POST /editor/dictionary/exports → GET /{id} → GET /{id}/download lifecycle. Poll status, honour cancellation and expiry, and verify the browser actually receives non-empty bytes. A successful job creation is not a completed export.
+- Never repeat a filtered export POST after an unknown acknowledgement. Keep the job ID once returned; status reads can be retried, while the download GET is safe to repeat. The backend enforces per-account concurrent job limits.
+
+## Wiki workbench
+
+The glossary combines wiki_overlap, exclude_artist and exclude_oc with ordinary search, advanced filters and background exports. Only an expanded editor requests GET /wiki/match. Ignore partial alternate-name matches. Applying selected fields edits the draft only; an explicit save still uses the original dictionary revision. Wiki writes invalidate cached comparisons and dictionary pages.
+
+The Rust wiki API is exposed through the normal same-origin admin transport. Public reads use `GET /wiki/entries?keyword=…&page=1&limit=50`; editors use `GET /editor/wiki/duplicates?page=1&limit=50`. Read results are pages, not an invitation to fetch all entries to the browser.
+
+Administrators create and update with `POST /admin/wiki/entries` and `PUT /admin/wiki/entries/{id}`. Updates must carry the row's `expected_revision`. Deletion uses `DELETE /admin/wiki/entries/{id}?expected_revision=N`. Preserve every field, particularly `locked`; stale edits show a conflict and must not retry automatically.
+
+JSON and text imports are administrator-only: `POST /admin/wiki/imports {entries:[…]}` and `POST /admin/wiki/text-imports {lines:[…]}`. The panel caps files and the normalized UTF-8 request at 900 KiB and accepts up to 10,000 entries. Accept plain arrays, entries wrappers and legacy _embedded arrays. Map zhfan/zhoff to voice fields, fancite/offcite to citations and zhalter or alternate spellings to the alternate name. JSON replaces the unlocked record, while text preserves alternate names and citations. Both skip locked entries. Keep blank lines in the text request: invalid_indices are zero-based source positions. Report one-based failures and retain only those rows for manual correction. Current-page exports use the loaded page only. JSON includes all editable fields; TXT uses four columns. Quote fields with commas, quotes or line breaks and double embedded quotes. Keep each logical record at its starting line with empty placeholders for continuation lines. Unclosed quotes prevent submission. English names must not span lines.
+
+POST /admin/wiki/batches takes lock, unlock or delete plus 1–200 versioned rows. Frozen selections survive page changes. The server rejects the entire transaction for stale rows or a deletion containing locked rows. Import defaults to fill_only=true in this panel and never arbitrarily chooses a duplicate from the database.
+
+To trim quotes, post `{confirm:false}` to `/editor/wiki/maintenance/trim-quotes`. Review the affected count and up to five before/after examples. Submit `{confirm:true,expected_revision:N}` with the preview revision. A 409 requires another preview. Only paired outer quotes on unlocked English names are removed, never quotes in other fields.
+
+Full-table maintenance is separate from ordinary editing and editor-authorized: `POST /editor/wiki/maintenance/{merge-alternates|deduplicate|split-names} {confirm:true}`. Clear unlocked entries only using `POST /admin/wiki/clearing {confirm:true}`. Show an action-specific confirmation first. These operations run transactionally; a lost answer is unknown, not permission to resubmit. All maintenance skips locked entries. Deletion requires unlocking first, using a separate revision-checked save without changing text. Deduplication keeps locked entries first, then the richer row, then the lower ID. Splitting copies entry fields to each new name. Route-level role checks remain authoritative.
+
+## Translation services
+
+Use `/admin?tab=text-translation` for both services. Text uses the existing Azure configuration and POST /translations. Tests use saved settings, not draft values. Only the server handles provider credentials. Text requests allow 30 seconds at the provider, 35 at Rust, 40 at the proxy and 45 in the browser.
+
+- GET/PUT /admin/translation reads or replaces Lens settings. Send translate_enabled, timeout_ms (5000–60000), cache_mib (16–2048), expected_revision, api_key (empty to keep), clear_key and an idempotency key. A 409 requires review. The loopback address is not user-editable.
+- GET /admin/translation/health is a liveness probe only. Confirm before POST /admin/translation/test, which sends a fixed test image using the saved key. Allow up to 75 seconds on the frontend proxy. A successful response confirms that the JPEG decoded.
+- POST /translation/requests with the canonical HTTPS gallery image URL in `image`. Repeated requests for the same image share one translation. Poll GET /translation/requests?image=… only while translating; stop on completed, failed or not_found. A completed result references a same-origin JPEG under /api/v1/translation/files/. A different picture while busy returns 429. No plugin fallback, claim, submission or queue administration endpoints remain.
+- Run PostgreSQL migration 0073 before deploying. The switch defaults off. The server needs its secret keyring and a Lens worker reachable on loopback that returns JPEG. Do not put internal keys in public environment variables or browser storage.
+
 ## Image auto-tagging
 
 - After an image is selected, `GET /me/auto-tags/status` reports `{available}`. Selection alone must not send the image.
@@ -91,7 +157,7 @@ The browser reaches the Rust backend through the same-origin [API proxy](../app/
 
 - Removes application preference cookies. The device cookie is only sent to the challenge and login POSTs; the challenge cookie also reaches registration, resend, reset and search feedback. Neither accompanies anonymous media reads.
 - Preserves multiple `Set-Cookie` headers. On plain HTTP it strips `Secure` and replaces `SameSite=None` with `Lax` for local testing; use HTTPS in production.
-- Bounds bodyless requests at 30 seconds; upload bodies use the `BODY_IDLE_MS` pacing rule.
+- Ordinary bodyless requests have a 30-second deadline. For the two dictionary download GETs (`/editor/dictionary/exports/translated` and `/editor/dictionary/exports/{id}/download`), allow 30 seconds for headers and 60 seconds of inactivity between chunks, not a fixed deadline for the whole file. Upload bodies use `BODY_IDLE_MS` pacing.
 - Passes `Accept: text/event-stream` through unbuffered and without the total deadline, so the AI turn's live reply may outlast the ordinary read bound; `X-Accel-Buffering: no` keeps a front proxy from collecting it.
 - Forwards conditional validators (`If-None-Match`, `If-Modified-Since`) and passes `ETag`, `Last-Modified`, and null-body `204`/`205`/`304` answers through cleanly.
 - Sets `X-Content-Type-Options: nosniff`, `SANDBOX_CSP` and `X-Robots-Tag: noindex, nofollow` on every upstream and local-error (`400`, `408`, `413`, `499`, `502`) response.
@@ -104,3 +170,16 @@ Server readers and route handlers use `upstreamOrigin()` from [lib/upstream.serv
 ## Verification
 
 Run `bun run check` after transport or adapter changes. The focused suites are `tests/unit/apiTransport.test.mjs`, `tests/unit/apiErrors.test.mjs` and `tests/unit/sessionAndTags.test.mjs`. If reads change, also run `bun run net:audit`.
+
+### Upstream source snapshots
+
+Deploy backend migrations 0071 and 0072 before enabling source updates. Administrators use 词库编辑 → 工具 → Derpibooru 数据更新, separate from create-only text or JSON import. The active dataset determines the rating sample. A preview does not change live results.
+GET /admin/dictionary/imports returns the latest jobs and active/previous image dataset identifiers.
+POST creates a tags (.ppsync) or images (.ppdata) job. PUT /admin/dictionary/imports/{id}/chunks
+carries ordered 512 KiB binary slices encoded as base64 JSON. For explicit resume, the uploader requests
+`GET /admin/dictionary/imports/{id}/chunks?from_part=N` for up to 32 ordered `{part,sha256}` entries per page.
+Check the job kind, size and received bytes on every page and compare each prefix slice with Web Crypto.
+Upload only the remaining bytes; stop on any mismatch or missing part. Refresh after an uncertain response; never automatically replay a decision.
+POST /admin/dictionary/imports/{id}/decision requests publish, cancel or rollback. Publishing the
+dictionary replaces source counts and categories only; rollback applies to versioned image indexes
+only. GET /editor/dictionary/restriction-stats is an on-demand suggestion, never a flag write.
