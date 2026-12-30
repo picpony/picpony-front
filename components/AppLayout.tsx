@@ -104,6 +104,7 @@ import {
   mergeSessionUser,
   readToken,
   readUserInfo,
+  removeLegacyDerpiKey,
   updateUserInfo,
   useMediaQuery,
   useSession,
@@ -126,20 +127,6 @@ import { parseSidebarMode, type SidebarMode } from '@/lib/sidebarMode';
  * `kind` its own `prefetch` declares, whose enum Next does not export; this is its `full` member.
  */
 const FULL_PREFETCH = 'full' as NonNullable<Parameters<ReturnType<typeof useRouter>['prefetch']>[1]>['kind'];
-
-/**
- * The account's Derpibooru key, mirrored where the request layer reads it. Outside the component
- * on purpose: the React Compiler cannot lower a conditional inside a try block, and one inside
- * the shell's session effect made it skip the whole shell.
- */
-function mirrorDerpiApiKey(key: unknown) {
-  try {
-    if (typeof key === 'string' && key) localStorage.setItem(LS_KEYS.derpiApiKey, key);
-    else localStorage.removeItem(LS_KEYS.derpiApiKey);
-  } catch {
-    /* Blocked storage: the key stays in the session object, which is where reads go. */
-  }
-}
 
 function SearchBar() {
   const router = useRouter();
@@ -839,6 +826,7 @@ export default function AppLayout({
      and a change in another tab alike. Initial hydration adopts the current token
      without remounting the public SSR content or discarding the login's warm read. */
   useEffect(() => {
+    removeLegacyDerpiKey();
     let previous = readToken();
     const changed = () => {
       const current = readUserInfo();
@@ -850,9 +838,9 @@ export default function AppLayout({
         setSessionEpoch((epoch) => epoch + 1);
       }
       previous = next;
-      mirrorDerpiApiKey(current?.derpiApiKey);
     };
     const onStorage = (event: StorageEvent) => {
+      if (event.key === LS_KEYS.derpiApiKey || event.key === LS_KEYS.userInfo) removeLegacyDerpiKey();
       if (event.key === null || event.key === LS_KEYS.userInfo) changed();
     };
     window.addEventListener('user_info_updated', changed);
@@ -870,7 +858,17 @@ export default function AppLayout({
      The badge also **polls every 60s while the tab is visible** (decision 13): a
      message arriving while the user reads a thread must reach the bell without a
      navigation. `refetchInterval` skips hidden and offline ticks and reads once on return. */
-  const session = useResource(sessionUser, token ? { token } : SKIP);
+  /* A binding changed on another device must also retire an already open private list,
+     including one underneath an image detail. Only refresh account data, not the list itself. */
+  const watchesBinding =
+    backgroundPathname === '/upload' ||
+    backgroundPathname === '/block-groups' ||
+    backgroundPathname === '/favorites' ||
+    backgroundPathname === '/settings' ||
+    (storedUser?.id != null && backgroundPathname === `/user/${storedUser.id}`);
+  const session = useResource(sessionUser, token ? { token } : SKIP, {
+    refetchInterval: watchesBinding ? 60_000 : undefined,
+  });
   const unread = useResource(unreadCounts, token ? { token } : SKIP, { refetchInterval: 60_000 });
 
   /* `/messages` marking a tab read moves this badge with no event and no second request: it
@@ -886,8 +884,8 @@ export default function AppLayout({
   const forumUnread = token ? (unread.data?.forum ?? 0) : 0;
 
   /* Fold the server's answer back into storage. Separate from the read because it is a
-     *write*: `mergeSessionUser` keeps the three client-held fields the server does not return
-     (`token`, `csrfToken`, `derpiApiKey`) and hands the rest over. Guarded on the serialised
+     *write*: `mergeSessionUser` preserves the bearer and CSRF tokens and guards against
+     a credential change that raced this read. Guarded on the serialised
      result so a cache hit does not set an identical object and re-render the whole shell. */
   useEffect(() => {
     const result = session.data;

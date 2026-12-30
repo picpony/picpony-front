@@ -45,16 +45,12 @@ export function useAccount(): Account | null {
  * Fold a successful change into the session and the cached read together, for the current account
  * only — so neither a stale read nor a response for a previous login can replay over it.
  */
-export function saveAccountFields(
-  token: string,
-  fields: Partial<AccountRecord>,
-  device?: Pick<StoredUserInfo, 'derpiApiKey'>,
-): boolean {
+export function saveAccountFields(token: string, fields: Partial<AccountRecord>): boolean {
   const current = readUserInfo();
   if (!current || current.token !== token) return false;
   const cached = sessionUser.peek({ token }).data;
   if (cached?.kind === 'ok') sessionUser.write({ token }, { ...cached, user: { ...cached.user, ...fields } });
-  return updateUserInfo(token, { ...fields, ...device });
+  return updateUserInfo(token, fields);
 }
 
 export const text = (value: unknown): string => (typeof value === 'string' ? value : '');

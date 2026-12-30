@@ -254,7 +254,7 @@ test('Derpibooru image comments always pass the Everything filter so restricted 
   assert.equal(new URL(query.withDerpiContentFilter(tagSearch, 'developer')).searchParams.has('filter_id'), false);
 });
 
-test('user ids, featured keys and explicit search sorts cannot append URL parameters', async () => {
+test('user ids and explicit search sorts cannot append URL parameters, and featured reads are anonymous', async () => {
   const urls = [];
   env.setFetch(async (url) => {
     const target = new URL(String(url), 'https://app.invalid');
@@ -293,9 +293,8 @@ test('user ids, featured keys and explicit search sorts cannot append URL parame
   await picpony.getUserProfile('583672');
   assert.equal(urls.at(-1).pathname, '/api/v1/users/583672');
   assert.equal(urls.at(-1).search, '');
-  const key = 'secret&filter_id=0#fragment';
-  await derpi.getFeatured(key);
-  assert.equal(urls.at(-1).searchParams.get('key'), key);
+  await derpi.getFeatured();
+  assert.equal(urls.at(-1).searchParams.has('key'), false);
   assert.equal(urls.at(-1).searchParams.has('filter_id'), false);
   await client.fetchDerpiImages('https://derpibooru.org/api/v1/json', {
     query: 'pony',
@@ -358,11 +357,26 @@ test('request cancellation interrupts a retry delay without another fetch', asyn
   assert.equal(released, true);
 });
 
-test('featured resources partition two account API keys and forum errors never become empty lists', async () => {
-  assert.notEqual(
-    catalogue.featuredImage.keyOf({ apiKey: 'key-a' }),
-    catalogue.featuredImage.keyOf({ apiKey: 'key-b' }),
+test('featured reads share an anonymous cache but pin the requested upstream filter', async () => {
+  const urls = [];
+  env.setFetch(async (url) => {
+    urls.push(new URL(url));
+    return json({ image: { id: 42 } });
+  });
+  const featured = catalogue.featuredImage;
+  assert.equal(featured.keyOf({}), featured.keyOf({ contentFilter: 'safe' }));
+  env.values.set(LS_KEYS.contentFilter, 'developer');
+  assert.notEqual(featured.keyOf({}), featured.keyOf({ contentFilter: 'safe' }));
+  await featured.read({ contentFilter: 'safe' });
+  await featured.read({});
+  assert.deepEqual(
+    urls.map((url) => url.searchParams.get('filter_id')),
+    [null, '56027'],
   );
+  assert.ok(urls.every((url) => !url.searchParams.has('key')));
+});
+
+test('forum errors never become empty lists', async () => {
   /* The Rust backend's failure: a non-2xx `{"error":{code,message}}` — a typed ApiError, never rows. */
   env.setFetch(async () => json({ error: { code: 'UPSTREAM_FAILURE', message: 'upstream failure' } }, { status: 502 }));
   await assert.rejects(
@@ -503,19 +517,39 @@ test('only the current owner can list private uploads, without creating a public
     global_api_third_party_url: 'https://mirror.invalid',
     global_api_third_party_pass_api_key: false,
   });
-  const owner = { id: 7, token: 'owner-token', upstream_credential_status: 'key_verified', derpiApiKey: 'private&key' };
+  const owner = {
+    id: 7,
+    token: 'owner-token',
+    upstream_credential_status: 'key_verified',
+    upstream_credential_revision: 0,
+  };
   env.values.set(LS_KEYS.userInfo, JSON.stringify(owner));
+  env.values.set(LS_KEYS.activeHiddenTags, JSON.stringify(['blocked']));
+  env.values.set(LS_KEYS.banAnthro, 'true');
+  env.values.set(LS_KEYS.onlyPony, 'true');
   const profile = { id: 7, upstream_identity: null, visibility: { showUploads: true } };
   catalogue.userProfile.seed({ id: '7' }, profile, Date.now());
   catalogue.userProfile.seed({ id: '8' }, { ...profile, id: 8 }, Date.now());
   const args = { id: '7', page: 2, perPage: 12, token: owner.token, fp: catalogue.browsingFingerprint() };
-  const mine = { ...args, ownerKey: owner.derpiApiKey };
+  const mine = { ...args, ownerRevision: owner.upstream_credential_revision };
   const urls = [];
-  env.setFetch(async (url) => {
-    const relay = new URL(url, 'https://app.invalid');
-    assert.equal(relay.pathname, '/api/relay');
-    urls.push(new URL(relay.searchParams.get('url')));
-    return json({ total: 23, images: [{ id: 91, uploader_id: 20, uploader: 'Not identity evidence' }] });
+  env.setFetch(async (url, init) => {
+    urls.push(new URL(url, 'https://app.invalid'));
+    assert.equal(new Headers(init.headers).get('authorization'), `Bearer ${owner.token}`);
+    assert.equal(init.cache, 'no-store');
+    blockFilters.installPublicBlacklist([94]);
+    return json({
+      total: 23,
+      images: [
+        { id: 91, tags: ['safe', 'pony'], uploader_id: 20, uploader: 'Not identity evidence' },
+        { id: 92, tags: ['explicit', 'pony'] },
+        { id: 93, tags: ['safe', 'pony', 'Blocked'] },
+        { id: 94, tags: ['safe', 'pony'] },
+        { id: 95, tags: ['safe'] },
+        { id: 96, tags: ['safe', 'pony', 'anthro'] },
+        { id: 97, tags: ['safe', 'pony', 'nightmare fuel'] },
+      ],
+    });
   });
   const uploads = catalogue.userUploads;
   assert.equal((await uploads.read(args)).binding, 'unbound', 'ordinary prefetch stays public');
@@ -527,31 +561,44 @@ test('only the current owner can list private uploads, without creating a public
     [91],
   );
   assert.equal(urls.length, 1);
-  assert.equal(urls[0].hostname, 'derpibooru.org');
-  assert.equal(urls[0].searchParams.get('key'), owner.derpiApiKey);
-  assert.equal(urls[0].searchParams.get('page'), '2');
-  assert.equal(urls[0].searchParams.get('per_page'), '12');
-  assert.match(urls[0].searchParams.get('q'), /my:uploads/);
-  assert.match(urls[0].searchParams.get('q'), /-explicit/);
+  assert.equal(urls[0].origin, 'https://app.invalid');
+  assert.equal(urls[0].pathname, '/api/v1/me/derpi/uploads');
+  assert.deepEqual(Object.fromEntries(urls[0].searchParams), {
+    expected_credential_revision: '0',
+    page: '2',
+    per_page: '12',
+  });
   assert.equal(catalogue.userProfile.peek({ id: '7' }).data.upstream_identity, null);
   assert.equal((await uploads.read({ ...args, token: null })).binding, 'unbound');
   assert.equal((await uploads.read({ ...args, token: 'visitor' })).uploads.length, 0);
   await assert.rejects(uploads.read({ ...mine, id: '8' }), { kind: 'invalid' });
   await assert.rejects(uploads.read({ ...mine, token: 'visitor' }), { kind: 'invalid' });
-  await assert.rejects(uploads.read({ ...mine, ownerKey: 'wrong' }), { kind: 'invalid' });
-  env.values.set(LS_KEYS.userInfo, JSON.stringify({ ...owner, derpiApiKey: 'replacement' }));
+  await assert.rejects(uploads.read({ ...mine, ownerRevision: 1 }), { kind: 'invalid' });
+  env.values.set(LS_KEYS.userInfo, JSON.stringify({ ...owner, upstream_credential_revision: 1 }));
   await assert.rejects(uploads.read({ ...mine, page: 3 }), { kind: 'invalid' });
-  assert.notEqual(uploads.keyOf(mine), uploads.keyOf({ ...mine, ownerKey: 'replacement' }));
+  assert.notEqual(uploads.keyOf(mine), uploads.keyOf({ ...mine, ownerRevision: 1 }));
   assert.equal(urls.length, 1, 'no private request for a visitor or stale credential');
 });
 
 test('every catalogue read forwards its AbortSignal through its real API adapter', async () => {
+  const credential = { token: 'fake', revision: 4 };
+  env.values.set(
+    LS_KEYS.userInfo,
+    JSON.stringify({
+      id: 2,
+      token: credential.token,
+      upstream_credential_status: 'verified',
+      upstream_credential_revision: credential.revision,
+    }),
+  );
   const cases = [
     [catalogue.homeFeed, { page: 2, sort: 'score', fp: 'safe|-|d|-|' }],
     [catalogue.searchFeed, { query: 'pony', page: 1, sortDir: 'desc' }],
-    [catalogue.featuredImage, { apiKey: 'fake-key' }],
+    [catalogue.featuredImage, {}],
     [catalogue.favePictures, { ids: [1] }],
-    [catalogue.derpiFaves, { apiKey: 'fake-key', page: 1 }],
+    [catalogue.derpiFaves, { ...credential, page: 1 }],
+    [catalogue.derpiFilters, credential],
+    [catalogue.derpiFilterTags, { ...credential, id: 1 }],
     [catalogue.forumPosts, { page: 1 }],
     [catalogue.forumThread, { id: '1', page: 1 }],
     [catalogue.userProfile, { id: '1' }],

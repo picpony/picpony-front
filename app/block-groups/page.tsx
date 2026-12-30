@@ -59,7 +59,8 @@ export default function BlockGroupsPage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<BlockGroupDraft>(() => draftOf(null));
   const [saving, setSaving] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
+  const [importOwner, setImportOwner] = useState<string | null>(null);
+  if (importOwner && importOwner !== token) setImportOwner(null);
   const [deleting, setDeleting] = useState<ReadonlySet<number>>(() => new Set());
   const toggles = useRef(new Map<number, { confirmed: boolean; wanted: boolean }>());
   const presence = useRef<PresenceList<BlockGroup>>(null);
@@ -225,7 +226,7 @@ export default function BlockGroupsPage() {
     if (readToken() !== token) return;
     await reread(token);
     if (readToken() !== token) return;
-    setImportOpen(false);
+    setImportOwner(null);
     showToast(
       result.dropped > 0 ? `已导入屏蔽组，${result.dropped} 个标签超出上限未导入` : '已导入屏蔽组',
       result.dropped > 0 ? 'warning' : 'success',
@@ -251,7 +252,7 @@ export default function BlockGroupsPage() {
       actions={
         signedIn && groups ? (
           <>
-            <Button variant="tonal" icon={<MdDownload />} responsiveLabel onClick={() => setImportOpen(true)}>
+            <Button variant="tonal" icon={<MdDownload />} responsiveLabel onClick={() => setImportOwner(token)}>
               从 Derpibooru 导入
             </Button>
             {/* While empty, the empty state carries 新建 — one primary action, not two (R5-041). */}
@@ -350,8 +351,8 @@ export default function BlockGroupsPage() {
             onClose={() => setEditorOpen(false)}
           />
           <DerpiFilterImport
-            isOpen={importOpen}
-            onClose={() => setImportOpen(false)}
+            isOpen={importOwner === token}
+            onClose={() => setImportOwner(null)}
             canCreate={!full}
             onImport={importFilter}
           />

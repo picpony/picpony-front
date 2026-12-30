@@ -1,9 +1,10 @@
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import { currentPublicBlacklist } from '@/lib/blockFilters';
+import { DERPI_ACCOUNT_READ, type DerpiCredential } from '@/lib/derpiCredential';
 import type { PonyImage, ApiResponse, FeaturedImage, Comment } from '@/lib/types/image';
 import type { DerpiProfileResponse } from '@/lib/types/user';
 import { proxyFetch, fetchDerpiImages, buildSearchQuery, prepareDerpiRead } from './client';
-import { listOf, readObject } from './http';
+import { api, listOf, readObject } from './http';
 import { ApiError } from './errors';
 import { DERPI_EVERYTHING_FILTER_ID, withoutBlacklisted } from '@/lib/searchQuery';
 
@@ -24,7 +25,7 @@ function isImage(value: unknown): value is PonyImage {
 
 /** Validate an image search and exclude any currently blocked rows. */
 function withNormalizedImages(data: { total?: unknown; images?: unknown }): ApiResponse {
-  if (!Array.isArray(data.images)) throw new ApiError('invalid');
+  if (!Array.isArray(data?.images)) throw new ApiError('invalid');
   const images = withoutBlacklisted(data.images.filter(isImage), currentPublicBlacklist());
   const total = Number(data.total);
   return { total: Number.isFinite(total) && total >= 0 ? total : images.length, images };
@@ -123,10 +124,8 @@ export async function getImages(
  * 近日推荐. `null` only when Derpibooru answers with no featured picture; a failure throws, so
  * the resource keeps it as an error to retry rather than caching "no banner" for its whole TTL.
  */
-export async function getFeatured(key?: string, signal?: AbortSignal): Promise<FeaturedImage | null> {
-  let url = `${DERPIBOORU_API_BASE}/images/featured`;
-  if (key) url += `?key=${encodeURIComponent(key)}`;
-  const res = await proxyFetch(url, { cache: 'no-store', signal });
+export async function getFeatured(signal?: AbortSignal, contentFilter?: string): Promise<FeaturedImage | null> {
+  const res = await proxyFetch(`${DERPIBOORU_API_BASE}/images/featured`, { cache: 'no-store', signal }, contentFilter);
   const data = await readObject<{ image?: unknown; interactions?: unknown }>(res);
   if (data.image === undefined || data.image === null) return null;
   if (!isImage(data.image)) throw new ApiError('invalid');
@@ -139,24 +138,37 @@ export async function getFeatured(key?: string, signal?: AbortSignal): Promise<F
  * suggestive or grimdark upload on a profile the home feed would have hidden; the original
  * front end wrapped the same query in the exclusions and the public blacklist, and so does this.
  * `contentFilter` is the resource's snapshot (see `derpiUserUploads`).
- * The keyed form is exclusively a private listing, never a source of identity.
  */
 export async function searchDerpiImages(
-  query: string | { ownUploadsKey: string },
+  query: string,
   page: number = 1,
   perPage: number = 24,
   signal?: AbortSignal,
   contentFilter?: string,
 ): Promise<ApiResponse> {
-  const ownUploads = typeof query !== 'string';
-  const read = await prepareDerpiRead(signal, ownUploads);
-  const q = buildSearchQuery(ownUploads ? 'my:uploads' : query, contentFilter);
-  const key = ownUploads ? `&key=${encodeURIComponent(query.ownUploadsKey)}` : '';
+  const read = await prepareDerpiRead(signal);
+  const q = buildSearchQuery(query, contentFilter);
   const res = await read(
-    `${DERPIBOORU_API_BASE}/search/images?q=${q}&page=${page}&per_page=${perPage}&sf=created_at&sd=desc${key}`,
+    `${DERPIBOORU_API_BASE}/search/images?q=${q}&page=${page}&per_page=${perPage}&sf=created_at&sd=desc`,
     contentFilter,
   );
   return withNormalizedImages(await readObject(res));
+}
+
+/** The owner’s Everything page. The resource applies the device exclusions after the read. */
+export async function getDerpiUploads(
+  { token, revision }: DerpiCredential,
+  page: number,
+  perPage: number,
+  signal?: AbortSignal,
+): Promise<ApiResponse> {
+  const data = await api<{ images?: unknown; total?: unknown }>('GET', '/me/derpi/uploads', {
+    token,
+    signal,
+    ...DERPI_ACCOUNT_READ,
+    query: { expected_credential_revision: revision, page, per_page: perPage },
+  });
+  return withNormalizedImages(data);
 }
 
 /**

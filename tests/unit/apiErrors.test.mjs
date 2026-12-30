@@ -404,7 +404,9 @@ test('a third-party key revocation during backoff stops the retry', async (t) =>
     urls.push(url);
     return new Response(null, { status: 503 });
   });
-  const pending = assert.rejects(derpi.getFeatured('test-key'), { status: 503 });
+  const pending = assert.rejects(client.proxyFetch('https://derpibooru.org/api/v1/json/images/featured?key=test-key'), {
+    status: 503,
+  });
   await flush();
   route.applySavedRoutePolicy({ global_api_third_party_pass_api_key: false });
   t.mock.timers.tick(300);
@@ -412,7 +414,7 @@ test('a third-party key revocation during backoff stops the retry', async (t) =>
   assert.deepEqual(urls, ['https://mirror.invalid/api/v1/json/images/featured?key=test-key']);
 });
 
-test('a no-key third party serves public reads while private reads use the trusted relay exactly once', async (t) => {
+test('private operations use only the signed-in API regardless of third-party key policy', async (t) => {
   t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'direct' }));
   const { getDerpiFaves } = await import('@/lib/api/favorites');
   const { getDerpiUserFilters, getDerpiFilterTags } = await import('@/lib/api/blockGroups');
@@ -422,27 +424,30 @@ test('a no-key third party serves public reads while private reads use the trust
     global_api_third_party_pass_api_key: false,
   });
   const urls = [];
-  env.setFetch(async (url) => {
-    urls.push(url);
-    return Response.json({ image: null, images: [], filters: [], filter: {} });
+  env.setFetch(async (url, init) => {
+    urls.push({ url, auth: new Headers(init.headers).get('authorization') });
+    return Response.json({ image: null, images: [], total: 0, filters: [], filter: { id: 3 } });
   });
-  await getDerpiFaves('private-key', 1, 10);
-  await getDerpiUserFilters('private-key');
-  await getDerpiFilterTags('private-key', 3);
-  const targets = urls.map((url) => {
-    const relay = new URL(url, 'https://app.invalid');
-    assert.equal(relay.pathname, '/api/relay');
-    const target = new URL(relay.searchParams.get('url'));
-    assert.equal(target.hostname, 'derpibooru.org');
-    assert.equal(target.searchParams.get('key'), 'private-key');
+  const credential = { token: 'account-session', revision: 8 };
+  await getDerpiFaves(credential, 1, 10);
+  await getDerpiUserFilters(credential);
+  await getDerpiFilterTags(credential, 3);
+  await derpi.getFeatured();
+  assert.deepEqual(urls.splice(3, 1), [{ url: 'https://mirror.invalid/api/v1/json/images/featured', auth: null }]);
+  route.applySavedRoutePolicy({ global_api_third_party_pass_api_key: true });
+  await getDerpiUserFilters(credential);
+  const paths = urls.map(({ url, auth }) => {
+    const target = new URL(url, 'https://app.invalid');
+    assert.equal(target.origin, 'https://app.invalid');
+    assert.equal(target.searchParams.get('expected_credential_revision'), '8');
+    assert.equal(target.searchParams.has('key'), false);
+    assert.equal(auth, 'Bearer account-session');
     return target.pathname;
   });
-  assert.deepEqual(targets, ['/api/v1/json/search/images', '/api/v1/json/filters/user', '/api/v1/json/filters/3']);
-  await derpi.getFeatured('optional-key');
-  assert.equal(urls[3], 'https://mirror.invalid/api/v1/json/images/featured');
-  route.applySavedRoutePolicy({ global_api_third_party_pass_api_key: true });
-  await getDerpiUserFilters('private-key');
-  assert.equal(urls[4], 'https://mirror.invalid/api/v1/json/filters/user?key=private-key');
+  assert.deepEqual(
+    paths,
+    ['favorites', 'filters', 'filters/3', 'filters'].map((path) => `/api/v1/me/derpi/${path}`),
+  );
 });
 
 test('a search Derpibooru cannot parse is a syntax error without 重试', async () => {

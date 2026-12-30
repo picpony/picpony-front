@@ -11,13 +11,13 @@ import {
   isUploadRating,
   stageUpload,
   submitDerpiImage,
+  UPLOAD_CREDENTIAL_CHANGED,
+  type DerpiUploadOutcome,
   type RatingTag,
-  type UploadField,
 } from '@/lib/api/upload';
+import { derpiCredential, type DerpiCredential } from '@/lib/derpiCredential';
 import { readToken, readUserInfo } from '@/lib/hooks';
-import { deviceApiKey } from '@/lib/derpiCredential';
-import { getUpstreamCredential } from '@/lib/api/picpony';
-import { tasks } from '@/lib/resources';
+import { sessionUser, tasks } from '@/lib/resources';
 import { autoTagStatus } from '@/lib/upload/queries';
 
 /**
@@ -59,10 +59,7 @@ export const EMPTY_DRAFT: UploadDraft = Object.freeze({
 }) as UploadDraft;
 
 /** What the last attempt ended in; `null` while nothing has been tried or after it is cleared. */
-export type UploadOutcome =
-  | { kind: 'uploaded'; imageId: number }
-  | { kind: 'rejected'; fields: Partial<Record<UploadField, string>>; message: string }
-  | { kind: 'unconfirmed'; message: string };
+export type UploadOutcome = DerpiUploadOutcome;
 
 export interface UploadJob {
   phase: 'staging' | 'submitting' | 'settled';
@@ -339,28 +336,31 @@ function setJob(owner: string, job: UploadJob | null) {
 }
 
 export interface UploadRequest {
-  owner: string;
-  apiKey: string;
-  username?: string;
+  /** Snapshot from when the confirmation opened, not the account in effect after it closed. */
+  credential: DerpiCredential;
   tagInput: string;
   /** In-app navigation, for the toast an upload that lands after the screen was left shows. */
   navigate: (href: string) => void;
+}
+
+function sameCredential(confirmed: DerpiCredential): boolean {
+  const current = derpiCredential(readUserInfo());
+  return current?.token === confirmed.token && current.revision === confirmed.revision;
 }
 
 /**
  * Stage the draft's file (unless this very file was staged moments ago), then hand it to
  * Derpibooru. Never throws; the outcome lands on the job.
  */
-export async function startUpload({ owner, apiKey, username, tagInput, navigate }: UploadRequest): Promise<void> {
+export async function startUpload({ credential, tagInput, navigate }: UploadRequest): Promise<void> {
+  const { token: owner } = credential;
   if (readToken() !== owner || !owned(owner) || inFlight(state.job) || state.draft.autoTags?.phase === 'pending')
     return;
   const { file, source, description } = state.draft;
   if (!file) return;
 
-  const changed = 'API Key 已变更，请确认发布账号后重新提交';
-  const session = readUserInfo();
-  if (session?.token !== owner || deviceApiKey(session) !== apiKey) {
-    showToast(changed, 'error');
+  if (!sameCredential(credential)) {
+    showToast(UPLOAD_CREDENTIAL_CHANGED, 'error');
     return;
   }
 
@@ -416,49 +416,36 @@ export async function startUpload({ owner, apiKey, username, tagInput, navigate 
   }
 
   if (stale()) return;
-  // Stage and confirmation may have outlived the device or cloud binding. Never
-  // silently send to a different account, or retry a submission already sent.
-  setJob(owner, { phase: 'staging', progress: 1, outcome: null });
-  try {
-    const binding = await getUpstreamCredential(owner, signal);
-    if (stale()) return;
-    const currentSession = readUserInfo();
-    if (signal.aborted) {
-      controller = null;
-      setJob(owner, null);
-      return;
-    }
-    if (
-      !binding.has_key ||
-      binding.identity.status === 'invalid' ||
-      binding.binding_revision !== session.upstream_binding_revision ||
-      currentSession?.token !== owner ||
-      currentSession.upstream_binding_revision !== binding.binding_revision ||
-      deviceApiKey(currentSession) !== apiKey
-    ) {
-      controller = null;
-      setJob(owner, null);
-      showToast(changed, 'error');
-      return;
-    }
-  } catch (error) {
-    if (stale()) return;
-    controller = null;
+  controller = null;
+  /* Staging can outlive the confirmation. The backend also checks this exact revision
+     immediately before sending, including changes from a different device. */
+  if (signal.aborted || !sameCredential(credential)) {
     setJob(owner, null);
-    if (!isAborted(error)) showToast(apiErrorMessage(error, '暂时无法确认发布账号，请稍后重试'), 'error');
+    if (!signal.aborted) showToast(UPLOAD_CREDENTIAL_CHANGED, 'error');
     return;
   }
-  controller = null;
   setJob(owner, { phase: 'submitting', progress: 1, outcome: null });
   let outcome: UploadOutcome = await submitDerpiImage({
-    apiKey,
+    credential,
     url,
     tagInput,
     source: source.trim() || undefined,
     description: description.trim() || undefined,
-    username,
   });
   if (stale()) return;
+  if (!sameCredential(credential)) {
+    /* A sent write cannot be cancelled. Never clear the draft or report a success against
+       the replacement account; keep the duplicate warning for a possible later attempt. */
+    outcome =
+      outcome.kind === 'rejected'
+        ? { kind: 'rejected', fields: {}, message: UPLOAD_CREDENTIAL_CHANGED }
+        : {
+            kind: 'unconfirmed',
+            message: '发布期间绑定信息已变更，请先在原 Derpibooru 账号核对发布结果，避免重复上传',
+          };
+  } else if (outcome.kind === 'rejected' && outcome.credentialConflict) {
+    sessionUser.expire({ token: owner });
+  }
 
   if (outcome.kind === 'rejected' && unconfirmedFile === file && outcome.fields.image === DUPLICATE_COMPLAINT) {
     outcome = { kind: 'unconfirmed', message: LANDED };
@@ -466,7 +453,9 @@ export async function startUpload({ owner, apiKey, username, tagInput, navigate 
     /* A file Derpibooru could not fetch or read is staged again on the next attempt. */
     staged = null;
   }
-  unconfirmedFile = outcome.kind === 'unconfirmed' ? file : null;
+  /* A later refusal (e.g. an expired staging URL) says nothing about an earlier lost reply. */
+  if (outcome.kind === 'unconfirmed') unconfirmedFile = file;
+  else if (outcome.kind === 'uploaded' || unconfirmedFile !== file) unconfirmedFile = null;
   if (outcome.kind === 'uploaded') {
     staged = null;
     /* Counts toward the weekly task — fire-and-forget, only for an upload Derpibooru confirmed,

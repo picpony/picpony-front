@@ -77,7 +77,8 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
     field_height, caption_y = (48, 12) if width < 640 else (56, 16)
     context = create_context(browser, base, width=width, height=height, scheme=scheme, motion=motion,
                              device_scale_factor=1, route_handler=handle,
-                             user={**ADMIN_USER, "csrfToken": "fixture", "derpiApiKey": "fixture"})
+                             user={**ADMIN_USER, "csrfToken": "fixture", "upstream_credential_status": "key_verified",
+                                   "upstream_credential_revision": 1, "upstream_binding_revision": 1})
     page = context.new_page()
     page.set_default_timeout(9000)
     page.on("pageerror", lambda error: errors.append(str(error)))

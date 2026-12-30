@@ -1,6 +1,7 @@
+import type { DerpiCredential } from '@/lib/derpiCredential';
 import { readUserInfo, updateUserInfo } from '@/lib/hooks';
 import { isRatingTag } from '@/lib/tagCategories';
-import { ApiError, FAILURE_MESSAGES, statusMessage, toApiError } from './errors';
+import { ApiError, toApiError } from './errors';
 import { API_V1, api, apiErrorBody, apiRequest } from './http';
 
 /**
@@ -10,13 +11,10 @@ import { API_V1, api, apiErrorBody, apiRequest } from './http';
  *    an absolute `url` carrying a 24-hour capability for Derpibooru to fetch it by. PicPony is
  *    reachable where Derpibooru often is not, and the progress of the one large transfer can be
  *    shown.
- * 2. **Submission**: Derpibooru's API takes a picture *by URL* — `POST /api/v1/json/images?key=`
- *    with JSON `{image: {tag_input, source_url, description}, url}`, and nothing else; it has no
- *    multipart form (derpibooru.org/pages/api). The request goes through the relay via this app's
- *    own `/api/upload/submit` (the relay answers only PicPony's own origin, so the browser cannot
- *    reach it directly — see `app/api/upload/submit/route.ts`).
+ * 2. **Submission** (`POST /api/v1/me/derpi/images`): PicPony checks the staged URL and the
+ *    credential revision the user confirmed, then publishes by URL with the bound account.
  *
- * Both are writes and neither is ever retried by this module.
+ * Never replay an uncertain write. Only a pre-handler CSRF refusal permits a refresh and resend.
  */
 
 /** What the form takes, matching Derpibooru's accepted media types. */
@@ -41,8 +39,8 @@ export function isUploadRating(tag: string): tag is RatingTag {
 /** Minimum tag count required on upload (including the rating tag). */
 export const MIN_UPLOAD_TAGS = 3;
 
-/** This app's hop to the relay. */
-export const UPLOAD_SUBMIT_PATH = '/api/upload/submit';
+/** Allow the backend (100 s) and the proxy (105 s) to settle before giving up locally. */
+const SUBMIT_TIMEOUT_MS = 120_000;
 
 /** This optional step neither stages the work nor sends a Derpibooru credential. */
 export function canAutoTag(file: File | null): boolean {
@@ -249,7 +247,8 @@ export async function stageUpload(
     url = null;
   }
   if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) throw new ApiError('invalid');
-  return url.href;
+  /* The backend checks the exact address it issued, before URL normalisation. */
+  return media.url;
 }
 
 /** Which form field a Derpibooru complaint belongs to. */
@@ -257,22 +256,21 @@ export type UploadField = 'tags' | 'source' | 'description' | 'image';
 
 export type DerpiUploadOutcome =
   | { kind: 'uploaded'; imageId: number }
-  /** Derpibooru answered and refused: per field, in Chinese where the complaint is a known one. */
-  | { kind: 'rejected'; fields: Partial<Record<UploadField, string>>; message: string }
+  /** PicPony or Derpibooru refused the write. A changed binding requires a new confirmation. */
+  | { kind: 'rejected'; fields: Partial<Record<UploadField, string>>; message: string; credentialConflict?: true }
   /** The request may or may not have been accepted — the answer never came back. */
   | { kind: 'unconfirmed'; message: string };
 
 export interface DerpiUploadInput {
-  apiKey: string;
+  credential: DerpiCredential;
   /** The staged file's public URL. */
   url: string;
   tagInput: string;
   source?: string;
   description?: string;
-  /** The relay's per-user accounting label, as every relayed request carries it. */
-  username?: string;
 }
 
+export const UPLOAD_CREDENTIAL_CHANGED = '绑定信息已变更，请重新确认发布账号后再提交';
 const UNCONFIRMED = '未能确认上传结果，文件和填写内容已保留，请先检查 Derpibooru 是否已有此图片后再试';
 
 /** Philomena's field names, onto the form's. */
@@ -327,11 +325,6 @@ export function uploadErrorsOf(body: unknown): Partial<Record<UploadField, strin
   return out;
 }
 
-function hopMessage(body: unknown): string | undefined {
-  const { message } = apiErrorBody(body);
-  return message?.trim() || undefined;
-}
-
 /**
  * Submit a staged picture. Resolves with the outcome — uploaded, refused (with what to fix) or
  * unconfirmed (the answer was lost, so it may have landed) — and never throws for an answer;
@@ -340,17 +333,17 @@ function hopMessage(body: unknown): string | undefined {
 export async function submitDerpiImage(input: DerpiUploadInput, signal?: AbortSignal): Promise<DerpiUploadOutcome> {
   let response: Response;
   try {
-    response = await fetch(UPLOAD_SUBMIT_PATH, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        key: input.apiKey,
+    response = await apiRequest('POST', '/me/derpi/images', {
+      token: input.credential.token,
+      timeoutMs: SUBMIT_TIMEOUT_MS,
+      redirect: 'error',
+      json: {
+        expected_credential_revision: input.credential.revision,
         url: input.url,
         tag_input: input.tagInput,
         source_url: input.source || undefined,
         description: input.description || undefined,
-        xp_user: input.username || undefined,
-      }),
+      },
       cache: 'no-store',
       signal,
     });
@@ -367,33 +360,33 @@ export async function submitDerpiImage(input: DerpiUploadInput, signal?: AbortSi
   }
 
   if (response.ok) {
-    const id = Number((body as { image?: { id?: unknown } } | null)?.image?.id);
-    if (Number.isSafeInteger(id) && id > 0) return { kind: 'uploaded', imageId: id };
-    /* A success without the picture's id cannot be confirmed — the original showed 上传成功
-       either way, which is a claim the answer did not make. */
+    const id = (body as { image?: { id?: unknown } } | null)?.image?.id;
+    if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) return { kind: 'uploaded', imageId: id };
     return { kind: 'unconfirmed', message: UNCONFIRMED };
   }
 
-  if (response.status === 401 || response.status === 403) {
+  /* Only a 4xx is a definite refusal, even if a failed gateway also sent field errors. */
+  const { status } = response;
+  if (status < 400 || status >= 500) return { kind: 'unconfirmed', message: UNCONFIRMED };
+  const { code, message: serverMessage } = apiErrorBody(body);
+  if (status === 409 && code === 'CREDENTIAL_CONFLICT') {
+    return { kind: 'rejected', fields: {}, message: UPLOAD_CREDENTIAL_CHANGED, credentialConflict: true };
+  }
+  if (status === 422 && code === 'DERPI_UPLOAD_DENIED') {
     return {
       kind: 'rejected',
       fields: {},
       message: '原站拒绝上传，请在账户设置中核验 API Key，并确认账号有上传权限',
     };
   }
+  const message = new ApiError('http', { status, code, serverMessage }).message;
+  if (status === 403 && code === 'MEDIA_NOT_OWNED') {
+    /* The rejected staging URL must not be reused on the next explicit attempt. */
+    return { kind: 'rejected', fields: { image: message }, message };
+  }
   const fields = uploadErrorsOf(body);
   if (Object.keys(fields).length > 0) {
     return { kind: 'rejected', fields, message: fields.image ?? '请按提示修改后再发布' };
   }
-  /* Our hop's own answers: a refused body (400 — a bug, not the user's), a dead relay (502), or
-     the relay's silence (504, which may have reached Derpibooru). */
-  if (response.status === 504) return { kind: 'unconfirmed', message: UNCONFIRMED };
-  if (response.status === 429) return { kind: 'rejected', fields: {}, message: FAILURE_MESSAGES.rateLimited };
-  if (response.status >= 500) return { kind: 'unconfirmed', message: UNCONFIRMED };
-  return {
-    kind: 'rejected',
-    fields: {},
-    /* `/api/upload/submit`'s own refusal: `{ error: { code, message } }`. */
-    message: hopMessage(body) ?? statusMessage(response.status),
-  };
+  return { kind: 'rejected', fields: {}, message };
 }

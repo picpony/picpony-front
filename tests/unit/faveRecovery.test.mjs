@@ -127,7 +127,7 @@ env.setFetch(async (url, init = {}) => {
 
 const { LS_KEYS } = await import('@/lib/constants');
 const { clearAllResources } = await import('@/lib/resource');
-const { faveIds, faveFolders, favePictures, tasks } = await import('@/lib/resources');
+const { faveIds, faveFolders, favePictures, tasks, isCurrentDerpiCredential } = await import('@/lib/resources');
 const api = await import('@/lib/api/favorites');
 const actions = await import('@/lib/favoritesActions');
 const privacy = await import('@/lib/favoritesPrivacy');
@@ -420,17 +420,30 @@ test('Derpi import checks and confirmations only belong to the current visible p
   let path = '/favorites';
   let page = 1;
   let fp = 'safe';
+  const user = { id: 1, token, upstream_credential_status: 'key_verified', upstream_credential_revision: 0 };
+  values.set(LS_KEYS.userInfo, JSON.stringify(user));
   const read = { data: { total: 99, images: [picture(1)] }, isPrevious: false };
   const { default: DerpiPane } = loadTsModule('app/favorites/DerpiPane.tsx', {
     fallbackProxy: true,
     overrides: {
       ...hooks.dependencies,
       'next/navigation': { usePathname: () => path },
-      '@/lib/hooks': { readToken: () => token, useSession: () => ({ user: { derpiApiKey: 'key' }, ready: true }) },
+      '@/lib/hooks': { readToken: () => token, useSession: () => ({ user, ready: true }) },
       '@/lib/derpiCredential': await import('@/lib/derpiCredential'),
       '@/lib/screenState': { useScreenPage: () => ({ page }) },
-      '@/lib/resource': { useResource: (resource) => (resource === faveFolders ? {} : read) },
-      '@/lib/resources': { faveFolders, derpiFaves: {} },
+      '@/lib/resource': {
+        useResource(resource, args) {
+          if (resource === faveFolders) return {};
+          assert.deepEqual({ ...args }, { token, revision: user.upstream_credential_revision, page });
+          return read;
+        },
+      },
+      '@/lib/resources': {
+        faveFolders,
+        derpiFaves: {},
+        isCurrentDerpiCredential,
+        useDerpiListKey: (name, credential, fingerprint) => `${name}:${credential.revision}:${fingerprint}`,
+      },
       '@/lib/api/favorites': api,
       '@/lib/api/errors': await import('@/lib/api/errors'),
       '@/lib/favorites': await import('@/lib/favorites'),
@@ -507,13 +520,22 @@ test('Derpi import checks and confirmations only belong to the current visible p
   (await render()).button.onClick();
   checks[4].resolve({ ids: [2] });
   await flush();
+  const oldConfirmation = (await render()).dialog;
+  user.upstream_credential_revision++;
+  values.set(LS_KEYS.userInfo, JSON.stringify(user));
+  oldConfirmation.onConfirm(9);
+  assert.deepEqual(imports, [], 'a binding change invalidates the dialog before React re-renders');
+  assert.equal((await render()).dialog.open, false);
+  (await render()).button.onClick();
+  checks[5].resolve({ ids: [2] });
+  await flush();
   (await render()).dialog.onConfirm(7);
   await flush();
   assert.deepEqual(imports, [{ ids: [3], folder: 7 }]);
   assert.deepEqual(notices, ['已导入 1 张']);
   (await render()).button.onClick();
   hooks.dispose();
-  checks[5].reject(new Error('unmounted'));
+  checks[6].reject(new Error('unmounted'));
   await flush();
   assert.deepEqual(notices, ['已导入 1 张']);
 });

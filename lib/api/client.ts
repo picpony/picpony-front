@@ -160,26 +160,19 @@ function waitForRoutePolicy(signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-type DerpiOptions = RequestInit & { requiresKey?: boolean };
-
 /** Queries that depend on the public rules build their URL only after this wait. */
-export async function prepareDerpiRead(signal?: AbortSignal, requiresKey = false) {
+export async function prepareDerpiRead(signal?: AbortSignal) {
   await waitForRoutePolicy(signal);
-  return (url: string, contentFilter?: string) =>
-    fetchOnLine(url, { cache: 'no-store', signal, requiresKey }, contentFilter);
+  return (url: string, contentFilter?: string) => fetchOnLine(url, { cache: 'no-store', signal }, contentFilter);
 }
 
 /** Wait for the site policy before selecting a destination. See docs/request-lines.md#failure-and-recovery. */
-export async function proxyFetch(url: string, options: DerpiOptions = {}, contentFilter?: string): Promise<Response> {
+export async function proxyFetch(url: string, options: RequestInit = {}, contentFilter?: string): Promise<Response> {
   await waitForRoutePolicy(options.signal);
   return fetchOnLine(url, options, contentFilter);
 }
 
-async function fetchOnLine(
-  url: string,
-  { requiresKey, ...options }: DerpiOptions,
-  contentFilter?: string,
-): Promise<Response> {
+async function fetchOnLine(url: string, options: RequestInit, contentFilter?: string): Promise<Response> {
   const callerSignal = options.signal;
   callerSignal?.throwIfAborted();
 
@@ -194,7 +187,7 @@ async function fetchOnLine(
     }
   }
 
-  const line = resolveApiLine(requiresKey);
+  const line = resolveApiLine();
   url = withDerpiContentFilter(url, contentFilter ?? getBrowsingSettings().contentFilter);
   const target = buildApiLineUrl(url, line);
   const end = Date.now() + DERPI_TOTAL_BUDGET_MS;
@@ -227,7 +220,7 @@ async function fetchOnLine(
     if (attempt >= MAX_ATTEMPTS || end - Date.now() < delay + 1_000) throw lastError;
     await sleep(delay, callerSignal);
     callerSignal?.throwIfAborted();
-    // A backgrounded tab can wake after the budget expires. Never replay a key after permission changes.
+    // A backgrounded tab can wake after the budget or the selected destination changes.
     if (end - Date.now() < 1_000) throw lastError;
     if (line === 'third_party' && (resolveApiLine() !== line || buildApiLineUrl(url, line) !== target)) throw lastError;
   }

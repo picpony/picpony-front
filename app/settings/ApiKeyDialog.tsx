@@ -22,8 +22,7 @@ const INTRO = '请从 Derpibooru 账户设置中复制 API Key，保存时将通
  * itself before storing it, and answers with whose it is: a key Derpibooru refuses is not saved
  * (`INVALID_API_KEY`, said under the field). An empty interaction search confirms the key
  * but supplies no owner ID (`key_verified`).
- * The key is also kept on this device, which reads Derpibooru with it — the backend never sends it
- * back.
+ * Only the credential status is handed back to the account pane.
  *
  * The field is a code, not prose: no capitalisation, correction or spell-check on a phone's
  * keyboard, no autofill, and a monospace face so a stray character can be seen. An empty field
@@ -32,7 +31,6 @@ const INTRO = '请从 Derpibooru 账户设置中复制 API Key，保存时将通
 export default function ApiKeyDialog({
   open,
   token,
-  current,
   bound,
   revision,
   onSaved,
@@ -41,24 +39,25 @@ export default function ApiKeyDialog({
 }: {
   open: boolean;
   token: string;
-  /** The key this device holds, or '' (another device may have bound one). */
-  current: string;
   /** Whether the account has a key bound at all. */
   bound: boolean;
   /** The credential record's revision, which the write names. */
   revision: number;
-  onSaved: (credential: UpstreamCredential, key: string) => void;
+  onSaved: (credential: UpstreamCredential) => void;
   /** The record changed meanwhile: the opener reads it again. */
   onConflict: () => void;
   onClose: () => void;
 }) {
-  const [key, setKey] = useState(current);
+  // Keep the revision shown when this dialog opened, even if a second device changes the binding.
+  const [expectedRevision] = useState(revision);
+  const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const trimmed = key.trim();
   const form = useFieldErrors<'key'>(() => [['key', !trimmed ? '请输入 API Key' : validateApiKey(trimmed)]]);
 
   const close = () => {
     if (busy) return;
+    setKey('');
     onClose();
   };
 
@@ -67,9 +66,10 @@ export default function ApiKeyDialog({
     if (busy || !form.check()) return;
     setBusy(true);
     try {
-      const credential = await saveApikey(token, { api_key: trimmed, expected_revision: revision });
+      const credential = await saveApikey(token, { api_key: trimmed, expected_revision: expectedRevision });
       if (readToken() !== token) return;
-      onSaved(credential, trimmed);
+      setKey('');
+      onSaved(credential);
       if (credential.identity.status === 'key_verified') {
         showToast(NO_INTERACTION_HINT, 'info');
       } else if (credential.identity.status === 'verified') {
@@ -81,7 +81,11 @@ export default function ApiKeyDialog({
       if (isRefusal(error, 'INVALID_API_KEY', 'INVALID_API_KEY_FORMAT')) {
         form.set('key', '该 API Key 无效或没有访问权限');
       } else {
-        if (isRefusal(error, 'CREDENTIAL_CONFLICT')) onConflict();
+        if (isRefusal(error, 'CREDENTIAL_CONFLICT')) {
+          setKey('');
+          onConflict();
+          onClose();
+        }
         showToast(apiErrorMessage(error, '绑定失败'), 'error');
       }
     } finally {
@@ -100,13 +104,7 @@ export default function ApiKeyDialog({
           <Button variant="text" type="button" onClick={close} disabled={busy}>
             取消
           </Button>
-          <Button
-            variant="filled"
-            type="submit"
-            form="apikey-form"
-            loading={busy}
-            disabled={!trimmed || trimmed === current}
-          >
+          <Button variant="filled" type="submit" form="apikey-form" loading={busy} disabled={!trimmed}>
             保存
           </Button>
         </>
@@ -129,7 +127,7 @@ export default function ApiKeyDialog({
           {...form.field('key')}
           label="API Key"
           data-autofocus
-          type="text"
+          type="password"
           name="derpibooru-api-key"
           value={key}
           onChange={(event) => {

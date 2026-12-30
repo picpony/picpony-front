@@ -17,6 +17,8 @@ CSS_CHECKS = """() => {
     <div class="skeleton"></div>
     <div style="--tw-ring-inset:inset"><button class="ring-2 focus-ring">Ring</button></div>
     <div class="backdrop-filter" style="--tw-backdrop-blur:blur(4px)"></div>
+    <div data-fixed-blur class="[backdrop-filter:blur(4px)]"></div>
+    <div data-native-blur style="--probe:blur(4px);-webkit-backdrop-filter:var(--probe);backdrop-filter:var(--probe)"></div>
     <div class="spring-fast-spatial transition-transform"></div>
     <div class="m3-field" data-labelled data-disabled><input disabled><fieldset></fieldset></div>
     <div data-colour style="color:var(--md-sys-color-on-surface)"></div>
@@ -46,8 +48,7 @@ CSS_CHECKS = """() => {
     duration:1000, easing:spatial.transitionTimingFunction, fill:'both'
   });
   animation.pause(); animation.currentTime = 400;
-  const backdrop = css('.backdrop-filter');
-  const blur =
+  const blurOf = (backdrop) =>
     backdrop.backdropFilter && backdrop.backdropFilter !== 'none'
       ? backdrop.backdropFilter
       : backdrop.webkitBackdropFilter || backdrop.backdropFilter || '';
@@ -62,7 +63,11 @@ CSS_CHECKS = """() => {
     textShimmer: css('.text-shimmer').backgroundImage,
     shimmer: css('.skeleton', '::after').backgroundImage,
     ring: css('button').boxShadow,
-    blur,
+    blur: blurOf(css('[data-fixed-blur]')),
+    utilityBlur: blurOf(css('.backdrop-filter')),
+    blurToken: css('.backdrop-filter').getPropertyValue('--tw-backdrop-blur').trim(),
+    nativeBlur: blurOf(css('[data-native-blur]')),
+    prefixOnly: !CSS.supports('backdrop-filter', 'blur(4px)') && CSS.supports('-webkit-backdrop-filter', 'blur(4px)'),
     duration: spatial.transitionDuration,
     travel: new DOMMatrixReadOnly(getComputedStyle(node).transform).m41,
     disabledFill: css('fieldset').backgroundColor,
@@ -278,7 +283,12 @@ def assert_styles(styles):
     assert styles['accent'] != 'rgba(0, 0, 0, 0)', styles
     assert styles['textShimmer'] != 'none' and styles['shimmer'] != 'none', styles
     assert styles['ring'] != 'none' and 'inset' not in styles['ring'], styles
-    assert styles['blur'].startswith('blur('), styles
+    # WebKitGTK/Win builds with prefix-only support can parse a literal but not a var() in this
+    # property. Always require real blur from the compiled literal; compare the composed utility
+    # to an independent native control, not to a browser name or a hard-coded engine version.
+    assert styles['blur'] == styles['blurToken'] == 'blur(4px)', styles
+    assert styles['utilityBlur'] == styles['nativeBlur'], styles
+    assert styles['nativeBlur'] == 'blur(4px)' or (styles['prefixOnly'] and styles['nativeBlur'] == 'none'), styles
     assert styles['travel'] > 100, 'Spatial overshoot disappeared: ' + str(styles)
     assert_rgba_alpha(styles['disabledFill'], 0.04)
     assert styles['disabledBorder'] == '0px', styles

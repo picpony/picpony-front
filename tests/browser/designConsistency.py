@@ -815,12 +815,16 @@ def verify_app_bar_wait(browser, base, upstream):
             wash = progress.locator(".app-bar-wash")
             expect(wash).to_have_css("opacity", "0")
             held = []
-            page.route("**/api/v1/announcements*", lambda route: held.append(route))
-            page.locator('[data-app-bar] a[href="/messages"]').click()
+            announcements = "**/api/v1/announcements*"
+            page.route(announcements, lambda route: held.append(route))
+            # The route fallback can already show the wash before the messages pane starts its read.
+            with page.expect_request(announcements):
+                page.locator('[data-app-bar] a[href="/messages"]').click()
             page.wait_for_url("**/messages*")
             expect(progress).to_have_attribute("data-phase", "pending")
             expect(wash).to_have_css("opacity", "1")
-            assert held and wash.evaluate("""(el, move) => {
+            assert held, (width, motion, "announcement request not intercepted")
+            assert wash.evaluate("""(el, move) => {
                 const fill = el.firstElementChild;
                 const front = getComputedStyle(fill, "::before"), echo = getComputedStyle(fill, "::after");
                 const root = getComputedStyle(el), colour = document.createElement("span").style;

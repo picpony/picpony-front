@@ -45,7 +45,7 @@ PicPony reads default to a 15-second deadline, overridable by `timeoutMs`. Write
 | `/user/[id]` | Profile header; missing users call `notFound()` |
 | Direct `/pic/[id]` | Publicly visible picture and glossary, or a media-free [access requirement](#picture-detail-access) |
 
-The image overlay performs no server read. It starts from its list row. Personal data, search results and keyed featured-image reads remain client-side. A thread is never read on the server, including for metadata, because its read counts a view; it sets its title with `useDocumentTitle`.
+The image overlay performs no server read. It starts from its list row. Personal data and search results are requested after hydration. All visitors share the public featured-image seed for their content filter. Private Derpibooru lists are keyed by session and credential revision, apply device and site exclusions, and clear the detail sequence on departure or account change. A thread is never read on the server, including for metadata, because its read counts a view; it sets its title with `useDocumentTitle`.
 
 ### Seed and write contracts
 
@@ -127,6 +127,8 @@ Each `picpony` and `derpi` lane has four slots, at most two for background work.
 A same-tick invalidate followed by an authoritative write should send no redundant request. Failed or dropped refreshes leave the original timestamp stale.
 
 `bindResourceRefresh` refreshes visible resources after a minute away or on network reconnection. Every new server reader uses `createServerMemo`; visible Link prefetch can invoke it before navigation. In-flight coalescing remains active even with TTL zero.
+
+While a signed-in visitor is on settings, uploads, favourites, block groups or their own profile, the shell rechecks the session about once per minute while visible and online. A credential conflict expires that session immediately. Only a fresh session can move the view to a new credential revision; never replay a write.
 
 Private favourites and their image sequence are memory-only and cleared on lock, expiry or session change. Presence runs every five seconds only while visible; leaving sends inactive with keepalive. Shared private answers hide on leave and are rechecked on return. Never persist passwords.
 

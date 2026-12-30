@@ -97,7 +97,7 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
       './http': http,
       '@/lib/adminMutations': mutations,
       './messages': { readAnnouncementHistory() {} },
-      '@/lib/hooks': { readToken: () => currentToken, readDerpiApiKey: () => null },
+      '@/lib/hooks': { readToken: () => currentToken },
       '@/lib/constants': {
         DERPIBOORU_API_BASE: 'https://fixture.test/api/v1/json',
         IMAGE_PROBE_URL: 'https://images.fixture.test/probe.png',

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
-import { deferred, flush, installBrowserEnv, readRepoFile } from '../helpers/env.mjs';
+import { deferred, flush, installBrowserEnv, plain, readRepoFile } from '../helpers/env.mjs';
 import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('uploadRecovery.test');
@@ -12,6 +12,7 @@ const env = installBrowserEnv({
 });
 
 const upload = await import('@/lib/api/upload.ts');
+const credentials = await import('@/lib/derpiCredential.ts');
 const limits = await import('@/lib/uploadLimits.ts');
 const { POST } = await import('@/app/api/upload/submit/route.ts');
 
@@ -24,8 +25,9 @@ after(() => {
 
 function storeFixture() {
   let token = 'account-a';
-  const device = { derpiApiKey: 'fixtureKey123', upstream_binding_revision: 1 };
-  const binding = { has_key: true, identity: { status: 'verified' }, binding_revision: 1 };
+  const session = { upstream_credential_status: 'verified', upstream_credential_revision: 1 };
+  const refreshed = [];
+  const toasts = [];
   const stages = [];
   const submissions = [];
   const counted = [];
@@ -33,13 +35,13 @@ function storeFixture() {
   const guards = new Set();
   const dependencies = {
     react: { useSyncExternalStore: (_subscribe, get) => get() },
-    '@/components/Toast': { showToast() {} },
+    '@/components/Toast': { showToast: (message) => toasts.push(message) },
     '@/lib/api/errors': {
       apiErrorMessage: (error) => error.message,
       isAborted: (error) => error.name === 'AbortError',
     },
     '@/lib/api/upload': {
-      DUPLICATE_COMPLAINT: upload.DUPLICATE_COMPLAINT,
+      ...upload,
       stageUpload(owner, file, options) {
         const pending = deferred();
         stages.push({ owner, file, ...options, ...pending });
@@ -51,8 +53,8 @@ function storeFixture() {
         return pending.promise;
       },
     },
-    '@/lib/hooks': { readToken: () => token, readUserInfo: () => ({ token, ...device }) },
-    '@/lib/api/picpony': { getUpstreamCredential: async () => binding },
+    '@/lib/hooks': { readToken: () => token, readUserInfo: () => ({ token, ...session }) },
+    '@/lib/derpiCredential': credentials,
     /* A confirmed upload reports itself, with the id Derpibooru gave, toward the weekly task. */
     '@/lib/api/tasks': {
       recordWeeklyUpload: async (owner, imageId) => {
@@ -60,7 +62,7 @@ function storeFixture() {
         reported.push(imageId);
       },
     },
-    '@/lib/resources': { tasks: { expire() {} } },
+    '@/lib/resources': { tasks: { expire() {} }, sessionUser: { expire: ({ token }) => refreshed.push(token) } },
     '@/lib/upload/queries': { autoTagStatus: { peek: () => ({ data: true }) } },
   };
   const exports = loadTsModule('app/upload/uploadStore.ts', {
@@ -75,8 +77,10 @@ function storeFixture() {
   });
   return {
     store: exports,
-    device,
-    binding,
+    hooks: dependencies['@/lib/hooks'],
+    session,
+    refreshed,
+    toasts,
     stages,
     submissions,
     counted,
@@ -85,17 +89,16 @@ function storeFixture() {
     account: (value) => {
       token = value;
     },
-    start: (owner = token) =>
+    start: (owner = token, revision = 1) =>
       exports.startUpload({
-        owner,
-        apiKey: 'fixtureKey123',
+        credential: { token: owner, revision },
         tagInput: 'safe, pony, cute',
         navigate() {},
       }),
     read: (owner = token) => exports.useUpload(owner),
     draft: (name = 'fixture.png') =>
       exports.updateDraft(token, {
-        file: { name },
+        file: { name, type: 'image/png', size: 7 },
         rating: 'safe',
         tags: ['pony', 'cute'],
         description: '保留草稿',
@@ -103,41 +106,97 @@ function storeFixture() {
   };
 }
 
-test('a changed device or cloud binding never uploads under the previous confirmation', async () => {
+test('an unknown, unverified or changed binding cannot publish under a previous confirmation', async () => {
   const stale = storeFixture();
   stale.draft();
-  stale.device.derpiApiKey = 'replacement';
+  stale.session.upstream_credential_revision++;
   await stale.start();
   assert.equal(stale.stages.length, 0);
+  assert.match(stale.toasts[0], /重新确认/);
   for (const change of [
-    (f) => {
-      f.device.derpiApiKey = 'replacement';
-    },
-    (f) => {
-      f.device.derpiApiKey = undefined;
-    },
-    (f) => {
-      f.binding.binding_revision++;
-    },
-    (f) => {
-      f.binding.has_key = false;
-    },
-    (f) => {
-      f.binding.identity.status = 'invalid';
-    },
+    { upstream_credential_revision: 2 },
+    { upstream_credential_revision: undefined },
+    { upstream_credential_status: undefined },
+    { upstream_credential_status: 'unbound' },
+    { upstream_credential_status: 'no_activity' },
+    { upstream_credential_status: 'invalid' },
   ]) {
     const f = storeFixture();
     f.draft();
     const pending = f.start();
-    change(f);
+    Object.assign(f.session, change);
     f.stages[0].resolve('https://api.picpony.top/staged');
     await flush();
     assert.equal(f.submissions.length, 0);
     await pending;
     assert.equal(f.read().job, null);
     assert.equal(f.read().draft.file.name, 'fixture.png');
+    assert.match(f.toasts[0], /重新确认/);
     assert.equal(f.reported.length, 0);
   }
+});
+
+test('a cancellation that races a completed transfer still stops publication', async () => {
+  const f = storeFixture();
+  f.draft();
+  const pending = f.start();
+  f.stages[0].resolve('https://api.picpony.top/staged');
+  f.store.cancelUpload('account-a');
+  await pending;
+  assert.equal(f.submissions.length, 0);
+  assert.equal(f.read().job, null);
+  assert.equal(f.read().draft.file.name, 'fixture.png');
+});
+
+test('a credential conflict refreshes the account without resending until the next confirmation', async () => {
+  const f = storeFixture();
+  f.session.upstream_credential_status = 'key_verified';
+  f.draft();
+  const pending = f.start();
+  const url = 'https://api.picpony.top/staged';
+  f.stages[0].resolve(url);
+  await flush();
+  assert.deepEqual(plain(f.submissions[0].input), {
+    credential: { token: 'account-a', revision: 1 },
+    url,
+    tagInput: 'safe, pony, cute',
+    description: '保留草稿',
+  });
+  f.submissions[0].resolve({
+    kind: 'rejected',
+    fields: {},
+    message: upload.UPLOAD_CREDENTIAL_CHANGED,
+    credentialConflict: true,
+  });
+  await pending;
+  assert.deepEqual(f.refreshed, ['account-a']);
+  assert.equal(f.submissions.length, 1);
+  assert.match(f.read().job.outcome.message, /重新确认/);
+  assert.equal(f.read().draft.file.name, 'fixture.png');
+  f.session.upstream_credential_revision = 2;
+  const retry = f.start('account-a', 2);
+  await flush();
+  assert.equal(f.stages.length, 1);
+  assert.equal(f.submissions[1].input.credential.revision, 2);
+  f.submissions[1].resolve({ kind: 'uploaded', imageId: 13 });
+  await retry;
+  assert.deepEqual(f.reported, [13]);
+});
+
+test('a changed revision after sending preserves the draft without crediting the new binding', async () => {
+  const f = storeFixture();
+  f.draft();
+  const pending = f.start();
+  f.stages[0].resolve('https://api.picpony.top/staged');
+  await flush();
+  f.session.upstream_credential_revision++;
+  f.submissions[0].resolve({ kind: 'uploaded', imageId: 12 });
+  await pending;
+  assert.equal(f.read().job.outcome.kind, 'unconfirmed');
+  assert.match(f.read().job.outcome.message, /原 Derpibooru 账号/);
+  assert.equal(f.read().draft.file.name, 'fixture.png');
+  assert.equal(f.reported.length, 0);
+  assert.equal(f.submissions.length, 1);
 });
 
 test('an old account staging failure cannot disable cancellation of the new account upload', async () => {
@@ -239,6 +298,33 @@ test('a duplicate after a lost answer stays unconfirmed, retains the draft and n
   detach();
 });
 
+test('a rejected staging URL needs a manual restage and cannot disprove a previous lost answer', async () => {
+  const f = storeFixture();
+  f.draft();
+  const first = f.start();
+  f.stages[0].resolve('https://api.picpony.top/staged');
+  await flush();
+  f.submissions[0].resolve({ kind: 'unconfirmed', message: 'unknown' });
+  await first;
+  const second = f.start();
+  f.submissions[1].resolve({ kind: 'rejected', fields: { image: '暂存文件已失效' }, message: '暂存文件已失效' });
+  await second;
+  assert.equal(f.stages.length, 1);
+  assert.equal(f.submissions.length, 2);
+  const third = f.start();
+  f.stages[1].resolve('https://api.picpony.top/restaged');
+  await flush();
+  assert.equal(f.submissions[2].input.url, 'https://api.picpony.top/restaged');
+  f.submissions[2].resolve({
+    kind: 'rejected',
+    fields: { image: upload.DUPLICATE_COMPLAINT },
+    message: upload.DUPLICATE_COMPLAINT,
+  });
+  await third;
+  assert.equal(f.read().job.outcome.kind, 'unconfirmed');
+  assert.equal(f.reported.length, 0);
+});
+
 /* G4-007: an unsent draft asked before every reload, on every screen, with nothing there saying what
    would be lost. The draft guards only its own screen; an upload in flight guards everywhere, because
    closing the tab kills it. */
@@ -294,10 +380,11 @@ test('staging sends one multipart file with Bearer and preserves cancellation an
   assert.equal(xhr.body.get('file').name, 'image.png');
   xhr.upload.onprogress({ lengthComputable: true, loaded: 5, total: 10 });
   const asset = 'a'.repeat(64);
+  const issued = `https://API.picpony.top:443/api/v1/media/${asset}?cap=${'b'.repeat(64)}`;
   xhr.status = 201;
   xhr.responseText = JSON.stringify({
     asset,
-    url: `https://api.picpony.top/api/v1/media/${asset}?cap=${'b'.repeat(64)}`,
+    url: issued,
     mime: 'image/png',
     size_bytes: 7,
     width: 1,
@@ -306,11 +393,7 @@ test('staging sends one multipart file with Bearer and preserves cancellation an
     max_bytes: 52428800,
   });
   xhr.onload();
-  assert.equal(
-    await first,
-    `https://api.picpony.top/api/v1/media/${asset}?cap=${'b'.repeat(64)}`,
-    'the address Derpibooru fetches it by',
-  );
+  assert.equal(await first, issued, 'the exact address PicPony issued, not URL.href');
   assert.deepEqual(progress, [0.5, 1]);
   const aborted = new AbortController();
   const second = upload.stageUpload('fixture', file, { signal: aborted.signal });
@@ -323,86 +406,89 @@ test('staging sends one multipart file with Bearer and preserves cancellation an
   await assert.rejects(third, (error) => error.kind === 'invalid');
 });
 
-test('upload distinguishes the account binding from the device copy and keeps first uploads available', async () => {
+function screenFixture(t) {
+  const f = storeFixture();
   const hooks = createReactHarness();
+  t.after(() => hooks.dispose());
+  const confirmations = [];
+  const confirm = () => {
+    const pending = deferred();
+    confirmations.push(pending);
+    return pending.promise;
+  };
   const { testComponent: UploadScreen } = loadTsModule('app/upload/page.tsx', {
     expose: 'UploadScreen',
     fallbackProxy: true,
     overrides: {
       ...hooks.dependencies,
       'next/navigation': { useRouter: () => ({}) },
-      '@/components/ConfirmDialog': { useConfirm: () => ({}) },
+      '@/components/ConfirmDialog': { useConfirm: () => ({ confirm }) },
       '@/components/groups/TagComboField': { usePickedTagCategories: () => ({}) },
       '@/app/settings/tabs': { settingsHref: (tab) => `/settings?tab=${tab}` },
-      '@/lib/derpiCredential': await import('@/lib/derpiCredential'),
+      '@/lib/derpiCredential': credentials,
       '@/lib/api/upload': upload,
-      './uploadStore': { useUpload: () => ({ draft: { file: null, tags: [] }, job: null }) },
+      '@/lib/hooks': f.hooks,
+      '@/lib/uploadLimits': limits,
+      './uploadStore': f.store,
     },
   });
-  const render = (status, key) =>
-    hooks.render(() =>
-      UploadScreen({
-        ready: true,
-        token: 'A',
-        user: { token: 'A', upstream_credential_status: status, derpiApiKey: key },
-      }),
-    );
+  const render = () =>
+    hooks.render(() => UploadScreen({ ready: true, token: f.hooks.readToken(), user: f.hooks.readUserInfo() }));
+  return { ...f, render, confirmations };
+}
+
+test('verified accounts can publish; only known binding failures prompt, unknown status or revision waits', (t) => {
+  const f = screenFixture(t);
+  const render = (status, revision = 1) => {
+    f.session.upstream_credential_status = status;
+    f.session.upstream_credential_revision = revision;
+    return f.render();
+  };
   const prompt = (tree) => findElement(tree, (node) => node.type === '@/components/EmptyState:default')?.props.title;
-  assert.equal(prompt(render('unbound', 'stale')), '需要绑定 API Key');
-  assert.equal(prompt(render('no_activity')), '需要核验 API Key');
-  assert.equal(prompt(render('invalid', 'stale')), 'API Key 已失效');
-  assert.equal(prompt(render('verified')), '本设备未填写 API Key');
-  assert.equal(prompt(render('key_verified')), '本设备未填写 API Key');
-  const pending = render('no_activity', 'usable');
-  assert.ok(findElement(pending, (node) => node.type === 'form'));
-  assert.equal(
-    findElement(pending, (node) => node.props?.children === '前往核验')?.props.href,
-    '/settings?tab=account',
-  );
-  for (const status of ['key_verified', 'verified']) {
-    const verified = render(status, 'usable');
-    assert.ok(findElement(verified, (node) => node.type === 'form'));
-    assert.equal(
-      findElement(verified, (node) => node.props?.children === '前往核验'),
-      undefined,
-    );
+  const form = (tree) => findElement(tree, (node) => node.type === 'form');
+  for (const [status, title] of [
+    ['unbound', '需要绑定 API Key'],
+    ['no_activity', '需要核验 API Key'],
+    ['invalid', 'API Key 已失效'],
+  ]) {
+    const tree = render(status);
+    assert.equal(prompt(tree), title);
+    assert.equal(form(tree), undefined);
+    assert.equal(findElement(tree, (node) => node.props?.children === '前往设置')?.props.href, '/settings?tab=account');
   }
-  hooks.dispose();
+  for (const tree of [render(undefined), render('verified', null), render('key_verified', -1)]) {
+    assert.equal(prompt(tree), undefined);
+    assert.equal(form(tree), undefined);
+    assert.ok(findElement(tree, (node) => node.type?.name === 'UploadSkeleton'));
+  }
+  for (const status of ['key_verified', 'verified']) {
+    const verified = render(status);
+    assert.equal(prompt(verified), undefined);
+    assert.ok(form(verified));
+  }
 });
 
-test('submission distinguishes refused, lost and confirmed answers without automatic retries', async () => {
-  const input = {
-    apiKey: 'fixtureKey123',
-    url: `https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`,
-    tagInput: 'safe, pony, cute',
+test('confirmation cannot silently switch session or credential revision', async (t) => {
+  const f = screenFixture(t);
+  f.draft();
+  const submit = () => {
+    const form = findElement(f.render(), (node) => node.type === 'form');
+    form.props.onSubmit({ preventDefault() {} });
   };
-  let calls = 0;
-  const urls = [];
-  for (const [status, body, kind] of [
-    [200, { success: true }, 'unconfirmed'],
-    [502, {}, 'unconfirmed'],
-    [504, {}, 'unconfirmed'],
-    [401, {}, 'rejected'],
-    [422, { errors: { tag_input: ['must contain a rating'] } }, 'rejected'],
-    [201, { image: { id: 32 } }, 'uploaded'],
-  ]) {
-    env.setFetch(async (url) => {
-      calls++;
-      urls.push(String(url));
-      return Response.json(body, { status });
-    });
-    const result = await upload.submitDerpiImage(input);
-    assert.equal(result.kind, kind);
-    if (status === 401) assert.match(result.message, /核验 API Key/);
-  }
-  assert.equal(calls, 6);
-  assert.ok(urls.every((url) => url === '/api/upload/submit'));
-  env.setFetch(async () => {
-    calls++;
-    throw new TypeError('offline');
-  });
-  assert.equal((await upload.submitDerpiImage(input)).kind, 'unconfirmed');
-  assert.equal(calls, 7);
+  submit();
+  f.session.upstream_credential_revision++;
+  f.render();
+  f.confirmations[0].resolve(true);
+  await flush();
+  assert.equal(f.stages.length, 0);
+  assert.match(f.toasts[0], /重新确认/);
+  submit();
+  f.account('account-b');
+  f.draft('b.png');
+  f.confirmations[1].resolve(true);
+  await flush();
+  assert.equal(f.stages.length, 0);
+  assert.equal(f.read().draft.file.name, 'b.png');
 });
 
 const validBody = {

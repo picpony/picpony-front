@@ -45,30 +45,19 @@ import AssistantSettings from '@/components/assistant/AssistantSettings';
 type DialogKind = 'username' | 'password' | 'email' | 'profile' | 'apikey';
 
 /** Keep the private session and the public upload grid in sync after a binding changes. */
-function saveCredential(token: string, credential: UpstreamCredential, replacement?: string) {
+function saveCredential(token: string, credential: UpstreamCredential) {
   const current = readUserInfo();
   if (!current || current.token !== token || (current.upstream_credential_revision ?? 0) > credential.revision)
     return false;
   const { identity } = credential;
   const upstream =
     identity.status === 'verified' && identity.id !== null ? { id: identity.id, name: identity.name ?? '' } : null;
-  const sameBinding =
-    current.upstream_binding_revision === credential.binding_revision ||
-    (current.upstream_binding_revision === undefined &&
-      credential.binding_revision === 0 &&
-      upstream !== null &&
-      current.upstream_identity?.id === upstream.id);
-  const local = replacement ?? (sameBinding ? current.derpiApiKey : undefined);
-  saveAccountFields(
-    token,
-    {
-      upstream_credential_status: credential.has_key ? identity.status : 'unbound',
-      upstream_credential_revision: credential.revision,
-      upstream_binding_revision: credential.binding_revision,
-      upstream_identity: upstream,
-    },
-    { derpiApiKey: credential.has_key && identity.status !== 'invalid' ? local : undefined },
-  );
+  saveAccountFields(token, {
+    upstream_credential_status: credential.has_key ? identity.status : 'unbound',
+    upstream_credential_revision: credential.revision,
+    upstream_binding_revision: credential.binding_revision,
+    upstream_identity: upstream,
+  });
   if (
     current.id &&
     (current.upstream_identity?.id !== upstream?.id || current.upstream_identity?.name !== upstream?.name)
@@ -81,11 +70,6 @@ function saveCredential(token: string, credential: UpstreamCredential, replaceme
   return true;
 }
 
-/** `abcd••••••••wxyz` — the key's ends, enough to recognise it, never the whole. */
-function maskKey(key: string): string {
-  return key.length > 8 ? `${key.slice(0, 4)}${'•'.repeat(8)}${key.slice(-4)}` : '•'.repeat(key.length);
-}
-
 /**
  * 账户 — everything that belongs to the signed-in account. Signed out it is one sign-in prompt
  * (decision 4: never an auto-opened dialog, never rows of controls with no account behind them).
@@ -95,7 +79,7 @@ export default function AccountPane() {
   if (!account) {
     return <SignInRequired size="pane" description="登录后可管理个人主页、账户安全与隐私" />;
   }
-  return <AccountSections account={account} />;
+  return <AccountSections key={account.token} account={account} />;
 }
 
 function AccountSections({ account }: { account: Account }) {
@@ -108,15 +92,13 @@ function AccountSections({ account }: { account: Account }) {
   const email = text(record.email);
   const verified = emailVerified(record);
   const emailChange = pendingEmailChange(record);
-  const apiKey = text(record.derpiApiKey);
 
-  /* The key's binding is the backend's (`GET /me/upstream-credential`): whether a key is stored, its
-     hint, and whose account it was verified to be. The stored session only knows the key itself if
-     this device bound it. */
-  const [credential, setCredential] = useState<UpstreamCredential | null>(null);
+  /* The account snapshot can advance in another tab before this pane finishes its read. */
+  const [snapshot, setCredential] = useState<UpstreamCredential | null>(null);
+  const credential = snapshot && snapshot.revision >= (record.upstream_credential_revision ?? 0) ? snapshot : null;
   const [credentialError, setCredentialError] = useState<unknown>(null);
-  const [credentialReads, setCredentialReads] = useState(0);
   useEffect(() => {
+    if (credential) return;
     const controller = new AbortController();
     getUpstreamCredential(token, controller.signal)
       .then((value) => {
@@ -128,25 +110,27 @@ function AccountSections({ account }: { account: Account }) {
         if (!isAborted(error) && readToken() === token) setCredentialError(error);
       });
     return () => controller.abort();
-  }, [token, credentialReads]);
-  const rereadCredential = () => setCredentialReads((n) => n + 1);
-  const adoptCredential = (value: UpstreamCredential, replacement?: string) => {
-    if (saveCredential(token, value, replacement)) setCredential(value);
+  }, [token, credential, record.upstream_credential_revision]);
+  const rereadCredential = () => {
+    setCredentialError(null);
+    setCredential(null);
+  };
+  const adoptCredential = (value: UpstreamCredential) => {
+    if (saveCredential(token, value)) setCredential(value);
     else if (readToken() === token) rereadCredential();
   };
   const keyStatus = credential?.identity.status ?? record.upstream_credential_status;
-  const bound = credential?.has_key ?? (keyStatus ? keyStatus !== 'unbound' : apiKey !== '');
+  const bound = credential?.has_key ?? (keyStatus != null && keyStatus !== 'unbound');
   const keyVerified = apiKeyVerified(keyStatus);
   const invalid = keyStatus === 'invalid';
   const derpiName = credential?.identity.name ?? record.upstream_identity?.name ?? '';
-  const keyLabel = apiKey ? maskKey(apiKey) : (credential?.key_hint ?? '');
   const keyDescription = invalid
     ? '该 API Key 已失效或没有访问权限，请更换'
     : keyStatus === 'key_verified'
       ? NO_INTERACTION_HINT
       : keyStatus === 'verified'
-        ? `Derpibooru 账号：${derpiName}${apiKey ? '' : '。本设备尚未填写，请点「更换」填入原 Key'}`
-        : `${keyLabel}，请点「核验」确认 API Key 有效`;
+        ? `Derpibooru 账号：${derpiName}`
+        : '请点「核验」确认 API Key 有效';
   const profile = profileOf(record);
   /* A field the stored session does not hold is unknown until the read answers — shown as a
      placeholder while it loads and as unreadable if it failed, never as "not set". */
@@ -504,7 +488,7 @@ function AccountSections({ account }: { account: Account }) {
           supporting={
             credential === null && credentialError === null
               ? placeholder
-              : credential === null && !apiKey
+              : credential === null
                 ? unreadable
                 : bound
                   ? keyDescription
@@ -664,7 +648,6 @@ function AccountSections({ account }: { account: Account }) {
           key={opens.apikey}
           open={open === 'apikey'}
           token={token}
-          current={apiKey}
           bound={bound}
           revision={credential?.revision ?? 0}
           onSaved={adoptCredential}

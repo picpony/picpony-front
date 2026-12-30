@@ -373,12 +373,9 @@ test('the server’s seeds and the client’s resources build one key', () => {
     catalogue.homeFeed.keyOf({ page: 3, sort: 'score', fp: 'safe|-|d|-|' }),
     homeFeedKey(3, 'score', 'safe|-|d|-|'),
   );
-  assert.equal(catalogue.featuredImage.keyOf({ contentFilter: 'developer' }), featuredKey(undefined, 'developer'));
-  assert.notEqual(
-    catalogue.featuredImage.keyOf({ apiKey: 'k', contentFilter: 'safe' }),
-    featuredKey(undefined, 'safe'),
-    'a keyed read never lands on the anonymous seed',
-  );
+  assert.equal(catalogue.featuredImage.keyOf({ contentFilter: 'developer' }), featuredKey('developer'));
+  assert.equal(catalogue.featuredImage.keyOf({ contentFilter: 'safe' }), featuredKey('safe'));
+  assert.notEqual(featuredKey('safe'), featuredKey('developer'));
 });
 
 // --- decision 15 adapters --------------------------------------------------------------------
@@ -511,14 +508,14 @@ test('the featured seed is anonymous, keyed like the resource, and carries the d
     });
   });
   const plain = await feedServer.readFeatured('safe|-|d|-|');
-  assert.equal(plain.key, featuredKey(undefined, 'safe'));
+  assert.equal(plain.key, featuredKey('safe'));
   assert.equal(plain.data.id, 9);
   assert.equal(plain.hidden, false);
   const hiding = await feedServer.readFeatured('safe|-|d|-|guitar');
   assert.equal(hiding.hidden, true, 'the fingerprint’s hidden tags withhold it');
   assert.equal(reads.length, 1, 'one upstream read per content filter, shared');
   const developer = await feedServer.readFeatured('developer|-|d|-|');
-  assert.equal(developer.key, featuredKey(undefined, 'developer'));
+  assert.equal(developer.key, featuredKey('developer'));
   assert.equal(reads.at(-1).searchParams.get('filter_id'), '56027', 'developer mode reads through its own filter');
   const unknown = await feedServer.readFeatured('unmirrorable');
   assert.equal(unknown.hidden, true, 'a device whose hidden tags the server cannot see gets no picture from it');

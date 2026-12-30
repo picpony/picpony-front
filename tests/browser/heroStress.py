@@ -105,7 +105,10 @@ def run_width(browser, base, fixtures_url, output, width, rounds, seed):
                 gap = rng.choice([0, 16, 40, 90, 140, 200, 260, 320, 420])
                 state = probe(page)
                 try:
-                    if action in ('reopen', 'other') or not state['path'].startswith('/pic/'):
+                    # The provisional entry keeps the gallery URL throughout opening.flight.
+                    if action == 'wait':
+                        seq.append('wait')
+                    elif action in ('reopen', 'other') or state['state'] == 'gallery-idle':
                         image_id = ids[0] if action != 'other' else rng.choice(ids[1:])
                         card(page, image_id).click(force=True, timeout=1500, no_wait_after=True)
                         seq.append(f'open{image_id}')
@@ -123,8 +126,6 @@ def run_width(browser, base, fixtures_url, output, width, rounds, seed):
                         else:
                             page.evaluate('history.back()')
                             seq.append('back*')
-                    else:
-                        seq.append('wait')
                 except Exception:
                     seq.append(f'{action}!')
                 page.wait_for_timeout(gap)
@@ -169,16 +170,17 @@ def main():
     headed = '--headed' in rest
     output = output_dir('hero-stress')
 
-    total = []
+    inconsistent_rounds = page_errors = 0
     with sync_playwright() as playwright:
         with launch_browser(playwright, headless=not headed) as browser:
             for width in (1440, 390):
                 failures, errors = run_width(browser, base, fixtures_url, output, width, rounds, seed + width)
-                total += failures
+                inconsistent_rounds += len(failures)
+                page_errors += len(errors)
                 if errors:
-                    print('page errors:', errors[:5], flush=True)
-    print(f'{len(total)} inconsistent rounds', flush=True)
-    return 1 if total else 0
+                    print(f'{width} page errors:', errors[:5], flush=True)
+    print(f'{inconsistent_rounds} inconsistent rounds, {page_errors} page errors', flush=True)
+    return 1 if inconsistent_rounds or page_errors else 0
 
 
 if __name__ == '__main__':

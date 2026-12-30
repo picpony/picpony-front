@@ -9,7 +9,7 @@
  * flight) and routes whose first read needs destination-only state.
  */
 
-import { readDerpiApiKey, readToken } from '@/lib/hooks';
+import { readToken } from '@/lib/hooks';
 import { getBrowsingSettings } from '@/lib/api/client';
 import { warmSearchArtwork } from '@/lib/lottieAssets';
 import {
@@ -76,7 +76,7 @@ export function prefetchRoute(href: string) {
     /* `fp` must be the same string the screen will compute (`homeFeed` in `lib/resources.ts`),
        or the warm entry lands under a key nothing reads. */
     homeFeed.prefetch({ page: 1, sort: settings.homeSort, fp: browsingFingerprint() });
-    featuredImage.prefetch({ apiKey: readDerpiApiKey() ?? undefined });
+    featuredImage.prefetch({});
     return;
   }
 

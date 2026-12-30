@@ -205,6 +205,6 @@ Open `/perf` from the diagnostics section in Settings. The runner loads on deman
 
 ## Known limitations
 
-A rapid open A → Back → open A → open B can retain an extra detail entry, requiring another Back. Keep this case in recovery checks.
+The mobile recovery suite covers open A → Back → resume A → tap B during the resumed flight. Treat the last tap as a second tap, not a retarget. One Back must restore the original gallery history index and key.
 
 First Stage layout and bitmap capture remain press-time costs. Confirm their impact on a real device before assigning a frame-rate cause.

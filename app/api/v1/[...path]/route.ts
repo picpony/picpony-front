@@ -46,6 +46,8 @@ const UPSTREAM_PATH = '/api/v1';
 const UPSTREAM_TIMEOUT_MS = 30_000;
 /** A vision call may run for 60 s after the file arrives, plus decoding and cache coordination. */
 const AUTO_TAG_TIMEOUT_MS = 80_000;
+/** The server allows 90s for Derpibooru to fetch and process the staged image. */
+const PUBLISH_TIMEOUT_MS = 105_000;
 
 /**
  * A request **body** is not bounded by `UPSTREAM_TIMEOUT_MS` (review P1-F1). The backend answers only
@@ -368,7 +370,14 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
      request gets one budget; a streamed body gets a pace instead (see `BODY_IDLE_MS`). */
   const streamed = hasBody && buffered === null;
   const paceController = streamed ? new AbortController() : null;
-  const answerMs = request.method === 'POST' && suffix === '/me/auto-tags' ? AUTO_TAG_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS;
+  const answerMs =
+    request.method !== 'POST'
+      ? UPSTREAM_TIMEOUT_MS
+      : suffix === '/me/auto-tags'
+        ? AUTO_TAG_TIMEOUT_MS
+        : suffix === '/me/derpi/images'
+          ? PUBLISH_TIMEOUT_MS
+          : UPSTREAM_TIMEOUT_MS;
   const paced = streamed && paceController ? pacedBody(overflowBody ?? request.body!, paceController, answerMs) : null;
   /* A streamed body with a declared length (every browser upload, XHR or fetch with FormData)
      keeps that length upstream, so it is not sent chunked either. Without one it has to be. */
@@ -401,7 +410,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
         ? AbortSignal.any([request.signal, paceController.signal, AbortSignal.timeout(BODY_TOTAL_MS)])
         : sseConnectController
           ? AbortSignal.any([request.signal, sseConnectController.signal])
-          : AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
+          : AbortSignal.any([request.signal, AbortSignal.timeout(answerMs)]),
     };
     upstream = await fetch(target, init);
     if (sseConnectTimer) clearTimeout(sseConnectTimer);

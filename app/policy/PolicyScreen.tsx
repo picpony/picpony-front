@@ -106,9 +106,8 @@ function CookiePolicy() {
         <H2>3. 存储的数据内容</H2>
         <UL>
           <li>
-            <strong>账号与身份认证（本地存储）：</strong>包括登录令牌（Token）、脱敏显示的 Derpibooru API Key（如{' '}
-            <Code>abc********rst</Code>
-            ）、用户名及头像链接，以便再次打开网站时保持登录状态。
+            <strong>账号与身份认证（本地存储）：</strong>
+            保存登录令牌、用户名、头像链接及原站绑定状态，以便再次打开网站时保持登录。
           </li>
           <li>
             <strong>会话与安全防护（Session / Cookie）：</strong>保存服务端临时会话凭证、CSRF
@@ -221,11 +220,7 @@ function AgreementPolicy({ onOpen }: { onOpen: (tab: PolicyKey) => void }) {
           2.1
           注册本站账号须绑定有效电子邮箱，该邮箱用于密码找回及安全通知。用户应妥善保管账号与密码，并对该账号下的全部操作承担责任。
         </P>
-        <P>
-          2.2 绑定 Derpibooru API Key 后，本站将在服务端加密存储该凭证，并在界面中脱敏显示（如{' '}
-          <Code>abc********rst</Code>
-          ）。用户应妥善保管个人凭证；因自身保管不善导致泄露的，相关责任由用户自行承担。
-        </P>
+        <P>2.2 绑定后，本站在服务端加密保存 Derpibooru API Key。请妥善保管个人凭证，避免泄露。</P>
         <P>2.3 若发现账号或 API Key 异常，请立即在「设置」中解除绑定并修改密码。</P>
         <H2>3. 用户行为规范</H2>
         <P>3.1 使用本站须遵守《中华人民共和国网络安全法》等中国法律法规，不得利用本站从事违法违规行为。</P>
@@ -332,9 +327,8 @@ function PrivacyPolicy() {
             注册时收集用户名、密码及绑定的邮箱地址，用于身份验证、找回密码验证码发送及安全系统通知。
           </li>
           <li>
-            <strong>Derpibooru API Key：</strong>绑定 Derpibooru API Key
-            后，本站将在服务端加密存储并在界面中脱敏显示（如 <Code>abc********rst</Code>
-            ），用于核验身份、同步设置以及你主动使用的图库收藏、过滤器导入和图片发布等功能。
+            <strong>Derpibooru API Key：</strong>
+            本站在服务端加密保存你绑定的密钥，用于核验身份、查看原站收藏和上传记录、导入过滤器及发布作品。
             核验时仅查询一张你收藏或投票过的图片来确认账号，不保存互动记录。
           </li>
           <li>
@@ -379,9 +373,8 @@ function PrivacyPolicy() {
             PicPony 中转或管理员指定的第三方服务获取图库数据。
           </li>
           <li>
-            <strong>图库 API 中转：</strong>中转服务可接收请求携带的 Derpibooru API
-            Key。仅当管理员允许时，第三方线路才会收到该密钥。第三方线路禁传密钥时，个人收藏和过滤器导入通过 PicPony
-            中转。图片发布先将文件上传至本站，再通过 PicPony 中转提交给原站。
+            <strong>图库 API 中转：</strong>需要账号授权的操作由本站服务端通过 PicPony
+            中转提交至原站，不向第三方图库线路发送密钥。发布图片时，文件先暂存于本站。
           </li>
           <li>
             <strong>媒体加速：</strong>通过 {MEDIA_METHOD_LABELS.worker}（derpicdn.muyni.dpdns.org）或本站
@@ -446,7 +439,7 @@ function Faq() {
     },
     {
       q: '绑定 API Key 是否安全？',
-      a: 'API Key 在服务端加密保存，常规账户资料只显示掩码。核验不会替你点赞、收藏或修改原站设置。',
+      a: 'API Key 在服务端加密保存，换设备登录后无需重复填写。核验不会替你点赞、收藏或修改原站设置。',
     },
     {
       q: '为什么我的作品会出现在这里？',

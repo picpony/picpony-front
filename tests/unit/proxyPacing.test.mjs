@@ -138,6 +138,20 @@ test('P1-F1: a bodyless request keeps the 30s budget', async () => {
   assert.equal(proxy.timers.length, 0);
 });
 
+test('the private publish JSON has time for the origin to fetch the staged work', async () => {
+  const proxy = loadProxy(async () => Response.json({ image: { id: 2 } }));
+  const response = await proxy.exports.POST(
+    request('https://app.invalid/api/v1/me/derpi/images', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expected_credential_revision: 2 }),
+    }),
+    context('me', 'derpi', 'images'),
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(proxy.budgets, [105_000]);
+});
+
 test('P1-F1: a body is bounded by its pace, then the answer by 30s, never by one 30s total', async () => {
   let push;
   const body = new ReadableStream({

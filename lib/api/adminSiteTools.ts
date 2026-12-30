@@ -4,7 +4,7 @@ import { ApiError, isAborted, toApiError } from './errors';
 import { catalogWrite } from './adminCatalogTools';
 import { readAnnouncementHistory } from './messages';
 import { adminWrite, requestUuid } from '@/lib/adminMutations';
-import { readDerpiApiKey, readToken } from '@/lib/hooks';
+import { readToken } from '@/lib/hooks';
 import {
   apiPolicy,
   buildApiLineUrl,
@@ -1222,7 +1222,7 @@ export function benchmarkAssistantModel(
 
 // ---- 全站统计（Derpibooru） ----------------------------------------------------------
 
-/** Counts ignore gallery filters. Use the current route policy and the operator's own key. */
+/** Counts ignore gallery filters. These totals use the public line without account credentials. */
 export async function collectSiteStats(token: string, current: () => boolean, signal?: AbortSignal) {
   await refreshRoutePolicy();
   const result = { images: 0, tags: 0, comments: 0 };
@@ -1233,8 +1233,6 @@ export async function collectSiteStats(token: string, current: () => boolean, si
     url.searchParams.set('q', '*');
     url.searchParams.set('per_page', '1');
     if (type === 'images') url.searchParams.set('filter_id', '56027');
-    const key = readDerpiApiKey();
-    if (key) url.searchParams.set('key', key);
     const deadline = deadlineSignal(signal, 20000);
     try {
       const res = await fetch(buildApiLineUrl(url.toString(), resolveApiLine()), {

@@ -22,9 +22,7 @@ import { isWithheldBy } from '@/lib/imageFilters';
  * `filter_id=` the upstream preset, `sf=` the sort), so the memo is fingerprint-partitioned.
  * Island and server compute the same key because the fingerprint is mirrored
  * into a cookie (`syncBrowsingCookie`); the server never reads the `localStorage` it cannot see.
- * The counter-example is `getFeatured`, which puts the user's own Derpibooru key in the query
- * string: a shared cache of it would leak one visitor's keyed results to another, so the banner
- * stays a client read.
+ * The featured picture is also public and varies only by the content filter.
  *
  * SSR uses the anonymous server connection. Browser route preferences only apply to client reads.
  *
@@ -140,9 +138,7 @@ export interface FeaturedSeed {
  * element, and the phone's LCP — arrives in the first byte instead of after hydration, a session
  * read and a client fetch (R12-003).
  *
- * Only the keyless read: `getFeatured` with the user's own Derpibooru key stays in the browser
- * (a shared server cache would leak it), and a signed-in visitor with a key re-reads on the
- * client over this one. Keyed on the content filter, which changes the upstream filter.
+ * Client and server use the same anonymous request, keyed on the upstream content filter.
  */
 const readFeaturedMemo = createServerMemo<[string], Omit<FeaturedSeed, 'hidden'>>({
   ttlMs: FEATURED_TTL_MS,
@@ -154,7 +150,7 @@ const readFeaturedMemo = createServerMemo<[string], Omit<FeaturedSeed, 'hidden'>
       if (!res?.ok) return null;
       const body = (await res.json()) as { image?: unknown };
       const image = body?.image;
-      const key = featuredKey(undefined, contentFilter);
+      const key = featuredKey(contentFilter);
       if (image === null || image === undefined) return { key, data: null, generatedAt: Date.now(), contentFilter };
       const row = image as PonyImage;
       if (typeof row !== 'object' || !Number.isSafeInteger(row.id)) return null;

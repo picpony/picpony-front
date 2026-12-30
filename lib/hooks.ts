@@ -82,19 +82,13 @@ export function useStoredBoolean(key: string, fallback = false): boolean {
   return value === 'true' ? true : value === 'false' ? false : fallback;
 }
 
-/**
- * The stored session (`LS_KEYS.userInfo`): the bearer/CSRF tokens, the canonical Rust `GET /me`
- * fields once hydrated, and the device-local Derpibooru API key (`derpiApiKey`, mirrored in
- * `LS_KEYS.derpiApiKey` because Rust never echoes stored upstream keys).
- */
+/** Bearer, CSRF and the canonical Rust /me fields. Upstream credentials stay on the server. */
 export interface StoredUserInfo extends Partial<MeUser> {
   token: string;
   /** The session's CSRF token (`csrf_token` from sign-in), sent as `X-CSRF-Token` on every write. */
   csrfToken?: string;
   /** Derived convenience level (`Math.floor(experience / 100) + 1`), kept alongside `experience`. */
   level?: number;
-  /** Device-local Derpibooru API key for direct client Derpibooru requests. */
-  derpiApiKey?: string;
 }
 
 function readSessionText(): string | null {
@@ -110,6 +104,9 @@ function parseSession(stored: string | null): StoredUserInfo | null {
   if (!stored) return null;
   try {
     const user: unknown = JSON.parse(stored);
+    if (user !== null && typeof user === 'object' && 'derpiApiKey' in user) {
+      delete (user as { derpiApiKey?: unknown }).derpiApiKey;
+    }
     return user !== null &&
       typeof user === 'object' &&
       !Array.isArray(user) &&
@@ -129,17 +126,10 @@ export function readUserInfo(): StoredUserInfo | null {
 
 /** A late /me response must not undo a newer local credential change. */
 export function mergeSessionUser(stored: StoredUserInfo, incoming: MeUser): StoredUserInfo {
-  const stale = (stored.upstream_credential_revision ?? 0) > (incoming.upstream_credential_revision ?? 0);
+  const stale =
+    stored.id === incoming.id &&
+    (stored.upstream_credential_revision ?? 0) > (incoming.upstream_credential_revision ?? 0);
   const binding = stale ? stored : incoming;
-  const keepKey =
-    (stored.id == null || stored.id === incoming.id) &&
-    binding.upstream_credential_status !== 'unbound' &&
-    binding.upstream_credential_status !== 'invalid' &&
-    (stored.upstream_binding_revision === binding.upstream_binding_revision ||
-      (stored.upstream_binding_revision === undefined &&
-        binding.upstream_binding_revision === 0 &&
-        stored.upstream_identity != null &&
-        stored.upstream_identity.id === binding.upstream_identity?.id));
   return {
     ...incoming,
     level: Math.floor(incoming.experience / 100) + 1,
@@ -149,27 +139,20 @@ export function mergeSessionUser(stored: StoredUserInfo, incoming: MeUser): Stor
     upstream_credential_status: binding.upstream_credential_status,
     upstream_credential_revision: binding.upstream_credential_revision,
     upstream_binding_revision: binding.upstream_binding_revision,
-    // An explicit undefined also removes the old value when updateUserInfo merges this patch.
-    derpiApiKey: keepKey ? stored.derpiApiKey : undefined,
   };
 }
 
-/** The device-local Derpibooru API key for direct client-side Derpibooru requests, or `null`. */
-export function readDerpiApiKey(): string | null {
-  const fromSession = readUserInfo()?.derpiApiKey?.trim();
-  if (fromSession) return fromSession;
-  if (typeof window === 'undefined') return null;
+/** Migrate old sessions in place without signing out or waiting for a successful /me read. */
+export function removeLegacyDerpiKey() {
   try {
-    return localStorage.getItem(LS_KEYS.derpiApiKey)?.trim() || null;
+    localStorage.removeItem(LS_KEYS.derpiApiKey);
+    const raw = readSessionText();
+    if (!raw?.includes('"derpiApiKey"')) return;
+    const user = parseSession(raw);
+    if (user && readSessionText() === raw) localStorage.setItem(LS_KEYS.userInfo, JSON.stringify(user));
   } catch {
-    return null;
+    // Blocked storage: parseSession still never returns the old secret.
   }
-}
-
-/** Updates the device-local Derpibooru API key on the active session and mirrors `LS_KEYS.derpiApiKey`. */
-export function writeDerpiApiKey(token: string, apiKey: string | null): boolean {
-  const trimmed = apiKey?.trim() ?? '';
-  return updateUserInfo(token, { derpiApiKey: trimmed || undefined });
 }
 
 function subscribeSession(listener: () => void) {
@@ -206,21 +189,16 @@ export function useSession() {
  */
 export const SESSION_STORAGE_BLOCKED = '浏览器禁用了本地存储，无法保持登录';
 
-/** Publish a new login and its device-local Derpibooru key before starting account reads.
+/** Publish a new login before starting account reads.
  * Throws a readable Chinese `Error` when storage is refused, rather than the engine's
  * `SecurityError`. */
 export function writeUserInfo(user: StoredUserInfo): void {
-  const serialised = JSON.stringify(user);
+  const serialised = JSON.stringify({ ...user, derpiApiKey: undefined });
   if (!parseSession(serialised)) throw new Error('登录信息无效');
   if (clearedToken === user.token) clearedToken = null;
   try {
     localStorage.setItem(LS_KEYS.userInfo, serialised);
-    const key = typeof user.derpiApiKey === 'string' ? user.derpiApiKey.trim() : '';
-    if (key) {
-      localStorage.setItem(LS_KEYS.derpiApiKey, key);
-    } else {
-      localStorage.removeItem(LS_KEYS.derpiApiKey);
-    }
+    localStorage.removeItem(LS_KEYS.derpiApiKey);
   } catch (error) {
     throw new Error(SESSION_STORAGE_BLOCKED, { cause: error });
   }
@@ -232,7 +210,6 @@ export function updateUserInfo(token: string, patch: Partial<StoredUserInfo>): b
   const current = readUserInfo();
   if (!current || current.token !== token) return false;
   const next: StoredUserInfo = { ...current, ...patch, token };
-  if (!next.derpiApiKey) delete next.derpiApiKey;
   const serialised = JSON.stringify(next);
   if (serialised === readSessionText()) return true;
   writeUserInfo(next);

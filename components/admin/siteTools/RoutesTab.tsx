@@ -125,7 +125,7 @@ function RoutesTab({ token }: AdminPanelProps) {
               confirmation={(v) =>
                 `图库 API：${POLICY_LABELS[String(v.policy)]}。` +
                 describeMedia(v, data.media) +
-                (v.third_party_pass_api_key ? '用户的 API Key 将会传给所配置的第三方服务。' : '')
+                (v.third_party_pass_api_key ? '旧版客户端可向第三方转发自行提供的 API Key，不影响本站保存的密钥。' : '')
               }
             >
               {(data.currentUrl || data.previousPolicy) && (

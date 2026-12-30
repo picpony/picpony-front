@@ -222,9 +222,9 @@ export const galleryRouteFields: FieldSpec[] = [
   },
   {
     key: 'third_party_pass_api_key',
-    label: '向第三方线路传递用户的 API Key',
+    label: '允许旧版客户端向第三方传递 API Key',
     kind: 'boolean',
-    helper: '关闭后，个人收藏和过滤器导入走 PicPony 中转。',
+    helper: '仅限客户端自行提供的密钥，不影响账号绑定。',
   },
 ];
 export const apiRouteFields: FieldSpec[] = [

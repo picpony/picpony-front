@@ -4,7 +4,7 @@
 
 ## Policy and maintenance
 
-The API switch controls browser reads of the Derpibooru API. PicPony requests (`/api/v1`), reverse search (`/api/search/*`), publication (`/api/upload/submit`) and [media delivery](#media-delivery) have separate destinations.
+The API switch controls browser reads of the Derpibooru API. PicPony requests (`/api/v1`), reverse search (`/api/search/*`), publication (`/api/v1/me/derpi/images`) and [media delivery](#media-delivery) have separate destinations.
 
 A forced server policy overrides the local switch. Settings show the named API line with a forced-policy badge and hide the API switch.
 
@@ -131,8 +131,8 @@ The Worker accepts public dated `view` and rendition paths only. It validates me
 
 ## API keys and rate limits
 
-- `third_party` strips `key=` unless `global_api_third_party_pass_api_key` is enabled. Optional-key reads such as the featured image can run anonymously. When forwarding is disabled, requests marked `requiresKey` (private uploads, personal favourites and filter imports) go straight to `picpony_api`, without first contacting the third party.
-- `applyApiLineToWrite` bypasses the read relay and sends a keyed write to the original host if a third party cannot receive the key. Publication always stages the file at `/api/v1/me/uploads/works` and submits its URL through `/api/upload/submit` to the relay. Do not replay a write after an unknown outcome.
+- The public gallery, featured image and aggregate counters run anonymously. Private favourites, uploads and filter imports always use the [signed-in API](backend-api.md). Only the backend can attach the account key to a fixed Derpibooru operation through its loopback relay. The browser’s line preference and `global_api_third_party_pass_api_key` cannot change this route.
+- Publication stages the file at `/api/v1/me/uploads/works` and submits its URL to `/api/v1/me/derpi/images`. The backend checks the signed-in owner and the credential revision. Never replay an unconfirmed submission.
 - `xp_user` is an untrusted accounting label, never identity or authorization.
 - `/api/relay`, `/api/upload/submit` and `/api/search/*` are limited per client address (validated `X-Real-IP`, else the last validated `X-Forwarded-For` hop): 600 reads per minute, 30 submissions per ten minutes and 60 reverse-image searches per minute. Exceeding a limit returns 429 with `SANDBOX_HEADERS`.
 
@@ -164,7 +164,7 @@ Admin service-line checks probe direct `derpicdn.net` reachability with a decode
 - Bound and validate `xp_user`.
 - Preserve the handler's response sandbox policy.
 
-`app/api/upload/submit/route.ts` proxies Derpibooru submissions through the relay with `BODY_IDLE_MS` (30 s) stall pacing (`408 BODY_STALLED`), client abort cancellation (`499`) and a 512 KiB `BODY_TOO_LARGE` (`413`) ceiling.
+The active publish request has a 105-second BFF budget for the backend’s 90-second relay call. The legacy caller-key route `app/api/upload/submit/route.ts` has no account access and is not a fallback. It proxies Derpibooru submissions through the relay with `BODY_IDLE_MS` (30 s) stall pacing (`408 BODY_STALLED`), client abort cancellation (`499`) and a 512 KiB `BODY_TOO_LARGE` (`413`) ceiling.
 
 `app/api/search/[...path]/route.ts` proxies reverse image search under `/api/search/*` (replacing the former raw `/search-api/*` rewrite):
 
