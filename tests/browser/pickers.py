@@ -415,8 +415,12 @@ def check_touch_follow(page, field):
         return el.closest("main").scrollTop > window.followStart + 12 &&
                Math.abs(menu.getBoundingClientRect().top - el.getBoundingClientRect().bottom) < 1;
     }""")
-    page.touchscreen.tap(44, 615)
+    # After a drag the old screen coordinates may hit a result card. Dismiss on the
+    # non-interactive count, outside both the choice list and the share action.
+    before = page.url
+    page.locator('main [role="status"]').filter(has_text="共 ").locator("div").tap()
     expect(field).to_have_attribute("aria-expanded", "false")
+    expect(page).to_have_url(before)
     page.evaluate("document.querySelector('main').scrollTop = window.followStart")
     field.tap()
     check_menu(page, field)
