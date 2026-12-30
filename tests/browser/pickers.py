@@ -234,7 +234,17 @@ def check_keyboard_resize(sort):
 def check_sort(page, width, out):
     sort = page.get_by_role("combobox", name="排序方式", exact=True)
     advanced = page.get_by_role("button", name="高级筛选", exact=True)
-    assert abs(sort.bounding_box()["y"] - advanced.bounding_box()["y"]) < 1
+    shortcuts = page.get_by_role("button", name="快捷标签", exact=True)
+    # Sorting stays together. The filter/shortcut group may wrap as a unit on phones.
+    sort_box, filter_box, shortcut_box = sort.bounding_box(), advanced.bounding_box(), shortcuts.bounding_box()
+    assert abs(filter_box["y"] - shortcut_box["y"]) < 1, (filter_box, shortcut_box)
+    assert filter_box["x"] + filter_box["width"] <= shortcut_box["x"]
+    assert shortcut_box["x"] + shortcut_box["width"] <= width + 1
+    if width >= 500 or abs(sort_box["y"] - filter_box["y"]) < 1:
+        assert abs(sort_box["y"] - filter_box["y"]) < 1
+    else:
+        gap = filter_box["y"] - sort_box["y"] - sort_box["height"]
+        assert 0 <= gap <= 12, (sort_box, filter_box)
     if width < 500:
         if page.context.browser.browser_type.name == "chromium":
             # Touching the trigger must not flash a list before a pan cancels the tap.
