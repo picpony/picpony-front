@@ -14,7 +14,9 @@ import {
   type RatingTag,
   type UploadField,
 } from '@/lib/api/upload';
-import { readToken } from '@/lib/hooks';
+import { readToken, readUserInfo } from '@/lib/hooks';
+import { deviceApiKey } from '@/lib/derpiCredential';
+import { getUpstreamCredential } from '@/lib/api/picpony';
 import { tasks } from '@/lib/resources';
 import { autoTagStatus } from '@/lib/upload/queries';
 
@@ -355,6 +357,13 @@ export async function startUpload({ owner, apiKey, username, tagInput, navigate 
   const { file, source, description } = state.draft;
   if (!file) return;
 
+  const changed = 'API Key 已变更，请确认发布账号后重新提交';
+  const session = readUserInfo();
+  if (session?.token !== owner || deviceApiKey(session) !== apiKey) {
+    showToast(changed, 'error');
+    return;
+  }
+
   const attempt = ++attemptId;
   const transfer = new AbortController();
   controller = transfer;
@@ -407,6 +416,38 @@ export async function startUpload({ owner, apiKey, username, tagInput, navigate 
   }
 
   if (stale()) return;
+  // Stage and confirmation may have outlived the device or cloud binding. Never
+  // silently send to a different account, or retry a submission already sent.
+  setJob(owner, { phase: 'staging', progress: 1, outcome: null });
+  try {
+    const binding = await getUpstreamCredential(owner, signal);
+    if (stale()) return;
+    const currentSession = readUserInfo();
+    if (signal.aborted) {
+      controller = null;
+      setJob(owner, null);
+      return;
+    }
+    if (
+      !binding.has_key ||
+      binding.identity.status === 'invalid' ||
+      binding.binding_revision !== session.upstream_binding_revision ||
+      currentSession?.token !== owner ||
+      currentSession.upstream_binding_revision !== binding.binding_revision ||
+      deviceApiKey(currentSession) !== apiKey
+    ) {
+      controller = null;
+      setJob(owner, null);
+      showToast(changed, 'error');
+      return;
+    }
+  } catch (error) {
+    if (stale()) return;
+    controller = null;
+    setJob(owner, null);
+    if (!isAborted(error)) showToast(apiErrorMessage(error, '暂时无法确认发布账号，请稍后重试'), 'error');
+    return;
+  }
   controller = null;
   setJob(owner, { phase: 'submitting', progress: 1, outcome: null });
   let outcome: UploadOutcome = await submitDerpiImage({

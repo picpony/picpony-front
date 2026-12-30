@@ -19,6 +19,8 @@ import {
   type ImportedFilter,
 } from '@/lib/api/blockGroups';
 import { ICON } from '@/lib/icons';
+import { apiKeyPrompt, deviceApiKey } from '@/lib/derpiCredential';
+import { useSession } from '@/lib/hooks';
 import { SKIP, useResource } from '@/lib/resource';
 import { derpiFilters } from '@/lib/resources';
 import { settle } from '@/lib/settle';
@@ -49,7 +51,6 @@ export function importOf(filter: ImportedFilter): FilterImport {
 interface DerpiFilterImportProps {
   isOpen: boolean;
   onClose: () => void;
-  apiKey: string | null;
   /** Whether a new group fits under the limit. */
   canCreate: boolean;
   /** Saves the import as a new group; resolves once it is on the list (throws on a refusal). */
@@ -66,7 +67,9 @@ function FilterRows() {
  * names, plus the plain tags its expressions name). A filter that is only expressions and
  * wildcards has nothing a block group can hold, and says so rather than making an empty group.
  */
-export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, onImport }: DerpiFilterImportProps) {
+export default function DerpiFilterImport({ isOpen, onClose, canCreate, onImport }: DerpiFilterImportProps) {
+  const { user } = useSession();
+  const apiKey = deviceApiKey(user);
   const read = useResource(derpiFilters, isOpen && apiKey ? { apiKey } : SKIP);
   const [importing, setImporting] = useState<number | null>(null);
   const [problem, setProblem] = useState<{ id: number; message: string } | null>(null);
@@ -99,8 +102,7 @@ export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, 
       <StatusView
         size="pane"
         icon={<MdKey size={ICON.display} />}
-        title="需要绑定 API Key"
-        description="需在设置中绑定 Derpibooru API Key，以读取你的过滤器"
+        {...apiKeyPrompt(user?.upstream_credential_status, '需在设置中绑定 Derpibooru API Key，以读取你的过滤器')}
         action={
           <ButtonLink href={settingsHref('account')} onClick={onClose} variant="filled">
             前往设置

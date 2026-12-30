@@ -83,6 +83,7 @@ import type {
   UserUploadsResponse,
 } from '@/lib/types/user';
 import { hiddenFromVisitors, uploaderTerm } from '@/lib/profiles';
+import { deviceApiKey } from '@/lib/derpiCredential';
 import type { EquippedBadge, HeldBadge } from '@/lib/userBadges';
 import type { TeamMember } from '@/lib/types/site';
 import * as historyApi from '@/lib/api/history';
@@ -797,35 +798,51 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /**
- * A profile's uploads: its bound Derpibooru account's pictures, searched inside the viewer's
- * exclusions and the public blacklist. The profile comes from `userProfile` (usually already
- * cached or seeded — a different lane, see the module note), and two answers are not lists at all:
- * `binding: 'unbound'` (no account bound) and `binding: 'hidden'` (the owner hides the tab and the
- * viewer is not the owner) — the screen shows each as its own empty state. The token is in the key
- * because the owner sees what visitors do not; `fp` carries the exclusions (it falls back to
- * reading the fingerprint for callers that do not pass it yet).
+ * Public uploads always use the verified uploader ID. A key-only account can read
+ * its own uploads inside its session. Private rows are never written to the public
+ * profile, used as proof of identity, or prefetched by profile links.
  */
 export const userUploads = /* @__PURE__ */ defineResource<
-  { id: string; page: number; perPage: number; token: string | null; fp?: string },
+  {
+    id: string;
+    page: number;
+    perPage: number;
+    token: string | null;
+    fp?: string;
+    ownerKey?: string;
+    uploader?: number | null;
+  },
   UserUploadsResponse
 >({
   name: 'user-uploads',
   lane: 'derpi',
-  key: ({ id, page, perPage, token, fp }) =>
-    `${id}:${page}/${perPage}:${token ?? 'anon'}:${fp ?? browsingFingerprint()}`,
+  key: ({ id, page, perPage, token, fp, ownerKey, uploader }) =>
+    JSON.stringify([id, page, perPage, token, fp ?? browsingFingerprint(), ownerKey, uploader ?? null]),
   ttl: 2 * MINUTES,
   maxEntries: 12,
-  fetch: async ({ id, page, perPage, token }, signal) => {
+  fetch: async ({ id, page, perPage, token, fp, ownerKey }, signal) => {
     const profile = userProfile.peek({ id }).data ?? (await untilAborted(userProfile.read({ id }), signal));
     if (!profile) throw new ApiError('invalid');
-    const viewer = token && readUserInfo()?.token === token ? Number(readUserInfo()?.id) : NaN;
-    const own = Number.isFinite(viewer) && viewer === Number(profile.id);
+    const viewer = readUserInfo();
+    const own = !!token && viewer?.token === token && viewer.id === profile.id && String(profile.id) === id;
     if (!own && hiddenFromVisitors(profile, 'uploads')) {
       return { uploads: [], totalPages: 1, total: 0, binding: 'hidden' };
     }
-    const term = uploaderTerm(profile);
+    if (
+      ownerKey &&
+      (!own || viewer.upstream_credential_status !== 'key_verified' || deviceApiKey(viewer) !== ownerKey)
+    ) {
+      throw new ApiError('invalid');
+    }
+    const term = ownerKey
+      ? { ownUploadsKey: ownerKey }
+      : uploaderTerm(
+          own && viewer.upstream_credential_status !== undefined
+            ? { ...profile, upstream_identity: viewer.upstream_identity ?? null }
+            : profile,
+        );
     if (!term) return { uploads: [], totalPages: 1, total: 0, binding: 'unbound' };
-    const result = await derpi.searchDerpiImages(term, page, perPage, signal);
+    const result = await derpi.searchDerpiImages(term, page, perPage, signal, fp?.split('|')[0]);
     return {
       uploads: result.images,
       total: result.total,

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createStorage } from '../helpers/env.mjs';
-import { createReactHarness, loadTsModule } from '../helpers/vmLoader.mjs';
+import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 function loadSession(storage, dispatchEvent) {
   return loadTsModule('lib/hooks.ts', {
@@ -55,6 +55,7 @@ test('session updates enforce token ownership, preserve Derpi credentials, and r
       username: 'updated profile',
       experience: 350,
       upstream_identity: { id: 42, name: 'saved-owner' },
+      upstream_credential_status: 'verified',
     },
   );
   assert.equal(merged.token, 'B');
@@ -62,6 +63,7 @@ test('session updates enforce token ownership, preserve Derpi credentials, and r
   assert.equal(merged.derpiApiKey, 'new-key');
   assert.equal(merged.level, 4);
   assert.deepEqual(merged.upstream_identity, { id: 42, name: 'saved-owner' });
+  assert.equal(merged.upstream_credential_status, 'verified');
   session.updateUserInfo('B', merged);
   assert.equal(storage.getItem('derpi_api_key'), 'new-key');
 
@@ -83,6 +85,98 @@ test('session updates enforce token ownership, preserve Derpi credentials, and r
     values.set('user_info', invalid);
     assert.equal(session.readUserInfo(), null);
   }
+});
+
+test('a late account read cannot restore a superseded device key or resurrect a cleared one', () => {
+  const { storage } = createStorage();
+  const session = loadSession(storage, () => {});
+  const stored = {
+    token: 'owner',
+    id: 7,
+    upstream_credential_status: 'verified',
+    upstream_identity: { id: 12, name: 'A' },
+    upstream_binding_revision: 1,
+    upstream_credential_revision: 2,
+    derpiApiKey: 'old',
+  };
+  const incoming = { ...stored, upstream_credential_revision: 3, experience: 0 };
+  delete incoming.derpiApiKey;
+  assert.equal(session.mergeSessionUser(stored, incoming).derpiApiKey, 'old');
+  for (const change of [
+    { upstream_binding_revision: 3, upstream_identity: { id: 13, name: 'B' } },
+    { upstream_credential_status: 'unbound', upstream_identity: null },
+    { upstream_credential_status: 'invalid', upstream_identity: null },
+  ]) {
+    session.writeUserInfo(stored);
+    const fresh = session.mergeSessionUser(stored, { ...incoming, ...change });
+    session.updateUserInfo('owner', fresh);
+    assert.equal(session.readDerpiApiKey(), null);
+    const late = session.mergeSessionUser(session.readUserInfo(), stored);
+    assert.equal(late.derpiApiKey, undefined);
+    assert.equal(late.upstream_credential_revision, 3);
+    assert.equal(late.upstream_identity?.id, change.upstream_identity?.id);
+  }
+});
+
+test('Derpibooru prompts distinguish binding, verification, refusal and a missing device copy', () => {
+  const { apiKeyPrompt, apiKeyVerified, deviceApiKey } = loadTsModule('lib/derpiCredential.ts', { jsx: false });
+  const title = (status) => apiKeyPrompt(status, '未绑定').title;
+  assert.equal(title('unbound'), '需要绑定 API Key');
+  assert.equal(title('no_activity'), '需要核验 API Key');
+  assert.equal(title('invalid'), 'API Key 已失效');
+  assert.equal(title('verified'), '本设备未填写 API Key');
+  assert.equal(title('key_verified'), '本设备未填写 API Key');
+  for (const state of ['unbound', 'no_activity', 'invalid', undefined]) assert.equal(apiKeyVerified(state), false);
+  for (const state of ['key_verified', 'verified']) assert.equal(apiKeyVerified(state), true);
+  assert.notEqual(title(undefined), title('unbound'));
+  const user = { token: 'A', derpiApiKey: ' local ' };
+  for (const status of ['invalid', 'unbound']) {
+    assert.equal(deviceApiKey({ ...user, upstream_credential_status: status }), null);
+  }
+  for (const status of ['no_activity', 'key_verified', 'verified']) {
+    assert.equal(deviceApiKey({ ...user, upstream_credential_status: status }), 'local');
+    assert.equal(deviceApiKey({ token: 'A', upstream_credential_status: status }), null);
+  }
+});
+
+test('binding with no visible interactions gives one actionable instruction, not a false identity', async () => {
+  const hooks = createReactHarness();
+  const toasts = [];
+  const saved = [];
+  const copy = loadTsModule('lib/derpiCredential.ts', { jsx: false });
+  const credential = { has_key: true, identity: { status: 'key_verified', id: null, name: null } };
+  const { default: ApiKeyDialog } = loadTsModule('app/settings/ApiKeyDialog.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      '@/lib/hooks': { readToken: () => 'owner', writeDerpiApiKey() {} },
+      '@/lib/api/picpony': { saveApikey: async () => credential },
+      '@/lib/derpiCredential': copy,
+      '@/lib/useFieldErrors': { useFieldErrors: () => ({ check: () => true, field: () => ({}) }) },
+      '@/components/Toast': { showToast: (...args) => toasts.push(args) },
+    },
+  });
+  const submit = async () => {
+    const view = hooks.render(() =>
+      ApiKeyDialog({
+        open: true,
+        token: 'owner',
+        current: 'synthetic',
+        bound: false,
+        revision: 0,
+        onSaved: (value) => saved.push(value),
+        onClose() {},
+      }),
+    );
+    await findElement(view, (node) => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  };
+  await submit();
+  assert.equal(saved.length, 1);
+  assert.deepEqual(toasts, [['请在 Derpibooru 点赞或收藏一张图片，再回来点「核验」', 'info']]);
+  credential.identity = { status: 'verified', id: 7, name: 'Pony' };
+  await submit();
+  assert.deepEqual(toasts[1], ['已绑定，Derpibooru 账号为 Pony', 'success']);
+  hooks.dispose();
 });
 
 test('P2-F10: clearing a session answers true once, even when storage refuses the removal', () => {

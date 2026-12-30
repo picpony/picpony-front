@@ -31,6 +31,7 @@ import {
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
 import { readToken, useSession } from '@/lib/hooks';
+import { apiKeyPrompt, deviceApiKey } from '@/lib/derpiCredential';
 import { ICON } from '@/lib/icons';
 import { scrollAppToTop } from '@/lib/scrollTo';
 import { UPLOAD_MAX_TAG_INPUT, uploadDescriptionProblem, uploadSourceUrl, uploadTagInput } from '@/lib/uploadLimits';
@@ -368,7 +369,7 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
   const router = useRouter();
   const { confirm, confirmDialog } = useConfirm();
   const { draft, job } = useUpload(token);
-  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey.trim() ? user.derpiApiKey.trim() : null;
+  const apiKey = deviceApiKey(user);
   const username = typeof user?.username === 'string' ? user.username : undefined;
 
   const [errors, setErrors] = useState<Errors>({});
@@ -614,8 +615,7 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
     body = (
       <EmptyState
         icon={<MdKey size={ICON.display} />}
-        title="需要绑定 API Key"
-        description="发布作品需绑定 Derpibooru API Key，作品将通过对应账号发布"
+        {...apiKeyPrompt(user?.upstream_credential_status, '发布作品需绑定 Derpibooru API Key，作品将通过对应账号发布')}
         action={
           <ButtonLink href={settingsHref('account')} variant="filled" icon={<MdSettings />}>
             前往设置
@@ -654,6 +654,14 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
       </section>
     ) : (
       <div>
+        {user?.upstream_credential_status === 'no_activity' && (
+          <div className="mb-4 flex flex-wrap items-center gap-x-2 text-body-m text-on-surface-variant">
+            API Key 已绑定，尚未核验。请在账户设置中核验密钥。
+            <ButtonLink href={settingsHref('account')} variant="text" size="xs">
+              前往核验
+            </ButtonLink>
+          </div>
+        )}
         <div ref={zoneRef}>
           <DropZone
             size="lg"

@@ -1,14 +1,16 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MdCloudUpload, MdLinkOff, MdSearch, MdSettings, MdUpload } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { useBrowsingFingerprint, userUploads } from '@/lib/resources';
 import { useScreenPage } from '@/lib/screenState';
-import { createPagedSequence } from '@/lib/imageSequence';
+import { clearImageSequence, createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
 import { hiddenFromVisitors, tabVisible, uploaderTerm } from '@/lib/profiles';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
+import { apiKeyPrompt, deviceApiKey } from '@/lib/derpiCredential';
+import { useSession } from '@/lib/hooks';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import MasonryGrid from '@/components/MasonryGrid';
@@ -40,26 +42,32 @@ function UploadsSkeleton() {
 }
 
 /**
- * 上传记录 — the bound Derpibooru account's uploads (decision 8: PicPony has no uploads action; the
- * original front end searched Derpibooru by the account, and so does `userUploads`).
+ * Public grids use the confirmed profile ID. An owner without one can still see their own
+ * uploads with a verified device key. Images from that read never establish public ownership.
  *
- * Every answer that is not a list is its own state rather than a failing tab: an account not
- * bound (the owner is told where to bind one), a tab the owner hides, a refusal, a page past the
+ * Every answer that is not a list is its own state rather than a failing tab: an identity not
+ * yet verified (only the owner knows why), a tab the owner hides, a refusal, a page past the
  * end. The grid is the gallery's — `MasonryGrid`, its pages a `createPagedSequence` source so the
  * detail's 上一张 / 下一张 cross them, and the return flight turns this list to the picture's page.
  */
 export default function UploadsPane({ profile, id, own, ready, active, token }: ProfilePaneProps) {
   const visited = useVisited(active);
+  const { user } = useSession();
   const fp = useBrowsingFingerprint();
   const { page, setPage, turnPage } = useScreenPage('profile:uploads', id);
   const visible = tabVisible(profile, 'uploads', own);
+  const status = own && user?.token === token ? user.upstream_credential_status : undefined;
+  const ownerKey = status === 'key_verified' ? (deviceApiKey(user) ?? undefined) : undefined;
+  const uploader = profile.upstream_identity?.id ?? null;
+  const query = useMemo(
+    () => ({ id, perPage: UPLOADS_PER_PAGE, token, fp, ownerKey, uploader }),
+    [id, token, fp, ownerKey, uploader],
+  );
   /* Retention is scoped to the owner, the session and the viewer's exclusions: a page turn keeps
      its rows, a filter change never shows the rows it just asked to hide. */
-  const read = useResource(
-    userUploads,
-    ready && visited && visible ? { id, page, perPage: UPLOADS_PER_PAGE, token, fp } : SKIP,
-    { keepPrevious: `${id}\n${token ?? ''}\n${fp}` },
-  );
+  const read = useResource(userUploads, ready && visited && visible ? { ...query, page } : SKIP, {
+    keepPrevious: JSON.stringify([id, token, fp, ownerKey, uploader]),
+  });
 
   const [pane, setPane] = useState<HTMLDivElement | null>(null);
   const [rows, setRows] = useState<HTMLDivElement | null>(null);
@@ -70,13 +78,10 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
   const [dataPage, setDataPage] = useState(page);
   if (read.data !== undefined && !read.isPrevious && dataPage !== page) setDataPage(page);
 
-  const listKey = `profile-uploads:${id}:${fp}`;
+  const listKey = `profile-uploads:${id}:${ownerKey ? 'private' : (uploader ?? 'unbound')}:${fp}`;
   const readPage = useCallback(
-    async (target: number) =>
-      (await userUploads.read({ id, page: target, perPage: UPLOADS_PER_PAGE, token, fp })).uploads.map(
-        (image) => image.id,
-      ),
-    [id, token, fp],
+    async (target: number) => (await userUploads.read({ ...query, page: target })).uploads.map((image) => image.id),
+    [query],
   );
   const reveal = useListReveal(readPage, page, setPage, () => pane);
   const uploads = read.data?.uploads;
@@ -90,13 +95,7 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
             current: { ids: uploads.map((image) => image.id), previews: uploads, totalPages },
             pageSize: UPLOADS_PER_PAGE,
             fetchPage: async (target) => {
-              const result = await userUploads.read({
-                id,
-                page: target,
-                perPage: UPLOADS_PER_PAGE,
-                token,
-                fp,
-              });
+              const result = await userUploads.read({ ...query, page: target });
               return {
                 ids: result.uploads.map((image) => image.id),
                 previews: result.uploads,
@@ -106,8 +105,12 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
             reveal,
           })
         : undefined,
-    [uploads, dataPage, totalPages, listKey, id, token, fp, reveal],
+    [uploads, dataPage, totalPages, listKey, query, reveal],
   );
+
+  useEffect(() => {
+    if (ownerKey) return () => clearImageSequence(listKey);
+  }, [listKey, ownerKey, token]);
 
   if (!ready) return <UploadsSkeleton />;
   if (!visible) return <PaneHidden />;
@@ -119,24 +122,29 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
   }
   if (data.binding === 'hidden') return <PaneHidden />;
   if (data.binding === 'unbound') {
-    return own ? (
+    if (!own) {
+      return (
+        <EmptyState
+          size="pane"
+          icon={<MdLinkOff size={ICON.display} />}
+          title="暂无上传记录"
+          description="暂无可展示的 Derpibooru 上传记录"
+        />
+      );
+    }
+    if (status === 'verified') {
+      return <EmptyState size="pane" title="上传记录尚未同步" description="请刷新页面后重试" />;
+    }
+    return (
       <EmptyState
         size="pane"
         icon={<MdLinkOff size={ICON.display} />}
-        title="需要绑定 API Key"
-        description="绑定 Derpibooru API Key 后，你上传的图片会显示在这里"
+        {...apiKeyPrompt(status, '请在账户设置中绑定 API Key，即可查看自己的上传记录')}
         action={
           <ButtonLink href={settingsHref('account')} variant="tonal" icon={<MdSettings />}>
             前往设置
           </ButtonLink>
         }
-      />
-    ) : (
-      <EmptyState
-        size="pane"
-        icon={<MdLinkOff size={ICON.display} />}
-        title="未绑定 API Key"
-        description="该用户尚未绑定 Derpibooru API Key"
       />
     );
   }
@@ -178,10 +186,14 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
     );
   }
 
-  const term = uploaderTerm(profile);
+  const term = ownerKey ? null : uploaderTerm(profile);
   return (
     <div ref={setPane} aria-busy={read.isLoading || undefined}>
-      {own && hiddenFromVisitors(profile, 'uploads') && <OwnerHiddenNote tab="uploads" />}
+      {ownerKey ? (
+        <p className="mb-4 text-body-s text-on-surface-variant">仅自己可见，核验账号后可公开展示</p>
+      ) : own && hiddenFromVisitors(profile, 'uploads') ? (
+        <OwnerHiddenNote tab="uploads" />
+      ) : null}
       {/* The count is the viewer's: the search runs inside their content settings. The search
           link opens the same pictures in /search, where they can be sorted and filtered. */}
       <div className="mb-4 flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -215,7 +227,7 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
           currentPage={page}
           totalPages={data.totalPages}
           onPageChange={turnPage}
-          onPrefetchPage={(next) => userUploads.prefetch({ id, page: next, perPage: UPLOADS_PER_PAGE, token, fp })}
+          onPrefetchPage={(next) => userUploads.prefetch({ ...query, page: next })}
           disabled={read.isLoading}
         />
       )}

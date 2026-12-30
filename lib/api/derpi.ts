@@ -139,18 +139,21 @@ export async function getFeatured(key?: string, signal?: AbortSignal): Promise<F
  * suggestive or grimdark upload on a profile the home feed would have hidden; the original
  * front end wrapped the same query in the exclusions and the public blacklist, and so does this.
  * `contentFilter` is the resource's snapshot (see `derpiUserUploads`).
+ * The keyed form is exclusively a private listing, never a source of identity.
  */
 export async function searchDerpiImages(
-  query: string,
+  query: string | { ownUploadsKey: string },
   page: number = 1,
   perPage: number = 24,
   signal?: AbortSignal,
   contentFilter?: string,
 ): Promise<ApiResponse> {
-  const read = await prepareDerpiRead(signal);
-  const q = buildSearchQuery(query, contentFilter);
+  const ownUploads = typeof query !== 'string';
+  const read = await prepareDerpiRead(signal, ownUploads);
+  const q = buildSearchQuery(ownUploads ? 'my:uploads' : query, contentFilter);
+  const key = ownUploads ? `&key=${encodeURIComponent(query.ownUploadsKey)}` : '';
   const res = await read(
-    `${DERPIBOORU_API_BASE}/search/images?q=${q}&page=${page}&per_page=${perPage}&sf=created_at&sd=desc`,
+    `${DERPIBOORU_API_BASE}/search/images?q=${q}&page=${page}&per_page=${perPage}&sf=created_at&sd=desc${key}`,
     contentFilter,
   );
   return withNormalizedImages(await readObject(res));

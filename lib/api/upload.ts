@@ -378,7 +378,7 @@ export async function submitDerpiImage(input: DerpiUploadInput, signal?: AbortSi
     return {
       kind: 'rejected',
       fields: {},
-      message: 'API Key 无效或没有上传权限，请在设置中重新绑定',
+      message: '原站拒绝上传，请在账户设置中核验 API Key，并确认账号有上传权限',
     };
   }
   const fields = uploadErrorsOf(body);

@@ -8,22 +8,20 @@ import { Input } from '@/components/Input';
 import { showToast } from '@/components/Toast';
 import { isRefusal, saveApikey, type UpstreamCredential } from '@/lib/api/picpony';
 import { apiErrorMessage } from '@/lib/api/errors';
-import { readToken, writeDerpiApiKey } from '@/lib/hooks';
+import { readToken } from '@/lib/hooks';
+import { NO_INTERACTION_HINT } from '@/lib/derpiCredential';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { ICON } from '@/lib/icons';
 import { validateApiKey } from '@/lib/validation';
 
 const ACCOUNT_SETTINGS_URL = 'https://derpibooru.org/registrations/edit';
-/* One string: JSX would join its lines with a space, which Chinese prose does not take after 。 */
-const INTRO =
-  '绑定后可同步 Derpibooru 的屏蔽与过滤设置（无需密码；内容分级仍以本站筛选为准）。' +
-  '请登录 Derpibooru，在账户设置（Account Settings）中复制 API Key 并粘贴到下方。';
+const INTRO = '请从 Derpibooru 账户设置中复制 API Key，保存时将通过收藏或投票记录核验账号。';
 
 /**
  * 绑定 API Key (`PUT /me/upstream-credential`). The backend checks the key against Derpibooru
  * itself before storing it, and answers with whose it is: a key Derpibooru refuses is not saved
- * (`INVALID_API_KEY`, said under the field); a working key whose owner has neither uploads nor
- * comments is saved with **no** identity (`no_activity`), and says so, rather than inventing one.
+ * (`INVALID_API_KEY`, said under the field). An empty interaction search confirms the key
+ * but supplies no owner ID (`key_verified`).
  * The key is also kept on this device, which reads Derpibooru with it — the backend never sends it
  * back.
  *
@@ -49,7 +47,7 @@ export default function ApiKeyDialog({
   bound: boolean;
   /** The credential record's revision, which the write names. */
   revision: number;
-  onSaved: (credential: UpstreamCredential) => void;
+  onSaved: (credential: UpstreamCredential, key: string) => void;
   /** The record changed meanwhile: the opener reads it again. */
   onConflict: () => void;
   onClose: () => void;
@@ -71,15 +69,12 @@ export default function ApiKeyDialog({
     try {
       const credential = await saveApikey(token, { api_key: trimmed, expected_revision: revision });
       if (readToken() !== token) return;
-      onSaved(credential);
-      writeDerpiApiKey(token, trimmed);
-      const verified = credential.identity.status === 'verified';
-      showToast(
-        verified
-          ? `已绑定，Derpibooru 账号为 ${credential.identity.name}`
-          : '已绑定，该账号暂无上传或评论，无法确认 Derpibooru 用户名',
-        verified ? 'success' : 'info',
-      );
+      onSaved(credential, trimmed);
+      if (credential.identity.status === 'key_verified') {
+        showToast(NO_INTERACTION_HINT, 'info');
+      } else if (credential.identity.status === 'verified') {
+        showToast(`已绑定，Derpibooru 账号为 ${credential.identity.name}`, 'success');
+      } else showToast('已绑定 API Key，请在账户设置中核验', 'info');
       onClose();
     } catch (error) {
       if (readToken() !== token) return;

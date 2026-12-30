@@ -335,6 +335,7 @@ function PrivacyPolicy() {
             <strong>Derpibooru API Key：</strong>绑定 Derpibooru API Key
             后，本站将在服务端加密存储并在界面中脱敏显示（如 <Code>abc********rst</Code>
             ），用于核验身份、同步设置以及你主动使用的图库收藏、过滤器导入和图片发布等功能。
+            核验时仅查询一张你收藏或投票过的图片来确认账号，不保存互动记录。
           </li>
           <li>
             <strong>安全验证滑动轨迹：</strong>
@@ -445,7 +446,7 @@ function Faq() {
     },
     {
       q: '绑定 API Key 是否安全？',
-      a: 'API Key 在后端使用强对称加密算法存储，我们不会也无法查看用户的完整 Key。',
+      a: 'API Key 在服务端加密保存，常规账户资料只显示掩码。核验不会替你点赞、收藏或修改原站设置。',
     },
     {
       q: '为什么我的作品会出现在这里？',

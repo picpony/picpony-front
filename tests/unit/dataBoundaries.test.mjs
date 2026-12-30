@@ -496,6 +496,55 @@ test('Derpi upload requests retain their filter snapshot while the shared route 
   );
 });
 
+test('only the current owner can list private uploads, without creating a public identity', async (t) => {
+  t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'direct' }));
+  route.applySavedRoutePolicy({
+    global_api_route_policy: 'third_party',
+    global_api_third_party_url: 'https://mirror.invalid',
+    global_api_third_party_pass_api_key: false,
+  });
+  const owner = { id: 7, token: 'owner-token', upstream_credential_status: 'key_verified', derpiApiKey: 'private&key' };
+  env.values.set(LS_KEYS.userInfo, JSON.stringify(owner));
+  const profile = { id: 7, upstream_identity: null, visibility: { showUploads: true } };
+  catalogue.userProfile.seed({ id: '7' }, profile, Date.now());
+  catalogue.userProfile.seed({ id: '8' }, { ...profile, id: 8 }, Date.now());
+  const args = { id: '7', page: 2, perPage: 12, token: owner.token, fp: catalogue.browsingFingerprint() };
+  const mine = { ...args, ownerKey: owner.derpiApiKey };
+  const urls = [];
+  env.setFetch(async (url) => {
+    const relay = new URL(url, 'https://app.invalid');
+    assert.equal(relay.pathname, '/api/relay');
+    urls.push(new URL(relay.searchParams.get('url')));
+    return json({ total: 23, images: [{ id: 91, uploader_id: 20, uploader: 'Not identity evidence' }] });
+  });
+  const uploads = catalogue.userUploads;
+  assert.equal((await uploads.read(args)).binding, 'unbound', 'ordinary prefetch stays public');
+  assert.equal(urls.length, 0);
+  const result = await uploads.read(mine);
+  assert.equal(result.totalPages, 2);
+  assert.deepEqual(
+    result.uploads.map((row) => row.id),
+    [91],
+  );
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0].hostname, 'derpibooru.org');
+  assert.equal(urls[0].searchParams.get('key'), owner.derpiApiKey);
+  assert.equal(urls[0].searchParams.get('page'), '2');
+  assert.equal(urls[0].searchParams.get('per_page'), '12');
+  assert.match(urls[0].searchParams.get('q'), /my:uploads/);
+  assert.match(urls[0].searchParams.get('q'), /-explicit/);
+  assert.equal(catalogue.userProfile.peek({ id: '7' }).data.upstream_identity, null);
+  assert.equal((await uploads.read({ ...args, token: null })).binding, 'unbound');
+  assert.equal((await uploads.read({ ...args, token: 'visitor' })).uploads.length, 0);
+  await assert.rejects(uploads.read({ ...mine, id: '8' }), { kind: 'invalid' });
+  await assert.rejects(uploads.read({ ...mine, token: 'visitor' }), { kind: 'invalid' });
+  await assert.rejects(uploads.read({ ...mine, ownerKey: 'wrong' }), { kind: 'invalid' });
+  env.values.set(LS_KEYS.userInfo, JSON.stringify({ ...owner, derpiApiKey: 'replacement' }));
+  await assert.rejects(uploads.read({ ...mine, page: 3 }), { kind: 'invalid' });
+  assert.notEqual(uploads.keyOf(mine), uploads.keyOf({ ...mine, ownerKey: 'replacement' }));
+  assert.equal(urls.length, 1, 'no private request for a visitor or stale credential');
+});
+
 test('every catalogue read forwards its AbortSignal through its real API adapter', async () => {
   const cases = [
     [catalogue.homeFeed, { page: 2, sort: 'score', fp: 'safe|-|d|-|' }],

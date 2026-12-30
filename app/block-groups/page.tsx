@@ -49,13 +49,12 @@ function writeGroups(token: string, update: (groups: BlockGroup[]) => BlockGroup
 }
 
 export default function BlockGroupsPage() {
-  const { user, token, ready } = useSession();
+  const { token, ready } = useSession();
   const { confirm, confirmDialog } = useConfirm();
   const read = useResource(blockGroups, token ? { token } : SKIP);
   const groups = read.data;
   const count = groups?.length ?? 0;
   const full = count >= MAX_BLOCK_GROUPS;
-  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey ? user.derpiApiKey : null;
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<BlockGroupDraft>(() => draftOf(null));
@@ -353,7 +352,6 @@ export default function BlockGroupsPage() {
           <DerpiFilterImport
             isOpen={importOpen}
             onClose={() => setImportOpen(false)}
-            apiKey={apiKey}
             canCreate={!full}
             onImport={importFilter}
           />

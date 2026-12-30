@@ -14,6 +14,7 @@ import { freshIndex, importFavourites } from '@/lib/favoritesActions';
 import { resolveDefaultFolder, settled } from '@/lib/favorites';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { readToken, useSession } from '@/lib/hooks';
+import { apiKeyPrompt, deviceApiKey } from '@/lib/derpiCredential';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import Button from '@/components/Button';
@@ -57,11 +58,7 @@ function importSentence(
  */
 export default function DerpiPane({ token, active }: { token: string; active: boolean }) {
   const { user, ready } = useSession();
-  const apiKey = ready
-    ? typeof user?.derpiApiKey === 'string' && user.derpiApiKey
-      ? user.derpiApiKey
-      : null
-    : undefined;
+  const apiKey = ready ? deviceApiKey(user) : undefined;
   const { page, setPage, turnPage } = useScreenPage('favorites:derpi', token);
   const read = useResource(derpiFaves, apiKey ? { apiKey, page } : SKIP, {
     keepPrevious: apiKey ?? '',
@@ -208,8 +205,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
       <EmptyState
         size="pane"
         icon={<MdKey size={ICON.display} />}
-        title="需要绑定 API Key"
-        description="绑定后可查看你在 Derpibooru 的收藏"
+        {...apiKeyPrompt(user?.upstream_credential_status, '绑定后可查看你在 Derpibooru 的收藏')}
         action={
           <ButtonLink href={settingsHref('account')} variant="tonal">
             前往设置

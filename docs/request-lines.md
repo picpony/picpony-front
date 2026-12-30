@@ -131,7 +131,7 @@ The Worker accepts public dated `view` and rendition paths only. It validates me
 
 ## API keys and rate limits
 
-- `third_party` strips `key=` unless `global_api_third_party_pass_api_key` is enabled. Optional-key reads such as the featured image can run anonymously. When forwarding is disabled, requests marked `requiresKey` (personal favourites and filter imports) go straight to `picpony_api`, without first contacting the third party.
+- `third_party` strips `key=` unless `global_api_third_party_pass_api_key` is enabled. Optional-key reads such as the featured image can run anonymously. When forwarding is disabled, requests marked `requiresKey` (private uploads, personal favourites and filter imports) go straight to `picpony_api`, without first contacting the third party.
 - `applyApiLineToWrite` bypasses the read relay and sends a keyed write to the original host if a third party cannot receive the key. Publication always stages the file at `/api/v1/me/uploads/works` and submits its URL through `/api/upload/submit` to the relay. Do not replay a write after an unknown outcome.
 - `xp_user` is an untrusted accounting label, never identity or authorization.
 - `/api/relay`, `/api/upload/submit` and `/api/search/*` are limited per client address (validated `X-Real-IP`, else the last validated `X-Forwarded-For` hop): 600 reads per minute, 30 submissions per ten minutes and 60 reverse-image searches per minute. Exceeding a limit returns 429 with `SANDBOX_HEADERS`.

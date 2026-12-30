@@ -427,6 +427,7 @@ test('Derpi import checks and confirmations only belong to the current visible p
       ...hooks.dependencies,
       'next/navigation': { usePathname: () => path },
       '@/lib/hooks': { readToken: () => token, useSession: () => ({ user: { derpiApiKey: 'key' }, ready: true }) },
+      '@/lib/derpiCredential': await import('@/lib/derpiCredential'),
       '@/lib/screenState': { useScreenPage: () => ({ page }) },
       '@/lib/resource': { useResource: (resource) => (resource === faveFolders ? {} : read) },
       '@/lib/resources': { faveFolders, derpiFaves: {} },

@@ -163,9 +163,10 @@ function waitForRoutePolicy(signal?: AbortSignal | null): Promise<void> {
 type DerpiOptions = RequestInit & { requiresKey?: boolean };
 
 /** Queries that depend on the public rules build their URL only after this wait. */
-export async function prepareDerpiRead(signal?: AbortSignal) {
+export async function prepareDerpiRead(signal?: AbortSignal, requiresKey = false) {
   await waitForRoutePolicy(signal);
-  return (url: string, contentFilter?: string) => fetchOnLine(url, { cache: 'no-store', signal }, contentFilter);
+  return (url: string, contentFilter?: string) =>
+    fetchOnLine(url, { cache: 'no-store', signal, requiresKey }, contentFilter);
 }
 
 /** Wait for the site policy before selecting a destination. See docs/request-lines.md#failure-and-recovery. */

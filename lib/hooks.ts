@@ -127,17 +127,30 @@ export function readUserInfo(): StoredUserInfo | null {
   return parseSession(readSessionText());
 }
 
-/**
- * Merges a fresh `GET /me` payload onto the current device session, keeping only the three
- * device-local credentials (`token`, `csrfToken`, `derpiApiKey`) that `/me` never returns.
- */
+/** A late /me response must not undo a newer local credential change. */
 export function mergeSessionUser(stored: StoredUserInfo, incoming: MeUser): StoredUserInfo {
+  const stale = (stored.upstream_credential_revision ?? 0) > (incoming.upstream_credential_revision ?? 0);
+  const binding = stale ? stored : incoming;
+  const keepKey =
+    (stored.id == null || stored.id === incoming.id) &&
+    binding.upstream_credential_status !== 'unbound' &&
+    binding.upstream_credential_status !== 'invalid' &&
+    (stored.upstream_binding_revision === binding.upstream_binding_revision ||
+      (stored.upstream_binding_revision === undefined &&
+        binding.upstream_binding_revision === 0 &&
+        stored.upstream_identity != null &&
+        stored.upstream_identity.id === binding.upstream_identity?.id));
   return {
     ...incoming,
     level: Math.floor(incoming.experience / 100) + 1,
     token: stored.token,
     ...(stored.csrfToken ? { csrfToken: stored.csrfToken } : {}),
-    ...(stored.derpiApiKey ? { derpiApiKey: stored.derpiApiKey } : {}),
+    upstream_identity: binding.upstream_identity,
+    upstream_credential_status: binding.upstream_credential_status,
+    upstream_credential_revision: binding.upstream_credential_revision,
+    upstream_binding_revision: binding.upstream_binding_revision,
+    // An explicit undefined also removes the old value when updateUserInfo merges this patch.
+    derpiApiKey: keepKey ? stored.derpiApiKey : undefined,
   };
 }
 

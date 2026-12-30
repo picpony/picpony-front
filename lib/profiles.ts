@@ -6,8 +6,8 @@
  *   `visibility` (`showUploads` / `showFaves` / `showPosts` / `showComments`), and a `false` means
  *   visitors see 「该用户隐藏了该内容」 — the backend also refuses those tabs (`PROFILE_PRIVATE`),
  *   so a hidden tab is never read at all. The owner always sees their own.
- * - **Uploads are the bound Derpibooru account's** — the verified `upstream_identity` — so a
- *   profile with none has no uploads to list.
+ * - **Public uploads require a verified identity.** A private `my:uploads` read for the owner
+ *   never changes visitor-visible fields or the public default tab.
  * - **The IP location** is shown when the backend sends one and it is not 「未知」. When its owner
  *   hides it (`hideIpLocation`) the backend answers 「该用户已隐藏」 to everybody, and the line
  *   reads 已隐藏.

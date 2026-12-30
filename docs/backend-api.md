@@ -8,6 +8,8 @@ Protocol and transport rules for the Rust backend at [api.picpony.top](https://a
 - A successful response is a bare JSON DTO, or 204 without a body. There is no `success` envelope.
 - A failure is non-2xx with `{"error":{"code","message"}}`.
 - Login and registration return `{ token, csrf_token, expires_in }`. Read the profile with `GET /me`, which embeds active `equipped_badges`.
+- Only `GET /me` includes `upstream_credential_status`: `unbound`, `no_activity` (pending legacy check), `key_verified` (authenticated key without a visible favourite or vote), `verified` (authenticated key and confirmed profile), or `invalid`. Only `verified` supplies a public `upstream_identity`. Never infer an unbound key from an absent identity or device copy. Account changes update the session immediately; verification never downloads the key.
+- `upstream_credential_revision` prevents an older session response from undoing a credential change. `upstream_binding_revision` matches `binding_revision` on `/me/upstream-credential`; replacing or clearing a key invalidates device copies, while another check of the same key does not.
 - `GET /forum/posts` supports `summary=1` for lightweight list rows; the frontend always requests summary rows for forum lists.
 - A session needs both `Authorization: Bearer <token>` and the backend's `HttpOnly` `auth_bind` cookie. Writes also send `X-CSRF-Token`.
 - Retryable UI operations such as posting, replying and messaging carry an `Idempotency-Key`. Never automatically retry a write whose outcome is unknown.

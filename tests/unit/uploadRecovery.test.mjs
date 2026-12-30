@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { deferred, flush, installBrowserEnv, readRepoFile } from '../helpers/env.mjs';
-import { loadTsModule } from '../helpers/vmLoader.mjs';
+import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('uploadRecovery.test');
 
@@ -24,6 +24,8 @@ after(() => {
 
 function storeFixture() {
   let token = 'account-a';
+  const device = { derpiApiKey: 'fixtureKey123', upstream_binding_revision: 1 };
+  const binding = { has_key: true, identity: { status: 'verified' }, binding_revision: 1 };
   const stages = [];
   const submissions = [];
   const counted = [];
@@ -49,7 +51,8 @@ function storeFixture() {
         return pending.promise;
       },
     },
-    '@/lib/hooks': { readToken: () => token },
+    '@/lib/hooks': { readToken: () => token, readUserInfo: () => ({ token, ...device }) },
+    '@/lib/api/picpony': { getUpstreamCredential: async () => binding },
     /* A confirmed upload reports itself, with the id Derpibooru gave, toward the weekly task. */
     '@/lib/api/tasks': {
       recordWeeklyUpload: async (owner, imageId) => {
@@ -72,6 +75,8 @@ function storeFixture() {
   });
   return {
     store: exports,
+    device,
+    binding,
     stages,
     submissions,
     counted,
@@ -97,6 +102,43 @@ function storeFixture() {
       }),
   };
 }
+
+test('a changed device or cloud binding never uploads under the previous confirmation', async () => {
+  const stale = storeFixture();
+  stale.draft();
+  stale.device.derpiApiKey = 'replacement';
+  await stale.start();
+  assert.equal(stale.stages.length, 0);
+  for (const change of [
+    (f) => {
+      f.device.derpiApiKey = 'replacement';
+    },
+    (f) => {
+      f.device.derpiApiKey = undefined;
+    },
+    (f) => {
+      f.binding.binding_revision++;
+    },
+    (f) => {
+      f.binding.has_key = false;
+    },
+    (f) => {
+      f.binding.identity.status = 'invalid';
+    },
+  ]) {
+    const f = storeFixture();
+    f.draft();
+    const pending = f.start();
+    change(f);
+    f.stages[0].resolve('https://api.picpony.top/staged');
+    await flush();
+    assert.equal(f.submissions.length, 0);
+    await pending;
+    assert.equal(f.read().job, null);
+    assert.equal(f.read().draft.file.name, 'fixture.png');
+    assert.equal(f.reported.length, 0);
+  }
+});
 
 test('an old account staging failure cannot disable cancellation of the new account upload', async () => {
   const f = storeFixture();
@@ -281,6 +323,53 @@ test('staging sends one multipart file with Bearer and preserves cancellation an
   await assert.rejects(third, (error) => error.kind === 'invalid');
 });
 
+test('upload distinguishes the account binding from the device copy and keeps first uploads available', async () => {
+  const hooks = createReactHarness();
+  const { testComponent: UploadScreen } = loadTsModule('app/upload/page.tsx', {
+    expose: 'UploadScreen',
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      'next/navigation': { useRouter: () => ({}) },
+      '@/components/ConfirmDialog': { useConfirm: () => ({}) },
+      '@/components/groups/TagComboField': { usePickedTagCategories: () => ({}) },
+      '@/app/settings/tabs': { settingsHref: (tab) => `/settings?tab=${tab}` },
+      '@/lib/derpiCredential': await import('@/lib/derpiCredential'),
+      '@/lib/api/upload': upload,
+      './uploadStore': { useUpload: () => ({ draft: { file: null, tags: [] }, job: null }) },
+    },
+  });
+  const render = (status, key) =>
+    hooks.render(() =>
+      UploadScreen({
+        ready: true,
+        token: 'A',
+        user: { token: 'A', upstream_credential_status: status, derpiApiKey: key },
+      }),
+    );
+  const prompt = (tree) => findElement(tree, (node) => node.type === '@/components/EmptyState:default')?.props.title;
+  assert.equal(prompt(render('unbound', 'stale')), '需要绑定 API Key');
+  assert.equal(prompt(render('no_activity')), '需要核验 API Key');
+  assert.equal(prompt(render('invalid', 'stale')), 'API Key 已失效');
+  assert.equal(prompt(render('verified')), '本设备未填写 API Key');
+  assert.equal(prompt(render('key_verified')), '本设备未填写 API Key');
+  const pending = render('no_activity', 'usable');
+  assert.ok(findElement(pending, (node) => node.type === 'form'));
+  assert.equal(
+    findElement(pending, (node) => node.props?.children === '前往核验')?.props.href,
+    '/settings?tab=account',
+  );
+  for (const status of ['key_verified', 'verified']) {
+    const verified = render(status, 'usable');
+    assert.ok(findElement(verified, (node) => node.type === 'form'));
+    assert.equal(
+      findElement(verified, (node) => node.props?.children === '前往核验'),
+      undefined,
+    );
+  }
+  hooks.dispose();
+});
+
 test('submission distinguishes refused, lost and confirmed answers without automatic retries', async () => {
   const input = {
     apiKey: 'fixtureKey123',
@@ -302,7 +391,9 @@ test('submission distinguishes refused, lost and confirmed answers without autom
       urls.push(String(url));
       return Response.json(body, { status });
     });
-    assert.equal((await upload.submitDerpiImage(input)).kind, kind);
+    const result = await upload.submitDerpiImage(input);
+    assert.equal(result.kind, kind);
+    if (status === 401) assert.match(result.message, /核验 API Key/);
   }
   assert.equal(calls, 6);
   assert.ok(urls.every((url) => url === '/api/upload/submit'));

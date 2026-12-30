@@ -25,7 +25,9 @@ import {
   type UpstreamCredential,
 } from '@/lib/api/picpony';
 import { apiErrorMessage, isAborted } from '@/lib/api/errors';
-import { readToken, writeDerpiApiKey, type StoredUserInfo } from '@/lib/hooks';
+import { readToken, readUserInfo } from '@/lib/hooks';
+import { apiKeyVerified, NO_INTERACTION_HINT } from '@/lib/derpiCredential';
+import { userProfile, userUploads } from '@/lib/resources';
 import { ICON } from '@/lib/icons';
 import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
@@ -42,18 +44,41 @@ import AssistantSettings from '@/components/assistant/AssistantSettings';
 
 type DialogKind = 'username' | 'password' | 'email' | 'profile' | 'apikey';
 
-/**
- * The account's Derpibooru identity as the session keeps it, from the backend's credential record:
- * a verified binding names its owner, anything else names nobody. `derpiApiKey` is the device's own
- * copy, which the backend never sends back — it is set when this device binds a key and cleared
- * when the binding ends.
- */
-function credentialFields(credential: UpstreamCredential): Partial<StoredUserInfo> {
+/** Keep the private session and the public upload grid in sync after a binding changes. */
+function saveCredential(token: string, credential: UpstreamCredential, replacement?: string) {
+  const current = readUserInfo();
+  if (!current || current.token !== token || (current.upstream_credential_revision ?? 0) > credential.revision)
+    return false;
   const { identity } = credential;
-  return {
-    upstream_identity:
-      identity.status === 'verified' && identity.id !== null ? { id: identity.id, name: identity.name ?? '' } : null,
-  };
+  const upstream =
+    identity.status === 'verified' && identity.id !== null ? { id: identity.id, name: identity.name ?? '' } : null;
+  const sameBinding =
+    current.upstream_binding_revision === credential.binding_revision ||
+    (current.upstream_binding_revision === undefined &&
+      credential.binding_revision === 0 &&
+      upstream !== null &&
+      current.upstream_identity?.id === upstream.id);
+  const local = replacement ?? (sameBinding ? current.derpiApiKey : undefined);
+  saveAccountFields(
+    token,
+    {
+      upstream_credential_status: credential.has_key ? identity.status : 'unbound',
+      upstream_credential_revision: credential.revision,
+      upstream_binding_revision: credential.binding_revision,
+      upstream_identity: upstream,
+    },
+    { derpiApiKey: credential.has_key && identity.status !== 'invalid' ? local : undefined },
+  );
+  if (
+    current.id &&
+    (current.upstream_identity?.id !== upstream?.id || current.upstream_identity?.name !== upstream?.name)
+  ) {
+    const args = { id: String(current.id) };
+    const profile = userProfile.peek(args).data;
+    if (profile) userProfile.write(args, { ...profile, upstream_identity: upstream });
+    userUploads.invalidate();
+  }
+  return true;
 }
 
 /** `abcd••••••••wxyz` — the key's ends, enough to recognise it, never the whole. */
@@ -95,11 +120,9 @@ function AccountSections({ account }: { account: Account }) {
     const controller = new AbortController();
     getUpstreamCredential(token, controller.signal)
       .then((value) => {
-        if (readToken() !== token) return;
+        if (controller.signal.aborted || !saveCredential(token, value)) return;
         setCredential(value);
         setCredentialError(null);
-        saveAccountFields(token, credentialFields(value));
-        if (!value.has_key) writeDerpiApiKey(token, null);
       })
       .catch((error) => {
         if (!isAborted(error) && readToken() === token) setCredentialError(error);
@@ -107,15 +130,23 @@ function AccountSections({ account }: { account: Account }) {
     return () => controller.abort();
   }, [token, credentialReads]);
   const rereadCredential = () => setCredentialReads((n) => n + 1);
-  const adoptCredential = (value: UpstreamCredential) => {
-    setCredential(value);
-    saveAccountFields(token, credentialFields(value));
-    if (!value.has_key) writeDerpiApiKey(token, null);
+  const adoptCredential = (value: UpstreamCredential, replacement?: string) => {
+    if (saveCredential(token, value, replacement)) setCredential(value);
+    else if (readToken() === token) rereadCredential();
   };
-  const bound = credential ? credential.has_key : apiKey !== '';
-  const identified = credential?.identity.status === 'verified';
-  const derpiName = credential?.identity.name ?? '';
+  const keyStatus = credential?.identity.status ?? record.upstream_credential_status;
+  const bound = credential?.has_key ?? (keyStatus ? keyStatus !== 'unbound' : apiKey !== '');
+  const keyVerified = apiKeyVerified(keyStatus);
+  const invalid = keyStatus === 'invalid';
+  const derpiName = credential?.identity.name ?? record.upstream_identity?.name ?? '';
   const keyLabel = apiKey ? maskKey(apiKey) : (credential?.key_hint ?? '');
+  const keyDescription = invalid
+    ? '该 API Key 已失效或没有访问权限，请更换'
+    : keyStatus === 'key_verified'
+      ? NO_INTERACTION_HINT
+      : keyStatus === 'verified'
+        ? `Derpibooru 账号：${derpiName}${apiKey ? '' : '。本设备尚未填写，请点「更换」填入原 Key'}`
+        : `${keyLabel}，请点「核验」确认 API Key 有效`;
   const profile = profileOf(record);
   /* A field the stored session does not hold is unknown until the read answers — shown as a
      placeholder while it loads and as unreadable if it failed, never as "not set". */
@@ -221,7 +252,7 @@ function AccountSections({ account }: { account: Account }) {
     showToast(apiErrorMessage(error, fallback), 'error');
   };
 
-  /** 核验: the backend asks Derpibooru whose the stored key is, and records what it says — including "nobody". */
+  /** Recheck the stored key without copying it to this device. */
   const verifyIdentity = async () => {
     if (keyBusy || !credential) return;
     setKeyBusy('verify');
@@ -229,10 +260,13 @@ function AccountSections({ account }: { account: Account }) {
       const next = await verifyUpstreamCredential(token, credential.revision);
       if (readToken() !== token) return;
       adoptCredential(next);
-      if (next.identity.status === 'verified') showToast(`已核验，Derpibooru 账号为 ${next.identity.name}`, 'success');
-      else if (next.identity.status === 'no_activity')
-        showToast('该账号暂无上传或评论，无法确认 Derpibooru 用户名', 'info');
-      else showToast('该 API Key 已失效或没有访问权限，请重新绑定', 'error');
+      if (next.identity.status === 'key_verified') {
+        showToast(NO_INTERACTION_HINT, 'info');
+      } else if (next.identity.status === 'verified') {
+        showToast(`已核验，Derpibooru 账号为 ${next.identity.name}`, 'success');
+      } else if (next.identity.status === 'invalid') {
+        showToast('该 API Key 已失效或没有访问权限，请更换', 'error');
+      } else showToast('暂时无法确认 API Key 是否有效', 'info');
     } catch (error) {
       credentialFailed(error, '核验失败');
     } finally {
@@ -462,8 +496,8 @@ function AccountSections({ account }: { account: Account }) {
           wrap={bound ? 'lg' : undefined}
           badge={
             bound ? (
-              <Badge tone={identified ? 'success' : 'warning'} size="sm">
-                {identified ? '已核验' : '未核验'}
+              <Badge tone={keyVerified ? 'success' : 'warning'} size="sm">
+                {keyStatus === 'key_verified' ? '已绑定' : keyVerified ? '已核验' : invalid ? '已失效' : '未核验'}
               </Badge>
             ) : undefined
           }
@@ -473,9 +507,7 @@ function AccountSections({ account }: { account: Account }) {
               : credential === null && !apiKey
                 ? unreadable
                 : bound
-                  ? identified
-                    ? `Derpibooru 账号：${derpiName}`
-                    : `${keyLabel}，尚未确认所属账号`
+                  ? keyDescription
                   : '绑定后可同步 Derpibooru 的屏蔽与过滤设置'
           }
           action={
@@ -486,7 +518,7 @@ function AccountSections({ account }: { account: Account }) {
               <>
                 <RowButton
                   key="verify"
-                  label="核验身份"
+                  label="核验 API Key"
                   icon={<MdVerifiedUser />}
                   onClick={verifyIdentity}
                   loading={keyBusy === 'verify'}

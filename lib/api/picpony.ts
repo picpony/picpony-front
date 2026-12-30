@@ -519,13 +519,13 @@ export async function getBannerAnnouncements(signal?: AbortSignal): Promise<Bann
 /** `GET /me/upstream-credential` (`credentials::Stored::projection`). */
 export interface UpstreamCredential {
   revision: number;
+  binding_revision: number;
   has_key: boolean;
   key_hint: string | null;
   encryption_ready: boolean;
   key_available: boolean;
   identity: {
-    /** `unbound`, `verified`, `no_activity`, or another verification outcome. */
-    status: string;
+    status: MeUser['upstream_credential_status'];
     id: number | null;
     name: string | null;
     checked_at: string | null;
