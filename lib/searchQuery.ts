@@ -209,8 +209,8 @@ export function withoutBlacklisted<T extends { id: number }>(images: T[], blackl
 /**
  * Every tag this device's settings exclude: the content filter's group (none in developer
  * mode), the two ban toggles and the hidden tags. One definition for the query's `-tag`
- * terms, the image-search results' client-side check and /search's quick tags, so a tag the
- * feed hides can never be offered or shown somewhere else.
+ * terms and the image-search results' client-side check, so a tag the feed hides can never
+ * be shown somewhere else.
  */
 export function excludedTagsFrom(s: QuerySettings, filters: BlockFilters = DEFAULT_BLOCK_FILTERS): Set<string> {
   const contentFilter = parseContentFilter(s.contentFilter);
@@ -413,20 +413,6 @@ export function splitQueryTerms(query: string): string[] {
   }
   terms.push(query.slice(start));
   return terms.map((term) => term.trim()).filter(Boolean);
-}
-
-const sameTerm = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-/** Whether `term` is one of the query's top-level terms (case-insensitive, as tags are). */
-export function queryHasTerm(query: string, term: string): boolean {
-  return splitQueryTerms(query).some((existing) => sameTerm(existing, term));
-}
-
-/** Adds `term` as a top-level term, or removes it if it is one — a quick tag's tap. */
-export function toggleQueryTerm(query: string, term: string): string {
-  const terms = splitQueryTerms(query);
-  const kept = terms.filter((existing) => !sameTerm(existing, term));
-  return (kept.length === terms.length ? [...terms, term.trim()] : kept).join(', ');
 }
 
 /* ----- the advanced filters /search shows as controls ----- */

@@ -372,8 +372,8 @@ test('Worker video errors retry the same file directly before a direct-only code
   assert.equal(local.video, undefined, 'an unrelated host does not get an identical retry');
 });
 
-test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video steps', () => {
-  const heroMedia = loadTsModule('lib/hero/media.ts', {
+function stepMedia(findImageHeroThumbnail = () => null) {
+  return loadTsModule('lib/hero/media.ts', {
     jsx: false,
     resolveImports: false,
     overrides: {
@@ -389,7 +389,7 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
         derpiVideoPosterUrl: (img) => videoFormat.derpiVideoPosterUrl(img),
       },
       './dom': {
-        findImageHeroThumbnail: () => null,
+        findImageHeroThumbnail,
         getHeroRect: () => null,
         getVisualMedia: () => null,
         isAnimatedVisualSource: () => false,
@@ -405,6 +405,19 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
       HTMLVideoElement: class {},
     },
   });
+}
+
+test('a gallery step never inherits the banner layout when the same picture is featured', () => {
+  const image = { id: 42, format: 'png', representations: { medium: 'https://example.test/42.png' } };
+  const banner = { dataset: { imageHeroSourceKey: 'featured:42' } };
+  const card = { dataset: { imageHeroSourceKey: 'card:42' } };
+  const both = stepMedia((id, key) => (key === `card:${id}` ? card : banner));
+  assert.equal(both.prepareImageHeroStep(image).sourceKey, 'card:42');
+  assert.equal(stepMedia(() => banner).prepareImageHeroStep(image).sourceKey, null);
+});
+
+test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video steps', () => {
+  const heroMedia = stepMedia();
 
   const normalStep = heroMedia.prepareImageHeroStep({
     id: 3940885,

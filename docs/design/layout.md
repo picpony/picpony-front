@@ -22,6 +22,24 @@ The shell’s `.page-column` provides 16 dp top and inline gutters and a 40 dp g
 
 The inbox track shares an 11 rem minimum with its loading indicator. The single-column contact list and its placeholder share 12 rem. These floors remain when a short result replaces the loader; the split contact rail scrolls independently.
 
+### Page rhythm
+
+Choose density by the **available content column** (`page`), never by a device name. The shell and safe areas follow the viewport; fields keep their [control height](#control-heights). The reusable `compact:` cut is below 32.5 rem, the first gallery column change at the default text size. A narrow desktop pane and a phone get the same treatment. Dialogs, bottom sheets and side panels establish their own `page` container. Do not add a viewport override for a row that happens to look narrow.
+
+| Relationship | Utility | Compact / regular |
+| --- | --- | --- |
+| Label to supporting text | `mt-1` | 4 / 4 dp (2 dp inside a dense row) |
+| Related controls or chip rows | `gap-2` | 8 / 8 dp, subject to [target pitch](#touch-targets) |
+| Heading to a group of rows | `SectionHeading` | 16 / 16 dp, or 8 dp for a group caption |
+| Page heading or tab strip to content; large card inset | `mb-section`, `p-section` | 16 / 24 dp |
+| Separate regions, featured media to tabs, list to pager | `mb-region`, `mt-region` | 24 / 32 dp |
+
+`PageHeader` reserves a 40 dp title row without actions too. Keep actions end-aligned on wrap; reserve a full line for a wide balance or filter group rather than squeezing text. A subtitle stays below the heading row. The pager owns its gap; an embedded pager may take `mt-0` when its parent supplies the gap. Loading, failure, empty and populated layouts must use the same frame.
+
+Forum rows keep a 56 dp title and summary slot beside a cover. Reserve a 9 rem basis for author and date; wrap counters together at the trailing edge before truncating the author. The featured caption uses 16 / 24 dp insets, growing to 32 dp at 51.25 rem (four gallery columns). It fits three / six shrinkable tags plus a remainder count.
+
+Profile media, its placeholder and the avatar band change together: use a 96 dp avatar over 3:1 artwork in compact columns, 128 dp over 4:1 otherwise. The avatar overlaps by half its height.
+
 ### Admin console
 
 At 56.5 rem of available column width, `/admin` uses a 13 rem sticky navigation rail and a 24 dp gap, leaving at least 42 rem for table columns. Size the row to the taller of the active pane and the sticky rail. Only the available viewport height caps the rail, not the space above the footer. Keep native scroll chaining: when the rail does not overflow or reaches an edge, the wheel scrolls the page. Narrower columns use horizontal tabs and a grouped section picker when there are more than two destinations. Follow the [admin tab contract](../transitions.md#admin-panes-and-inline-editors).
@@ -39,7 +57,19 @@ Keep the section title and refresh control together. Additional actions wrap as 
 - Equal-width buttons in a column/row layout use `flex-1` only in the row mode; the column already stretches them.
 - Use `Button responsiveLabel` when a narrow row needs icon-only actions.
 
-Search filters and blocking groups use container queries. Messages need 42 rem for an 18 rem contact pane and a 24 rem conversation. Below that, an open conversation becomes a full-height modal view beside the scroller with its own history layer. Measure the column, not the viewport; retain the contact-collapse preference across resizing.
+Search filters and blocking groups use container queries. Messages need 42 rem for an 18 rem contact pane and a 24 rem conversation. Below that width, use a full-height [content dialog](primitives.md#overlays-and-history) beside the scroller. Measure the column, not the viewport; retain the contact-collapse preference across resizing.
+
+### Settings
+
+Keep the [addressable tabs](../transitions.md#tab-state-and-history) in order. Each section uses its heading as its accessible name. `SettingsPair` puts two related controls side by side from 42 rem of page content width; narrower columns stack them in DOM order. Keep the current control in focus when the column changes.
+
+Peer settings follow the [grouped shape](surfaces.md#shape): use a 2 dp gap and 4 dp corners at each seam, with 16 dp corners at the outer ends. A disclosure counts as one row. Its `surface-container-low` heading inherits the bottom corners when closed and flattens against the continuous `surface-container` body when open. Use the `list` category’s `defaultEffects` spring for the heading and responsive pair corners. Do not divide the children with lines or gaps, even in two columns.
+
+- `偏好`: keep content filters, sort orders, favourites and notifications ahead of loading controls. Show the effective API policy in the same row as the switch, or in its place when forced. Group the two manual tests under diagnostics.
+- `账户`: put identity and profile actions before account security and bindings. A missing birthday or email links directly to the corresponding account action, with focus, without opening an editor. Keep the assistant section addressable.
+- `个性化`: put system following and the resolved scheme beside the palette. Keep motion controls and the layout preview directly accessible. Describe [sync scope](../data-requests.md#settings-synchronization) once per section.
+
+Use `SettingsDetails` for per-view quality, profile visibility and touch controls. The button describes the live values and opens a single [Collapse](primitives.md#lists-grids-and-presence). The panel stays mounted and is inert while closed. Opening it must not change settings or perform a read. Verify keyboard and touch interaction with `node tests/browser/run.mjs --design` after building.
 
 ### Image detail
 
@@ -47,7 +77,7 @@ The `左右分栏` setting under `个性化` in `/settings` sets `html[data-deta
 
 - Size the left pane from the image's natural width, available height and aspect ratio. Centre the image without upscaling it. Keep 4.5 rem clear above tall images for the back button. Both panes use inline gutters of 2.5% of the frame, clamped to 1.5–2 rem.
 - Give the remaining width to the information pane. At 56 rem its bounds are 26.5–28 rem. The lower bound grows by one eighth of the extra frame width up to 32 rem. The upper bound grows by three eighths up to 42 rem. This leaves at least half of the frame for the image pane. While dimensions are unknown, clamp a 40% estimate to the same bounds.
-- Pin the overlay's step buttons at the top right, aligned with the actions below. The sticky two-line header reserves 6.5 rem for the pair and clearance. Use the compact date when the remaining text area is under 20 rem. Keep the buttons outside the [Hero](../hero.md#opening) and step transforms.
+- Pin the overlay's step buttons at the top right, aligned with the actions below. Reserve 6.5 rem in the sticky two-line header only for a sequence with step controls, including on the Stage. Featured images and direct visits have no step controls. Use the compact date when the remaining text area is under 20 rem. Keep the buttons outside the [Hero](../hero.md#opening) and step transforms.
 
 Under the same `图片详情页` section, visitors may toggle touch pull-to-dismiss (`detailMobilePullDismiss`), touch horizontal swipe stepping (`detailMobileSwipeStep`) and narrow-screen top-right step buttons (`detailMobileStepButtons`). When `html[data-detail-mobile-step='off']` is set, `.image-detail-step` hides below `md` (768 px); below `sm` (640 px), the overlay drops only its extra `--image-detail-overlay-offset` (`1.75rem`) while keeping `.image-detail-page`'s `1rem` top padding so the detail shifts up by 28 px, with symmetric 2.5 rem inline clearance on `.image-detail-header-byline` beside the back button and a full-width caption beneath it (reducing medium 640–767 px header clearance from 5 rem to 2 rem), applied identically to `HeroStage` and the routed overlay.
 
@@ -92,21 +122,25 @@ Button inline padding is 16 / 16 / 24 dp across its size steps, with an 8 dp ico
 
 Clipping can remove an expanded target. Primitives use `data-ripple="inner"` with a separate clipping host, or grow the box. Each part of a split Chip has its own target. Coarse-pointer chips reserve vertical margin so wrapped rows meet on a 48 dp pitch.
 
+On coarse pointers, separate adjacent 40 dp actions by at least 8 dp and 32 dp actions by at least 16 dp, or grow their boxes. For listbox options, use the [dense row sizes](#dense-rows-and-chat-composer) below. The selection bar budgets the same 8 dp gap when fitting commands (4 dp on fine pointers). Split chips keep independent 48 dp-wide label and removal targets on touch. Never let a press or its ripple reach the adjacent action.
+
 Do not expand inline prose links into surrounding lines. Keep `touch-manipulation` and `select-none` on control primitives.
 
 ### Dense rows and chat composer
 
 | Row | Fine pointer | Coarse pointer |
 | --- | --- | --- |
-| Command / compact choice | 40 dp | 40 dp |
+| Command | 40 dp | 48 dp |
+| Compact choice / single-line field suggestion | 40 dp | 40 dp |
 | Form choice / choice with supporting text | 44 dp | 44 dp |
+| Two-line suggestion / standalone search result | 56 dp | 56 dp |
 | Drawer navigation | 48 dp | 56 dp |
 | Message contact | 64 dp | 64 dp |
 | Drawer account | 64 dp | 64 dp |
 
 Message contacts use a 40 dp portrait with 12 dp leading and 20 dp trailing padding when expanded (12 dp symmetric when collapsed) so trailing timestamps stay clear of the pill's arc. The collapsed rail is 80 dp including its insets.
 
-Short comparison, sort and filter choices use 40 dp rows separated by 2 dp. Ordinary choices start at 44 dp and can grow for wrapped labels or supporting text. Keep a 6 dp inset on all sides, including the free end. One-line search suggestions keep their 40 / 48 dp step.
+Listbox options use the same minima for touch and mouse. Keep 2 dp between rows and allow wrapping to increase their height. Each row is its own hit target; never expand it over a neighbour. Measure the final rows before revealing the list. `Select` keeps a 6 dp inset on all sides, including the free end.
 
 `ChatComposer` is an editable filled-field shell with its own undo history and rendered emoji. A 28 px line plus 10 px padding per side gives its 48 dp field; 8 dp around the field and accessories gives a 64 dp single-line row. Content grows to 160 px, then scrolls.
 
@@ -158,6 +192,8 @@ From the `md` breakpoint (768 px), the app-bar sidebar button cycles through exp
 
 During docked resizing, content lays out once at the destination width. Up to 32 visible blocks then interpolate their painted position and size on the drawer's overlay `layout` clock: fixed-height banners (`[data-sidebar-banner]`), underline tab rows and the full-bleed `SiteFooter` (`[data-sidebar-clip]`) animate isolated main-thread `width` (`contain: layout style`) locked frame-for-frame to the drawer—with uniform `object-cover` media scaling on decoded banners—so corners, labels, chrome and artwork never distort, jump or lead by a compositor frame; bare alignment rows (`Pagination`, headings) translate without scaling; and uniform masonry cards counter-scale their fixed-size corner badges and marks (`[data-card-badge]`) to retain native size and 8 dp corner insets. Cards remain whole, concealed tab panes and visually hidden headings are skipped before measurement, and nearby off-screen blocks are prioritized by viewport proximity. While `data-sidebar-resizing` is active, `[data-image-detail-background-visual]` relaxes paint containment (`contain: layout style`) while the scroller keeps the wider scrolling window and the shell clips it to the moving bounds, so right-edge cards and banners are never sliced off during narrowing; the floating scrollbar follows the visible page edge. Read destination widths and timing from the active CSS transitions. Rapid clicks start from the currently painted bounds. Completion, cancellation, viewport resize, page input and unmount release the temporary widths and transforms; motion off and the phone's modal drawer do not hold them.
 
+Sticky cart controls (`[data-sidebar-sticky]`) track the visible column outside the 32-block limit. Keep the docked panel at the shop's right edge and the floating bar centered, without scaling either. Follow the drawer's width and margin transitions separately when a click interrupts a resize.
+
 Desktop mode is remembered in localStorage (`sidebar_collapsed`) and mirrored in the `sidebarCollapsed` cookie for SSR. Values are `expanded`, `icons` and `hidden`; any other value defaults to `expanded`. Below `md`, the sidebar remains an independent open/closed modal drawer, starts closed and never writes the desktop preference.
 
 Drawer rows have 16 dp leading and 24 dp trailing padding, 24 dp icons, 12 dp label gaps and 12 dp outer inset. They use the density-dependent heights above and the grouped-list shape, with 2 dp gaps, 16 dp corners at each run's outer ends and 4 dp corners on its internal seams. Each section forms a run on the expanded desktop and phone drawers. In icon-only mode the sections above the settings divider form one run.
@@ -168,9 +204,11 @@ Icon-only rows retain the leading icon position, use 16 dp trailing padding and 
 
 During navigation, an icon-only row replaces its 24 dp glyph with a progress ring and omits the trailing `正在打开` indicator. The original glyph returns when navigation settles. The glyph stays mounted behind the ring — hidden, not unmounted — because its gesture belongs to the row's arrival ([Component motion](../motion.md#controls-and-feedback)). Expanded desktop and phone rows retain the trailing progress ring and text.
 
+Keep the parent highlighted for forum threads, subscriptions, owned folders and the coin ledger. Use `aria-current="location"` on the parent; reserve `page`, reselect actions and glyph arrival for the exact destination. Shared folders do not belong to the current account.
+
 The account block is a separate 64 dp surface with 16 dp corners, a 40 dp avatar and `title-s` name. Its leading content aligns with navigation; it does not take the selected row's fill.
 
-The app bar uses `px-4 sm:px-26` independently of drawer columns. Its band remains 64 dp. On displays with a short edge of 1080 device pixels or less, the wordmark’s hover and focus keyline uses the next thinner radius (3 → 1.5 → 1 CSS px, with a 1 px minimum). Resizing the window alone does not change this choice.
+The 64 dp app bar reserves 16 dp on each side, 104 dp from `sm`, or the safe-area inset if larger. The spacing is independent of the drawer and theme. The footer text uses the page gutter. On displays with a short edge of 1080 device pixels or less, the wordmark’s hover and focus keyline uses the next thinner radius (3 → 1.5 → 1 CSS px, with a 1 px minimum). Resizing the window alone does not change this choice.
 
 Do not add whole-control press scaling. Handle-specific press changes and the primitives' corner morphs remain defined by [Component motion](../motion.md).
 
@@ -178,6 +216,6 @@ Do not add whole-control press scaling. Handle-specific press changes and the pr
 
 Run `bun run test:hero --profile=desktop --case=split-layout` against a production build to compare the Stage, overlay and direct page. Check that stepping and native comment jumps keep the buttons in place.
 
-Run `bun run check`. Run `bun run test:sidebar` against a production build after changing sidebar modes; it checks the desktop cycle, layout frames, interrupted transitions, stored preferences and the independent phone drawer. Inspect narrow/wide content widths and fine/coarse pointers, including an open drawer. Check both painted bounds and hit regions; follow [CSS verification](../css-traps.md).
+Run `bun run check`. After building, run `node tests/browser/run.mjs --design` to check geometry and keyboard transitions on a phone, a narrow docked workspace and a desktop. Run `bun run test:sidebar` against a production build after changing sidebar modes; it checks the desktop cycle, layout frames, interrupted transitions, stored preferences and the independent phone drawer. Inspect narrow/wide content widths and fine/coarse pointers, including an open drawer. Check both painted bounds and hit regions; follow [CSS verification](../css-traps.md).
 
 Use `bun run test:sidebar --performance` to also report nine production sidebar transitions at 1440 × 900, DPR 1 and 4× CPU slowdown. The report separates script, style and layout cost; rAF frame intervals measure main-thread responsiveness.

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import Lightbox, { stopNavigationEventsPropagation, useLightboxState } from 'yet-another-react-lightbox';
 import Zoom from 'yet-another-react-lightbox/plugins/zoom';
 import Counter from 'yet-another-react-lightbox/plugins/counter';
@@ -16,7 +16,8 @@ import LoadingIndicator from '@/components/LoadingIndicator';
 import { SLIDESHOW_LOOKAHEAD, SlideshowButton, SlideFrame } from '@/components/LightboxSlideshow';
 import Slider from '@/components/Slider';
 import Spinner from '@/components/Spinner';
-import { MOTION_SPEED_SCALE, useMotionScale } from '@/lib/appearance';
+import { lightboxToastSlot } from '@/components/Toast';
+import { MOTION_SPEED_SCALE, useMotionScale, useMotionTier } from '@/lib/appearance';
 import { COMPONENT_SPRING_MS, SPRING_MS, springLinear } from '@/lib/spring';
 import { useHistoryLayer } from '@/lib/historyLayers';
 import { directMediaUrl } from '@/lib/mediaRoute';
@@ -103,7 +104,7 @@ export default function PicLightbox({
   open,
   close,
   slides: canonicalSlides,
-  originalState,
+  slidePlaceholder,
   originalSrc,
   index = 0,
   onDownload,
@@ -119,7 +120,7 @@ export default function PicLightbox({
   slides: PicLightboxSlide[];
   /** The single-image preload and viewer must use the same resolved URL. */
   originalSrc?: string;
-  originalState?: 'loading' | 'failed';
+  slidePlaceholder?: ReactElement;
   /** The slide it opens on — a post's third picture opens on the third, with the rest beside it. */
   index?: number;
   /** Save the original — the detail's own download. Without it the control is not drawn. */
@@ -154,6 +155,7 @@ export default function PicLightbox({
     [canonicalSlides, mediaUrl, originalSrc],
   );
   const scale = useMotionScale('image');
+  const standard = useMotionTier('image') === 'standard';
   const portalId = useId();
   const releaseBackground = useRef<{
     acquireDepth: () => void;
@@ -255,12 +257,12 @@ export default function PicLightbox({
         /* YARL's lifetime follows departure. CSS splits fullscreen arrival into SlowSpatial
            travel and SlowEffects opacity; departure uses DefaultEffects for both. */
         fade: SPRING_MS.defaultEffects * scale,
-        /* A slide is a pager turning: `PAGER_SPRING`, Compose's `HorizontalPager` snap (ζ1 k400) —
-           the same spring the tab strip pages on, so the app's two pagers turn alike. A zoom step
-           docks to its new scale on the layout spring. Both critically damped, so a picture never
-           swings past its slot and back. */
+        /* YARL reads the OS preference, not the app's image tier. Its swipe clock also
+           decides whether a finger flick commits. Preserve that gesture under reduced motion,
+           but cut automatic, button and keyboard turns and discrete zooms. */
         swipe: COMPONENT_SPRING_MS.pager * scale,
-        zoom: SPRING_MS.layout * scale,
+        navigation: standard ? COMPONENT_SPRING_MS.pager * scale : 0,
+        zoom: standard ? SPRING_MS.layout * scale : 0,
         easing: {
           fade: springLinear('defaultEffects'),
           swipe: springLinear('layout'),
@@ -304,17 +306,14 @@ export default function PicLightbox({
       /* Replace the library's own loading ring with the M3E media loading indicator (`on-media`
          tone over the dark media stage) so fullscreen media loading matches detail and card wells. */
       render={{
-        controls: slideshow ? () => <SlideshowInterval seconds={seconds} onChange={setSeconds} /> : undefined,
-        slideContainer: (props) =>
-          originalState === 'failed' ? (
-            <span className="text-body-m text-on-media" role="status">
-              原图加载失败，请关闭后重试
-            </span>
-          ) : originalState === 'loading' ? (
-            <LoadingIndicator variant="contained" size="md" tone="on-media" label="正在加载原图" />
-          ) : (
-            <SlideFrame {...props} slideshow={slideshow} />
-          ),
+        controls: () => (
+          <>
+            {/* Clear the toolbar even during the toast's 16dp arrival. */}
+            <div ref={lightboxToastSlot} className="contents [--toast-top:5.5rem]" />
+            {slideshow && <SlideshowInterval seconds={seconds} onChange={setSeconds} />}
+          </>
+        ),
+        slideContainer: (props) => slidePlaceholder ?? <SlideFrame {...props} slideshow={slideshow} />,
         iconPrev: hasEarlierSlides && index === 0 ? () => <Spinner tone="inherit" label="正在加载上一张" /> : undefined,
         iconNext:
           hasMoreSlides && index === slides.length - 1

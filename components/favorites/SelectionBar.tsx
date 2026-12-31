@@ -8,6 +8,8 @@ import IconButton from '@/components/IconButton';
 import Menu from '@/components/Menu';
 import { getAppScroller } from '@/lib/appScroller';
 import { clearBottomChrome, setBottomChrome } from '@/lib/bottomChrome';
+import { MEDIA } from '@/lib/constants';
+import { useMediaQuery } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
 export interface SelectionCommand {
@@ -28,9 +30,8 @@ export interface SelectionCommand {
 const ICON_WIDTH = 40;
 const LABELLED_BASE = 16 + 20 + 8 + 16;
 const CHARACTER = 14;
-/* The bar's own: outer and inner 8dp insets either side, the dismiss control, and the 4dp gaps. */
-const CHROME = 32 + ICON_WIDTH + 8;
-const GAP = 4;
+/* Two 8dp insets per side and the dismiss control. Every following item owns one gap. */
+const CHROME = 32 + ICON_WIDTH;
 
 type Fit = { form: 'labelled' } | { form: 'icons' } | { form: 'compact'; shown: number };
 
@@ -47,16 +48,16 @@ function countWidth(text: string): number {
 const widestCount = (unit: string) => `已选择 888 ${unit}`;
 
 /** The roomiest form the commands fit in at this width. */
-function fitFor(width: number, commands: readonly SelectionCommand[], countText: string): Fit {
-  const room = width - CHROME - countWidth(countText);
+function fitFor(width: number, commands: readonly SelectionCommand[], countText: string, gap: number): Fit {
+  const room = width - CHROME - gap - countWidth(countText);
   const labelled = commands.reduce(
-    (sum, command) => sum + LABELLED_BASE + Array.from(command.maxLabel ?? command.label).length * CHARACTER + GAP,
+    (sum, command) => sum + LABELLED_BASE + Array.from(command.maxLabel ?? command.label).length * CHARACTER + gap,
     0,
   );
   if (room >= labelled) return { form: 'labelled' };
-  if (room >= commands.length * (ICON_WIDTH + GAP)) return { form: 'icons' };
+  if (room >= commands.length * (ICON_WIDTH + gap)) return { form: 'icons' };
   /* As many as fit beside the 更多 control, which holds the rest. */
-  return { form: 'compact', shown: Math.max(0, Math.floor(room / (ICON_WIDTH + GAP)) - 1) };
+  return { form: 'compact', shown: Math.max(0, Math.floor(room / (ICON_WIDTH + gap)) - 1) };
 }
 
 /**
@@ -187,7 +188,10 @@ export default function SelectionBar({
     };
   }, [active, roomHeld]);
 
-  const fit = width > 0 ? fitFor(width, shown.commands, widestCount(unit)) : { form: 'icons' as const };
+  // A 40dp control extends 4dp to either side on touch. Include that pitch in the overflow decision.
+  const finePointer = useMediaQuery(MEDIA.pointerFine);
+  const fit =
+    width > 0 ? fitFor(width, shown.commands, widestCount(unit), finePointer ? 4 : 8) : { form: 'icons' as const };
   const inline = fit.form === 'compact' ? shown.commands.slice(0, fit.shown) : shown.commands;
   const overflow = fit.form === 'compact' ? shown.commands.slice(fit.shown) : [];
 
@@ -195,6 +199,7 @@ export default function SelectionBar({
     <>
       <div
         ref={roomRef}
+        data-motion-spring="list"
         className={cn('shrink-0 transition-[height]', room ? 'h-20 spring-layout' : 'h-0 spring-fast-effects')}
         aria-hidden="true"
       />
@@ -209,6 +214,7 @@ export default function SelectionBar({
           <div
             role="toolbar"
             aria-label={label}
+            data-motion-spring="list"
             inert={!active}
             className={cn(
               'max-w-full transition-opacity',
@@ -218,10 +224,12 @@ export default function SelectionBar({
           >
             {/* The travel: up into place on the spatial spring, back down on the effects one. */}
             <div
+              data-motion-spring="list"
               data-selection-travel=""
               data-hidden={active ? undefined : ''}
               className={cn(
-                'flex h-14 max-w-full items-center gap-1 rounded-full bg-surface-container-high px-2 text-on-surface shadow-e2 forced-boundary',
+                'flex h-14 max-w-full items-center rounded-full bg-surface-container-high px-2 text-on-surface shadow-e2 forced-boundary',
+                finePointer ? 'gap-1' : 'gap-2',
                 'transition-[translate]',
                 active ? 'translate-y-0 spring-default-spatial' : 'translate-y-4 spring-fast-effects',
               )}

@@ -17,11 +17,44 @@ export const PAGE_LOADING_ATTRIBUTES = [
 const CONCEALED =
   '[data-tab-pane-done], [data-tab-pane]:not([data-tab-pane-active], [data-tab-pane-entering]), [data-tab-primed] > [data-tab-pane-entering], [data-tab-sizing] > [data-tab-pane-leaving]';
 
-export function hasPendingContent(page: Element): boolean {
+/* A hidden route handoff can still reserve space, but only a foreground placeholder should
+ * colour the bar. Inspect the live column, never announcements, media, or generic busy flags. */
+function pendingContent(page: Element) {
+  let deferred = false;
   for (const node of page.querySelectorAll('[data-page-loading], [data-route-fallback]')) {
-    if (!node.closest(CONCEALED)) return true;
+    if (node.closest(CONCEALED)) continue;
+    // Until release the primed strip still shows its active (leaving) pane.
+    const hidden = node.closest(
+      '[hidden], [inert], [aria-hidden="true"], :not([data-tab-primed]) > [data-tab-pane-leaving], [data-sidebar-banner]',
+    );
+    if (!page.contains(hidden)) return 'foreground';
+    deferred = true;
   }
-  return false;
+  return deferred ? 'reserved' : null;
+}
+
+export function hasPendingContent(page: Element): boolean {
+  return pendingContent(page) !== null;
+}
+
+let loadingPage = false;
+const listeners = new Set<() => void>();
+
+export function isPageLoading() {
+  return loadingPage;
+}
+
+export function subscribePageLoading(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function publishLoading(loading: boolean) {
+  if (loadingPage === loading) return;
+  loadingPage = loading;
+  listeners.forEach((listener) => listener());
 }
 
 /** Reserve space in the page, never hide the footer. See docs/transitions.md#height-and-footer. */
@@ -51,7 +84,9 @@ export function bindPageEnd(footer: HTMLElement | null) {
     const switched = records.some(
       (record) => record.attributeName === 'data-tab-pane-active' || record.attributeName === 'data-tab-sizing',
     );
-    const loading = !!current && hasPendingContent(current);
+    const content = current && pendingContent(current);
+    publishLoading(content === 'foreground');
+    const loading = content !== null;
     if (!changed && !switched && loading === pending) return;
     if (changed || switched || !loading) release();
     if (current && loading && edge.height > 0) {
@@ -75,12 +110,13 @@ export function bindPageEnd(footer: HTMLElement | null) {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: PAGE_LOADING_ATTRIBUTES,
+    attributeFilter: [...PAGE_LOADING_ATTRIBUTES, 'hidden', 'inert', 'aria-hidden', 'data-tab-pane-leaving'],
   });
   window.addEventListener('resize', resize);
   return () => {
     window.removeEventListener('resize', resize);
     observer.disconnect();
+    publishLoading(false);
     edge.disconnect();
     release();
   };

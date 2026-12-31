@@ -212,7 +212,7 @@ export default function ShopTab({ token }: AdminPanelProps) {
             />
             <IconButton
               size="sm"
-              variant="danger-text"
+              variant="danger-quiet"
               icon={<MdDeleteOutline />}
               aria-label={`删除商品 ${item.name}`}
               loading={deleteMutation.pendingKeys.has(item.id)}
@@ -268,7 +268,7 @@ export default function ShopTab({ token }: AdminPanelProps) {
         ]}
       />
       <TabPanes value={tab}>
-        <TabPane inertWhenInactive value="shop-items">
+        <TabPane value="shop-items">
           <section aria-labelledby="admin-shop-items-heading" className="space-y-4">
             <RecordListHeader id="admin-shop-items-heading" title="商品列表" addLabel="添加商品">
               <ShopItemForm
@@ -305,12 +305,12 @@ export default function ShopTab({ token }: AdminPanelProps) {
             </AdminListAnchor>
           </section>
         </TabPane>
-        <TabPane inertWhenInactive value="shop-purchases">
+        <TabPane value="shop-purchases">
           {visited.includes('shop-purchases') && (
             <PurchasesPane token={token} onRefund={() => itemsQuery.expire(token)} />
           )}
         </TabPane>
-        <TabPane inertWhenInactive value="shop-legacy">
+        <TabPane value="shop-legacy">
           {visited.includes('shop-legacy') && <PurchasesPane token={token} legacy />}
         </TabPane>
       </TabPanes>

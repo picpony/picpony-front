@@ -329,7 +329,7 @@ export default function UserEditor({
                       />
                       <IconButton
                         size="sm"
-                        variant="danger-text"
+                        variant="danger-quiet"
                         aria-label={`删除徽章 ${badge.name}`}
                         icon={<MdDeleteOutline />}
                         loading={badgeBusy(badge.id)}

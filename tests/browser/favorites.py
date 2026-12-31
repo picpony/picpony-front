@@ -183,7 +183,8 @@ class FavoritesFixtures:
             ids = [int(match.group(1)) for match in re.finditer(r'(?<![-\w])id:(\d+)', query)]
             if self.mutations == 1 and 2100 in ids and self.fail_refresh:
                 self.fail_refresh = False
-                self._json(route, {'error': 'Retry this refresh'}, status=429)
+                # A timeout allows manual retry; a rate limit must hide it during the hold.
+                self._json(route, {'error': 'Retry this refresh'}, status=408)
                 return
             if ids:
                 self._json(route, {'images': [image_record(image_id) for image_id in ids], 'total': len(ids)})
@@ -270,11 +271,13 @@ def main():
                 expect(page.locator('a[href="/pic/2090"]')).to_have_count(1)
                 page.go_back()
                 expect(page).to_have_url(base + '/favorites/folder/1')
-                expect(page.locator('[aria-current=page]')).to_have_text('1')
+                expect(page.locator('#app-sidebar a[href="/favorites"]')).to_have_attribute('aria-current', 'location')
+                current_page = page.locator('[data-pagination] [aria-current=page]')
+                expect(current_page).to_have_text('1')
                 expect(page.locator('a[href="/pic/2010"]')).to_have_count(1)
                 page.go_forward()
                 expect(page).to_have_url(base + '/favorites/folder/1?page=2')
-                expect(page.locator('[aria-current=page]')).to_have_text('2')
+                expect(current_page).to_have_text('2')
                 page.locator('a[href="/pic/2090"]').first.click()
                 expect(page.locator('[data-image-detail-overlay]')).to_be_visible()
                 page.get_by_role('button', name='收藏', exact=True, pressed=True).click()

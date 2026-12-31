@@ -952,7 +952,7 @@ test('SSR reads only the local method, and only while the Rust switch is on', as
 
 test('SSR preconnects only the effective external accelerator and seeds the same method', async () => {
   const lib = createTsLoader({
-    globals: { process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'https://taiwan-media.invalid' } } },
+    globals: { process: { env: { NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: 'https://media-relay.invalid' } } },
   });
   const { COOKIE_KEYS } = lib('lib/constants');
   const { mediaOrigin } = lib('lib/mediaRoute');

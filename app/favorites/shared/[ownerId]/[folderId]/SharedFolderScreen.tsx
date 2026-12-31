@@ -25,9 +25,11 @@ import { useAddressPage } from '@/components/favorites/useAddressPage';
 function SharedSkeleton() {
   return (
     <div className="mx-auto max-w-7xl page-back-room-7xl" data-page-loading="">
-      <div className="mb-6 flex flex-col gap-2">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-4 w-40" />
+      <div className="mb-section flex flex-col gap-1">
+        <div className="flex h-10 items-center">
+          <Skeleton className="h-8 w-48 max-w-full" />
+        </div>
+        <Skeleton className="h-5 w-40" />
       </div>
       <ImageGridSkeleton />
     </div>

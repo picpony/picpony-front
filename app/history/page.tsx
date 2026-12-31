@@ -443,8 +443,9 @@ export default function HistoryPage() {
             <div className="relative">
               <div
                 ref={ref}
+                inert={(read.isPrevious && read.isLoading) || undefined}
                 className={cn(
-                  'flex flex-col gap-6 transition-opacity spring-default-effects',
+                  'flex flex-col gap-section transition-opacity spring-default-effects',
                   /* The paging dim over a list whose next page is on its way: one value, everywhere. */
                   read.isPrevious && read.isLoading ? 'paging-dim' : 'opacity-100',
                 )}
@@ -482,7 +483,7 @@ export default function HistoryPage() {
                   rootRef.current?.querySelector<HTMLElement>('[data-detail-origin] a[href]') ?? null
                 }
               >
-                <div ref={emptyRef} className={cn(hadRows && 'animate-page-transition')}>
+                <div ref={emptyRef} className={cn(hadRows && 'animate-list-swap')}>
                   {empty}
                 </div>
               </PresenceBlock>
@@ -494,8 +495,8 @@ export default function HistoryPage() {
             currentPage={page}
             totalPages={totalPages}
             onPageChange={turnPage}
+            disabled={read.isPrevious && read.isLoading}
             onPrefetchPage={(next) => token && browsingHistory.prefetch({ token, page: next, date: date || null })}
-            className="mt-8"
           />
         )}
       </div>

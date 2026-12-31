@@ -675,7 +675,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
           ref={cardRef}
           variant="elevated"
           padding="lg"
-          className="mb-8"
+          className="mb-region"
           aria-labelledby={titleId}
           role="article"
           /* How the return finds this card in the route's still frame of the page. */
@@ -689,7 +689,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
               </div>
             )}
             <div className="mb-4 flex items-start gap-2">
-              <h1 id={titleId} className="min-w-0 flex-1 text-title-l text-on-surface wrap-anywhere sm:text-headline-s">
+              <h1 id={titleId} className="min-w-0 flex-1 text-headline-s text-on-surface wrap-anywhere">
                 {post.title}
               </h1>
               {moreItems.length > 0 && (
@@ -733,7 +733,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                   <span className="tabular-nums">回复 {formatCount(total)}</span>
                 </>
               }
-              className="mb-6"
+              className="mb-section"
             />
             {coverShown && (
               <div className="relative mb-6 aspect-video overflow-hidden rounded-md bg-surface-container-high sm:aspect-[2/1]">

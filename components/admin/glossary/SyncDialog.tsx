@@ -28,9 +28,7 @@ export interface SyncResult {
 }
 
 /**
- * One run's pages, one batch write each, into `result` — until the range ends, a page comes back
- * empty, or `current()` says the run was stopped or the account changed. A failed page is counted
- * and the run goes on; nothing is retried.
+ * Each page is read once. Stop between writes, never replay an uncertain create.
  */
 async function syncPages(
   range: { from: number; to: number },
@@ -50,11 +48,14 @@ async function syncPages(
       if (!current()) break;
       const tasks = syncTasks(data.tags);
       if (tasks.length === 0) break;
-      /* Each tag is its own create (there is no batch endpoint), so every count is known. */
-      const answer = await adminApi.batchImportDictionaryTags(token, tasks);
+      const answer = await adminApi.batchImportDictionaryTags(token, tasks, current);
       result.created += answer.created;
       result.skipped += answer.skipped;
       result.failedTags += answer.failed;
+      if (answer.stopped) {
+        result.stopped = true;
+        break;
+      }
     } catch (error) {
       if (!current()) break;
       result.failedPages += 1;
@@ -66,11 +67,8 @@ async function syncPages(
 }
 
 /**
- * 同步热门: Derpibooru's tags by image count, a page of fifty at a time, written as new
- * untranslated entries — **one** `batch_import_dictionary_tags` per page, which skips what the
- * dictionary holds (it was an existence read and a save per tag, 40ms apart). The run shows its
- * page count on a `ProgressBar`, and 停止同步 ends it after the page in hand, abandoning that
- * page's read; the dialog cannot be dismissed while it runs.
+ * Read popular tags fifty at a time. Stop abandons the read or waits for the single
+ * outstanding write, without issuing the next create in the page.
  */
 export default function SyncDialog({
   open,
@@ -143,7 +141,7 @@ export default function SyncDialog({
       (page) => setProgress({ done: page - range.from, total, page }),
       controller,
     ).finally(() => {
-      result.stopped = run.current !== ticket;
+      result.stopped ||= run.current !== ticket;
       controller.current = null;
       locked.current = false;
       if (readToken() === token) onFinished(result, mounted.current);
@@ -163,7 +161,7 @@ export default function SyncDialog({
       }}
       closeOnEscape={!running}
       hideCloseButton={running}
-      title="同步原站热门标签"
+      title="同步 Derpibooru 热门标签"
       maxWidth="md"
       footer={
         running ? (
@@ -182,8 +180,15 @@ export default function SyncDialog({
         )
       }
     >
-      <AdminForm id={FORM_ID} onSubmit={() => void submit()} className="max-w-none" aria-label="同步原站热门标签">
-        <AdminNote>按原站图片数量从高到低拉取标签，每页 50 个；词库中已有的标签会跳过，新标签记为未翻译。</AdminNote>
+      <AdminForm
+        id={FORM_ID}
+        onSubmit={() => void submit()}
+        className="max-w-none"
+        aria-label="同步 Derpibooru 热门标签"
+      >
+        <AdminNote>
+          按 Derpibooru 的图片数量从高到低拉取标签，每页 50 个；词库中已有的标签会跳过，新标签记为未翻译。
+        </AdminNote>
         <FollowHeight watch={running}>
           <SwapContent contentKey={running ? 'running' : 'idle'}>
             {running ? (

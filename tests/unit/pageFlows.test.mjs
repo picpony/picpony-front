@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deferred, flush } from '../helpers/env.mjs';
-import { createReactHarness, createTsLoader, findElement } from '../helpers/vmLoader.mjs';
+import { createReactHarness, createTsLoader, findAllElements, findElement } from '../helpers/vmLoader.mjs';
 
 const load = createTsLoader({ jsx: true, fallbackProxy: true });
 const harness = () =>
@@ -18,6 +18,99 @@ const harness = () =>
   });
 const find = findElement;
 const byType = (tree, name) => find(tree, (node) => node.type === name);
+
+test('reversing a swap keeps the painted poses of both keys without a second handoff', async () => {
+  const ui = harness();
+  const runs = [];
+  const node = {
+    animate(frames, timing) {
+      const run = {
+        frames,
+        timing,
+        progress: 0,
+        finished: new Promise(() => {}),
+        cancel() {
+          this.cancelled = true;
+        },
+      };
+      run.effect = { getComputedTiming: () => ({ progress: run.progress }) };
+      runs.push(run);
+      return run;
+    },
+  };
+  const { default: SwapContent } = load('components/SwapContent.tsx', {
+    ...ui.dependencies,
+    '@/lib/appearance': { useMotionTier: () => 'standard', useMotionScale: () => 1, scaledMs: (ms) => ms },
+    '@/lib/motionTokens': { HANDOFF_MS: 69, TRAVEL_PX: { small: 8 } },
+    '@/lib/springTiming': { surfaceArrival: () => ({}), springTiming: () => ({}) },
+    '@/lib/utils': { cn: () => '' },
+  });
+  const render = async (contentKey) => {
+    const draw = () => SwapContent({ contentKey, children: contentKey });
+    ui.render(draw);
+    const tree = ui.render(draw);
+    for (const child of tree.props.children.filter(Boolean)) child.props.ref.current = node;
+    await ui.effects();
+  };
+  await render('a');
+  await render('b');
+  assert.equal(runs[0].timing.delay, 69);
+  runs[0].progress = 0.25; // incoming opacity
+  runs[1].progress = 0.125; // incoming travel
+  runs[2].progress = 0.75; // outgoing fade and travel
+  await render('a');
+  assert.ok(runs.slice(0, 3).every((run) => run.cancelled));
+  assert.equal(runs[3].timing.delay, 0);
+  assert.equal(runs[3].frames[0].opacity, 0.25);
+  assert.equal(runs[4].frames[0].transform, 'translateY(-6px)');
+  assert.equal(runs[5].frames[0].opacity, 0.25);
+  assert.equal(runs[5].frames[0].transform, 'translateY(7px)');
+  ui.dispose();
+});
+
+test('selection and cart bars isolate their motion and reserve a 48px touch pitch before overflowing', async () => {
+  const ui = harness();
+  let finePointer = false;
+  const imports = {
+    ...ui.dependencies,
+    '@/lib/hooks': { useMediaQuery: () => finePointer },
+    '@/lib/constants': { MEDIA: {} },
+    '@/lib/bottomChrome': { clearBottomChrome() {} },
+    '@/lib/utils': { cn: (...names) => names.filter(Boolean).join(' ') },
+    '@/lib/icons': { ICON: {} },
+  };
+  const { default: SelectionBar } = load('components/favorites/SelectionBar.tsx', imports, {
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  });
+  const commands = ['移动到', '复制到', '移出'].map((label) => ({ value: label, label }));
+  const draw = () => SelectionBar({ active: false, count: 0, unit: '张', commands });
+  const bar = ui.render(draw);
+  find(bar, (node) => node.props?.className?.includes('sticky')).props.ref.current = {
+    getBoundingClientRect: () => ({ width: 358 }),
+  };
+  await ui.effects();
+  const controls = (tree) => find(tree, (node) => node.props?.['data-selection-travel'] === '').props;
+  const touch = ui.render(draw);
+  assert.equal(controls(touch)['data-motion-spring'], 'list');
+  assert.match(controls(touch).className, /\bgap-2\b/);
+  assert.equal(byType(touch, '@/components/Menu:default').props.items.length, 2);
+  finePointer = true;
+  const fine = ui.render(draw);
+  assert.match(controls(fine).className, /\bgap-1\b/);
+  assert.equal(byType(fine, '@/components/Menu:default'), undefined);
+  ui.dispose();
+  const { default: CartBar } = load('components/shop/CartBar.tsx', imports);
+  const cart = ui.render(() => CartBar({ active: false }));
+  assert.equal(controls(cart)['data-motion-spring'], 'list');
+  for (const tree of [cart, touch]) {
+    const fade = find(tree, (node) => node.props?.className?.includes('transition-opacity'));
+    assert.equal(fade.props['data-motion-spring'], 'list');
+  }
+  ui.dispose();
+});
 
 test('searchState validates page numbers, sort fields, ranking queries, and search URLs', () => {
   const searchState = load('lib/searchState.ts');
@@ -289,11 +382,13 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     searchHooks.render(Search);
     return searchHooks.render(Search);
   };
+  const toolbarFor = (tree) => byType(tree, './SearchField:default').props.renderToolbar(null);
   let tree = searchHooks.render(Search);
   assert.equal(storageReads, 0, 'SSR/hydration render does not read device-only storage');
   await searchHooks.effects();
   tree = renderSearch();
   assert.equal(reads.feed.sortField, 'random', 'random reaches the request explicitly');
+  assert.equal(byType(tree, './SearchField:default').props.resultKey, `q:${reads.feed.query}`);
   assert.equal(reads.feed.page, 2);
   assert.equal(reads.feed.sortDir, 'asc');
   url = new URL('https://example.test/search?q=fluttershy&sort=width&dir=desc&page=4');
@@ -325,7 +420,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   byType(renderSearch(), './SearchField:default').props.onSubmit('');
   byType(renderSearch(), './SearchField:default').props.onSubmit('rarity');
   assert.equal(historyWrites.length, writes, 'an empty submit and the same query again write nothing');
-  byType(renderSearch(), './SearchToolbar:default').props.onSort('score');
+  toolbarFor(renderSearch()).props.onSort('score');
   assert.equal(lastWrite().mode, 'replace', 'a sort refines the search on screen (C1)');
   assert.equal(lastWrite().params.get('sort'), 'score');
   byType(renderSearch(), './SearchResults:default').props.onPageChange(3);
@@ -344,7 +439,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     'https://example.test/search?q=pony%2C%20upvotes.gte%3A100%2C%20animated%3Atrue&sort=created_at&dir=desc',
   );
   tree = renderSearch();
-  const toolbar = byType(tree, './SearchToolbar:default');
+  const toolbar = toolbarFor(tree);
   assert.equal(
     JSON.stringify(toolbar.props.filters.upvotes),
     JSON.stringify({ op: 'gte', value: 100 }),
@@ -352,7 +447,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   );
   toolbar.props.onApplyFilters({ ...toolbar.props.filters, upvotes: null }, 'chip');
   assert.equal(lastWrite().params.get('q'), 'pony, animated:true', 'a removed condition leaves the query');
-  byType(renderSearch(), './SearchToolbar:default').props.onApplyFilters(searchQuery.NO_SEARCH_FILTERS, 'chip');
+  toolbarFor(renderSearch()).props.onApplyFilters(searchQuery.NO_SEARCH_FILTERS, 'chip');
   assert.equal(lastWrite().params.get('q'), 'pony', 'clearing the conditions removes every one');
 
   url = new URL(`https://example.test/search?q=${encodeURIComponent('在下雨天撑伞的小蝶')}&sort=created_at&dir=desc`);
@@ -509,8 +604,15 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     'shared ?tags links honour explicit tags without calling semanticQuery when off',
   );
   assert.equal(reads.feed.query, 'rain, umbrella');
+  assert.equal(byType(tree, './SearchField:default').props.resultKey, 'q:在下雨天撑伞的小蝶');
+  const textToolbar = byType(tree, './SearchField:default').props.renderToolbar;
+  url = new URL('https://example.test/search?image=abcd1234');
+  const imageField = byType(renderSearch(), './SearchField:default').props;
+  assert.equal(imageField.resultKey, 'image:abcd1234');
+  assert.equal(imageField.renderToolbar, undefined);
   url = new URL('https://example.test/search');
   tree = renderSearch();
+  assert.equal(byType(tree, './SearchField:default').props.resultKey, undefined, 'Back to the start screen');
   assert.equal(byType(tree, '@/components/EmptyState:default').props.description, '支持中英文标签');
   semanticSearchSetting = true;
   tree = renderSearch();
@@ -554,10 +656,16 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   const fieldHooks = harness();
   const fieldReads = [];
   const useCombobox = load('lib/useCombobox.ts', fieldHooks.dependencies);
+  const shortcutModel = createTsLoader({ overrides: { './searchQuery': searchQuery, './http': {} } });
   const { default: SearchField } = load(
     'app/search/SearchField.tsx',
     {
       ...fieldHooks.dependencies,
+      '@/lib/hooks': { useSession: () => ({ ready: true, token: null }) },
+      '@/lib/settingsSync': { useAccountSettingsReady: () => true },
+      './useQuickTags': { useQuickTags: () => ({ tags: ['sky'], folders: [], placement: 'below' }) },
+      './shortcutMotion': { useShortcutPlacement: () => null },
+      '@/lib/shortcutSelection': shortcutModel('lib/shortcutSelection.ts'),
       '@/lib/useCombobox': useCombobox,
       '@/lib/searchQuery': searchQuery,
       '@/lib/resource': {
@@ -593,6 +701,8 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     { window: windowMock, requestAnimationFrame: (callback) => setTimeout(callback, 0) },
   );
   let fieldValue = '';
+  let resultKey;
+  let renderToolbar;
   const submitted = [];
   const Field = () =>
     SearchField({
@@ -603,6 +713,8 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       onSubmit: (text) => submitted.push(text),
       onRecentPick: () => {},
       onImageSearch: () => {},
+      resultKey,
+      renderToolbar,
       safeMode: true,
       placeholder: '搜索图片…',
     });
@@ -638,6 +750,37 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   input().props.onChange('');
   fieldHooks.render(Field);
   assert.equal(popover().props.open, false, 'late results cannot reopen a cleared combobox');
+  const shortcuts = () => byType(fieldHooks.render(Field), './SearchShortcuts:default').props;
+  shortcuts().onToggle('tag:sky', ['sky'], true);
+  assert.equal(input().props.value, 'sky');
+  assert.equal(shortcuts().selection.has(['sky']), true);
+  shortcuts().onToggle('tag:sky', ['sky'], true);
+  assert.equal(input().props.value, '');
+  assert.equal(keyword(), 'SKIP');
+  assert.deepEqual(submitted, ['pony, 碧琪'], 'shortcut picks do not submit a new search');
+
+  resultKey = 'q:night';
+  renderToolbar = textToolbar;
+  fieldValue = 'night';
+  const inField = () => find(input().props.trailing, (node) => node.props?.children === '快捷标签');
+  const toolbarShortcut = () => byType(fieldHooks.render(Field), './SearchToolbar:default').props.shortcutButton;
+  const shortcutButton = toolbarShortcut();
+  const togglePanel = () => toolbarShortcut().props;
+  assert.equal(inField(), undefined, 'the toolbar replaces the in-field shortcut on text results');
+  assert.equal(togglePanel()['aria-expanded'], false);
+  assert.equal(byType(fieldHooks.render(Field), './SearchShortcuts:default'), undefined, 'defer shortcut reads');
+  togglePanel().onClick();
+  assert.equal(shortcuts().selection.has(['night']), true);
+  shortcuts().onToggle('group:7', ['night', 'sky'], true);
+  togglePanel().onClick();
+  assert.equal(togglePanel()['aria-expanded'], false);
+  togglePanel().onClick();
+  shortcuts().onToggle('group:7', ['night', 'sky'], true);
+  assert.equal(input().props.value, 'night', 'a folded group still owns only what it inserted');
+  resultKey = imageField.resultKey;
+  renderToolbar = imageField.renderToolbar;
+  fieldHooks.render(Field);
+  assert.equal(inField().props['aria-expanded'], false, 'image results start folded with the button in the field');
   fieldHooks.dispose();
 
   /* A closed `Collapse` is inert, and the accessibility tree drops it with the tab order. */
@@ -660,10 +803,12 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   const { default: SearchToolbar } = load('app/search/SearchToolbar.tsx', {
     ...toolbarHooks.dependencies,
     '@/lib/searchQuery': searchQuery,
+    '@/lib/useChipRemovalFocus': load('lib/useChipRemovalFocus.ts', toolbarHooks.dependencies),
     '@/lib/useScrollFade': { useScrollFade: () => {} },
   });
   const toolbarTree = toolbarHooks.render(() =>
     SearchToolbar({
+      shortcutButton,
       sortBy: 'created_at',
       sortDir: 'desc',
       defaultSort: 'created_at',
@@ -675,6 +820,10 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       onApplyFilters: () => {},
     }),
   );
+  const buttons = findAllElements(toolbarTree, (node) => node.type === '@/components/Button:default');
+  const advanced = buttons.findIndex((button) => button.props.children === '高级筛选');
+  assert.ok(advanced >= 0);
+  assert.equal(buttons[advanced + 1], shortcutButton, 'shortcuts immediately follow advanced filters');
   /* The panel is `Collapse`'s (`components/Collapse.tsx`): the toolbar hands it `open`, and the
    primitive owns the closed state. Its own contract is checked just above. */
   const collapsedPanel = find(

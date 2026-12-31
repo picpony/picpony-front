@@ -17,6 +17,8 @@ export interface ProgressState {
    * exit: a finished run read 正在导入（50 / 50） to the end (FX-F8).
    */
   summary?: string;
+  /** Set only once the run has ended. The mounted meter acknowledges its final fill. */
+  onLanded?: () => void;
 }
 
 /**
@@ -29,9 +31,9 @@ export function runSummary(verb: string, succeeded: number, failed: number): str
 
 /**
  * The meter at its end, with what the run did (`runSummary`), for a run that went through every
- * step (failed ones included). Curried, for `setProgress(completeProgress(summary))`.
+ * step (failed ones included). The same commit that reports the result retires the stop action.
  */
-export function completeProgress(summary: string) {
+export function completeProgress(summary: string, onLanded: () => void) {
   return (state: ProgressState | null): ProgressState | null =>
-    state ? { ...state, done: state.total, summary } : state;
+    state ? { ...state, title: state.title.replace(/^正在/, ''), done: state.total, summary, onLanded } : state;
 }

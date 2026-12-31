@@ -241,10 +241,9 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
    */
   selected?: boolean;
   /**
-   * Which container pair the selected state takes. `secondary` is every selection in the app;
-   * `tertiary` is the theme's accent, for the few toggles that are one of its accent moments —
-   * a favourite or a like that is on. Under 单色 the two are one colour, so a call site needs no
-   * branch for it. The focus ring is the same in both.
+   * Use `secondary` for ordinary selections. Personal marks (likes, favourites and tag groups
+   * pinned to search) use the `tertiary` accent. The palette handles 单色; the focus ring is
+   * the same for both.
    */
   selectedTone?: IconButtonSelectedTone;
   /**
@@ -327,7 +326,7 @@ export function iconButtonClasses({
        `IconButton`. Chrome, not content: no long-press text selection, no double-tap zoom. */
     'touch-target select-none touch-manipulation',
     loading ? 'cursor-wait' : disabled ? 'cursor-not-allowed' : 'cursor-pointer',
-    'transition-icon-button',
+    'transition-button',
     /* One indicator, and the width has to agree with the colour: `media` sets
        `--tw-inset-ring-color`, so pairing it with the outset `ring-2` would leave
        that ring at `currentcolor` and draw two. */
@@ -347,7 +346,7 @@ export function iconButtonClasses({
           VARIANTS[variant],
           !isDisabled && VARIANT_HOVER[variant],
           /* Unselected selectable toggles anticipate their destination container hue (`tertiary`
-             for favourites/likes, `secondary-ink` for secondary-container toggles); plain neutral
+             for personal marks, `secondary-ink` for secondary-container toggles); plain neutral
              standard/outlined actions have no coloured state and keep the default grey wave. */
           (variant === 'standard' || variant === 'outlined') &&
             canSelect &&
@@ -371,7 +370,7 @@ export function iconButtonClasses({
           (size === 'lg' ? 'enabled:hover:not-data-pressed:rounded-lg' : 'enabled:hover:not-data-pressed:rounded-md'),
         /* The M3 Expressive press morph (`IconButtonDefaults`' pressed shape): under the finger
            the container draws its corners in, on the default effects spring like the selected
-           corner (`transition-icon-button`; `IconButton.kt` — no bounce in a shape morph). `data-pressed` comes from `RippleLayer`. */
+           corner (`transition-button`; `IconButton.kt` — no bounce in a shape morph). `data-pressed` comes from `RippleLayer`. */
         !isDisabled && (size === 'lg' ? 'data-pressed:rounded-md' : 'data-pressed:rounded-sm'),
       ),
     !HAS_HEIGHT.test(className) && HEIGHTS[size],

@@ -82,16 +82,20 @@ export function seconds(p: Plan, n: RouteNode, k: Fault) {
     n.rules[k] ?? p.groups[n.group]?.[k] ?? p.rules[k] ?? defaults[k],
   );
 }
-export function routeOperation(raw: string, init: RequestInit, privateRead = false): Operation | null {
+export function routeOperation(raw: string, init: RequestInit): Operation | null {
   if (
-    privateRead ||
     init.headers ||
-    init.body ||
+    init.body != null ||
     init.credentials === 'include' ||
     !['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase())
   )
     return null;
-  const u = new URL(raw);
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
   if (u.origin !== 'https://trixiebooru.org' || u.username || u.password || u.hash) return null;
   for (const [k, v] of u.searchParams)
     if (!['q', 'filter_id', 'page', 'per_page', 'sf', 'sd', 'fields'].includes(k) || /\bmy\s*:/i.test(v)) return null;
@@ -153,7 +157,8 @@ export function choose(p: Plan, s: Pool, op: Operation, used: Set<string>, time:
     let best = -Infinity;
     for (const [i, n] of candidates.entries()) {
       const key = prefix + n.id;
-      const credit = Math.min(total, (s.scores[key] ?? random() * 0.001) + weights[i]);
+      // Debit exactly what the round adds. Capping a large weight here overfeeds the small nodes.
+      const credit = (s.scores[key] ?? random() * 0.001) + weights[i];
       s.scores[key] = credit;
       if (credit > best) {
         best = credit;
@@ -168,10 +173,20 @@ export function choose(p: Plan, s: Pool, op: Operation, used: Set<string>, time:
   }
   return chosen;
 }
-export function settle(p: Plan, s: Pool, n: RouteNode, op: Operation, result: string, time: number, minimum = 0) {
+export function settle(
+  p: Plan,
+  s: Pool,
+  n: RouteNode,
+  op: Operation,
+  result: string,
+  time: number,
+  minimum = 0,
+  started = time,
+) {
   for (const id of [n.id, n.id + ':' + op]) {
     const h = health(s, id);
-    if (time < h.until) continue;
+    // A concurrent request sent before cooldown is not the owner of a later half-open lease.
+    if (started < h.until) continue;
     const trial = !!h.until;
     h.lease = 0;
     if (result === 'ok') {
@@ -218,9 +233,15 @@ export function simulate(p: Plan, op: Operation, disabled: string[], count = 100
   }
   return hits;
 }
+export function retryAt(now: number, value: string | null): number {
+  const raw = value?.trim();
+  if (!raw) return 0;
+  // HTTP dates start with a weekday; Date.parse alone also accepts negative or fractional seconds as dates.
+  if (!/^[0-9]+$/.test(raw)) return /^[a-z]{3,9}[ ,]/i.test(raw) ? Date.parse(raw) || 0 : 0;
+  const time = now + Number(raw) * 1000;
+  return Number.isSafeInteger(time) ? time : 0;
+}
 export function untilTime(now: number, status: number, configured = 0, retryAfter: string | null = null) {
-  const value = retryAfter?.trim();
-  const explicit = value ? (/^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value)) : 0;
   const floor = status === 500 ? 1200 : 60;
-  return Math.max(now + Math.max(floor, configured) * 1000, Number.isFinite(explicit) ? explicit : 0) + 5000;
+  return Math.max(now + Math.max(floor, configured) * 1000, retryAt(now, retryAfter)) + 5000;
 }

@@ -385,7 +385,7 @@ export default function Modal({
           aria-describedby={describedBy}
           tabIndex={-1}
           className={cn(
-            'relative flex max-h-full w-full flex-col overflow-hidden focus-visible:outline-hidden',
+            'overlay-column @container/page relative flex max-h-full w-full flex-col overflow-hidden focus-visible:outline-hidden',
             /* `surface-container-high` is M3's dialog container — tone first,
              shadow second is the whole M3 depth recipe. */
             'bg-surface-container-high text-on-surface rounded-2xl shadow-e3 forced-boundary',

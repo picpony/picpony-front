@@ -24,6 +24,8 @@ interface Props<T> {
    * little, which a full-width row does not.
    */
   variant?: 'list' | 'grid';
+  /** The surrounding height spring owns layout outside the list. Only place our entries. */
+  local?: boolean;
   /**
    * The list's identity — a page, a filter. When it changes the new entries simply replace the
    * old: a page turn is not fifty rows leaving and fifty arriving (`Pagination` owns that move).
@@ -70,6 +72,7 @@ type Snapshot =
   | {
       concealed: false;
       rects: Map<Element, DOMRect> | null;
+      glide: boolean;
       followers: HTMLElement[];
       focus: FocusPlan | null;
     }
@@ -200,6 +203,7 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
     node?.addEventListener('focusin', this.noteFocus);
   };
   private running = new Set<Animation>();
+  private readonly departures = new WeakMap<HTMLElement, Animation>();
   private unmounted = false;
   /** Keys the call site is removing at the user's request (`claimFocus`), until they leave. */
   private claims = new Map<string, symbol>();
@@ -293,25 +297,35 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
     if (!this.state.animate || previous.shape === this.state.shape || !this.container) return null;
     if (insideConcealedPane(this.container)) return { concealed: true };
     const focus = this.planFocus(previous);
-    if (motionTier('list') === 'off') {
+    const tier = motionTier('list');
+    if (tier === 'off') {
       /* Nothing moves; but an entry that comes back while it is still pinned — the tier went off
          during its fade — is unpinned, or it stays an invisible, inert box in the list. */
       const back = previous.entries.some(
         (entry) => entry.leaving && this.state.entries.some((now) => now.key === entry.key && !now.leaving),
       );
-      return focus || back ? { concealed: false, rects: null, followers: [], focus } : null;
+      return focus || back ? { concealed: false, rects: null, glide: false, followers: [], focus } : null;
     }
     const rects = new Map<Element, DOMRect>();
     for (const el of this.elements()) rects.set(el, el.getBoundingClientRect());
-    const followers = this.followers();
+    const glide = tier === 'standard';
+    const followers = glide && !this.props.local ? this.followers() : [];
     for (const el of followers) rects.set(el, el.getBoundingClientRect());
-    return { concealed: false, rects, followers, focus };
+    return { concealed: false, rects, followers, focus, glide };
   }
 
   componentDidUpdate(_props: Props<T>, previous: State<T>, snapshot: Snapshot) {
     if (previous.resetKey !== this.state.resetKey) {
       this.claims.clear();
       this.lastFocus = null;
+      // A replacement skips the normal undo pass, but React can reuse a pinned row.
+      // Release only our own exit on that exact node, without replaying an entrance.
+      if (previous.entries.some((entry) => entry.leaving)) {
+        for (const el of this.elements()) {
+          const fade = this.departures.get(el);
+          if (fade) this.unpin(el, [fade], false);
+        }
+      }
     }
     const container = this.container;
     if (!snapshot || !container) return;
@@ -362,8 +376,8 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
       }
       return;
     }
-    this.markOwned(container);
-    const grid = this.props.variant === 'grid';
+    if (!this.props.local) this.markOwned(container);
+    const grid = snapshot.glide && this.props.variant === 'grid';
 
     /* Read every leaving row's corners before taking any row out of the grouped run. Interleaved
        reads/writes restyled the list once per leaver, and made every later leaver look like its
@@ -430,13 +444,12 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
     for (const el of movers) moving.get(el)?.cancel();
 
     /* Reads: where everything is now. */
-    const now = new Map(movers.map((el) => [el, el.getBoundingClientRect()] as const));
+    const now = snapshot.glide ? new Map(movers.map((el) => [el, el.getBoundingClientRect()] as const)) : null;
 
     /* Writes: every move, every arrival, every departure. */
     const move = springTiming('layout', 'list');
     for (const el of movers) {
       const was = rects.get(el);
-      const is = now.get(el)!;
       const key = el.dataset.presenceKey;
       if (!was) {
         /* Arriving (an entry that was not there before; followers always have a snapshot). */
@@ -452,6 +465,8 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
         }
         continue;
       }
+      const is = now?.get(el);
+      if (!is) continue;
       const dx = was.left - is.left;
       const dy = was.top - is.top;
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
@@ -470,9 +485,12 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
           : [{ opacity: 1 }, { opacity: 0 }],
         { ...springTiming('fastEffects', 'list'), fill: 'forwards' },
       );
+      this.departures.set(el, fade);
       this.track(fade);
       fade.finished.then(
-        () => this.drop(key),
+        () => {
+          if (this.departures.get(el) === fade) this.drop(key);
+        },
         () => {},
       );
     }
@@ -480,6 +498,7 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
 
   /** An entry that came back while leaving (撤销): back in the flow and the run, live, fading in. */
   private unpin(el: HTMLElement, animations = el.getAnimations(), fade = true) {
+    this.departures.delete(el);
     for (const prop of [
       'position',
       'left',

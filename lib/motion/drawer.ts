@@ -5,6 +5,7 @@
 import { useDeferredValue, useLayoutEffect, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { motionTier } from '@/lib/appearance';
+import { TRAVEL_PX } from '@/lib/motionTokens';
 import { gsap, Observer, spring, useGSAP } from './engine';
 
 export interface DrawerSwipeOptions {
@@ -95,12 +96,10 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
       let pending = false;
       /** Where a release's spring is taking the drawer while it owns the panel, else null. */
       let settling: boolean | null = null;
-      /* Whether this gesture ever wrote to the panel or the scrim. A hand-back with nothing to hand
-         back is not free: `clearProps` makes GSAP parse the transform through `getComputedStyle`,
-         and the reads below force a style pass — and `enabled` flips off in the very commit that
-         mounts a picture's opening flight (a background appears), so that pass landed between the
-         tap and the flight's first frame (~25ms of a 4×-throttled phone's tap, measured). */
-      let touched = false;
+      /* Remember writes for the whole context: revert restores the drag pose even for completed
+         releases that already handed back to CSS. Skip untouched drawers: clearProps forces a
+         style pass on the way into a picture (~25ms on a 4×-throttled phone). */
+      let everTouched = false;
 
       const drawer = () => drawerRef.current;
       const scrim = () => scrimRef.current;
@@ -111,11 +110,14 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
          transitions still off, so nothing animates the hand-back; only then are the
          transitions given back. */
       const handBack = () => {
-        if (!touched) return;
-        touched = false;
+        if (!everTouched) return;
         const d = drawer();
         const s = scrim();
-        if (d) gsap.set(d, { clearProps: 'transform' });
+        // A completed release has already restored transitions. Suppress them again before
+        // clearProps samples the transform, or it can capture the class translate mid-transition.
+        if (d) d.style.transition = 'none';
+        if (s) s.style.transition = 'none';
+        if (d) gsap.set(d, { clearProps: 'transform,opacity' });
         if (s) gsap.set(s, { clearProps: 'opacity' });
         if (d) void getComputedStyle(d).translate;
         if (s) void getComputedStyle(s).opacity;
@@ -134,19 +136,18 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
          over its class (and the next open's class fade had nothing to animate). Each pair counts its
          own tweens down; a pair cut short (a finger catching it, `overwrite` from the next pair,
          revert) never reaches zero, so a stale hand-back cannot land on a newer gesture. */
-      const springBoth = (
-        d: HTMLElement,
-        s: HTMLElement | null,
-        panel: gsap.TweenVars,
-        fade: gsap.TweenVars,
-        done: () => void,
-      ) => {
+      const springBoth = (d: HTMLElement, s: HTMLElement | null, toOpen: boolean, done: () => void) => {
+        const reduced = motionTier('overlay') === 'reduced';
+        // A reduced dismissal fades from the drag distance, never backtracks to the 8px CSS pose.
+        const x = toOpen ? 0 : reduced ? Math.min(-TRAVEL_PX.small, gsap.getProperty(d, 'x') as number) : -width;
+        const spec = spring(toOpen ? (reduced ? 'defaultEffects' : 'defaultSpatial') : 'fastEffects', 'overlay');
+        const opacity = toOpen ? 1 : 0;
         let left = s ? 2 : 1;
         const finish = () => {
           if (--left === 0) done();
         };
-        if (s) gsap.to(s, { ...fade, overwrite: true, onComplete: finish });
-        gsap.to(d, { ...panel, overwrite: true, onComplete: finish });
+        if (s) gsap.to(s, { opacity, ...spring('defaultEffects', 'overlay'), overwrite: true, onComplete: finish });
+        gsap.to(d, { x, opacity: reduced ? opacity : 1, ...spec, overwrite: true, onComplete: finish });
       };
 
       const begin = () => {
@@ -160,6 +161,7 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
          * catch either that transition or a previous GSAP release; using the
          * boolean endpoint snapped both of them home under the finger. */
         const pose = getComputedStyle(d);
+        const opacity = pose.opacity;
         const translate = pose.translate.split(' ')[0];
         const independentX = (parseFloat(translate) || 0) * (translate.endsWith('%') ? width / 100 : 1);
         const transformX = pose.transform === 'none' ? 0 : new DOMMatrixReadOnly(pose.transform).m41;
@@ -169,9 +171,12 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
         if (s) gsap.killTweensOf(s);
         // A release caught by this finger is over: its spring will not finish.
         settling = null;
-        touched = true;
+        everTouched = true;
         // Suppress the class-level transitions for the duration of the drag.
         d.style.transition = 'none';
+        // Keep CSS from taking either property back on an external close mid-drag.
+        d.style.translate = 'none';
+        d.style.opacity = opacity;
         if (s) {
           s.style.transition = 'none';
           // The scrim is `pointer-events-none` while closed; it must not start
@@ -218,12 +223,8 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
           return;
         }
 
-        const target = toOpen ? 0 : -width;
-        const spec = toOpen ? spring('defaultSpatial', 'overlay') : spring('fastEffects', 'overlay');
-        const scrimSpec = spring('defaultEffects', 'overlay');
-
         settling = toOpen;
-        springBoth(d, s, { x: target, ...spec }, { opacity: toOpen ? 1 : 0, ...scrimSpec }, release);
+        springBoth(d, s, toOpen, release);
       });
 
       /* **Opened or closed from elsewhere while the gesture owns the panel** — Back (on a
@@ -248,19 +249,10 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
           return;
         }
         settling = openNow;
-        /* Opened or closed from elsewhere: the tap's pair — DefaultSpatial open (`openMotion`),
-           FastEffects shut (`closeMotion`); the scrim on DefaultEffects. */
-        const spec = openNow ? spring('defaultSpatial', 'overlay') : spring('fastEffects', 'overlay');
-        springBoth(
-          d,
-          s,
-          { x: openNow ? 0 : -width, ...spec },
-          { opacity: openNow ? 1 : 0, ...spring('defaultEffects', 'overlay') },
-          () => {
-            settling = null;
-            handBack();
-          },
-        );
+        springBoth(d, s, openNow, () => {
+          settling = null;
+          handBack();
+        });
       });
 
       const observer = Observer.create({

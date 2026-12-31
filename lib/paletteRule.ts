@@ -192,15 +192,7 @@ export const contrast = (a: string, b: string) => {
 
 /* --- The three things still derived from the two fills --------------------- */
 
-export const WHITE_INK_BAR = 3; // WCAG 1.4.11: a non-text graphic. The wordmark and glyphs are one.
-export const LIGHT_INK = 2.9; // the default's own 2.94, floored
-
-/**
- * A mark on the dark page — tone 6 — needs WCAG 1.4.11's 3:1. Governs
- * `primary-ink` in dark and the custom palette's derived dark fill; deliberately
- * not a built-in theme's dark fill, which `scripts/gen/palette.mjs` decides (and which
- * the refined fills all keep above 1.67:1 on this page).
- */
+/** The derived custom fill must stand apart from the dark page. Text is solved separately. */
 export const DARK_SEPARATION = 3;
 
 /**
@@ -210,20 +202,18 @@ export const DARK_SEPARATION = 3;
  */
 export const DARK_SHIFT = 7;
 
-/** Named themes' ink clears text contrast even on selected/raised surfaces, with rounding room. */
-export const BUILT_IN_INK_CONTRAST = 4.6;
-type InkPolicy = 'exact-custom' | 'built-in';
+const TEXT_CONTRAST = 4.5;
+/** Leave rounding room for the actual raised and selected surfaces in both harmony modes. */
+const INK_CONTRAST = 4.6;
 
 /**
  * `on-primary-variant`: the app bar's own ink — its icons and the wordmark — a step quieter than
  * `on-primary` (a little less contrast on the bar than the fill's own ink carries — a refinement
  * against the bar). The ramp tone on the line from `on-primary` toward the fill whose contrast
  * against that fill is `ON_PRIMARY_VARIANT_SHARE` of `on-primary`'s own, floored at
- * `ON_PRIMARY_VARIANT_FLOOR` so it would still carry text, and never past `on-primary`: where
- * `on-primary` is itself under the floor (an exact custom theme's white at 3:1), the variant *is*
- * `on-primary`. Both directions — a dark ink on a pale bar rises toward it, white on a deep bar
- * comes down toward it — and per scheme, because the two fills differ. One recipe for every
- * palette, so a custom theme gains the role and keeps every role it had. ASSERTION 19.
+ * `ON_PRIMARY_VARIANT_FLOOR` so it still carries text. A dark ink on a pale bar rises toward
+ * it, white on a deep bar comes down toward it. Solve per scheme because the fills differ.
+ * ASSERTION 19.
  *
  * **Coming down from white it is a tint, held to `ON_PRIMARY_VARIANT_TINT_CHROMA`.** The ramp's
  * own tones near white carry whatever chroma the gamut allows there, and that differs by hue
@@ -233,7 +223,7 @@ type InkPolicy = 'exact-custom' | 'built-in';
  * its own chroma: that is the ink's character (the brand's wine, 小蝶's olive), not a tint.
  */
 export const ON_PRIMARY_VARIANT_SHARE = 0.75;
-export const ON_PRIMARY_VARIANT_FLOOR = 4.5;
+export const ON_PRIMARY_VARIANT_FLOOR = TEXT_CONTRAST;
 export const ON_PRIMARY_VARIANT_TINT_CHROMA = 22;
 
 export function onPrimaryVariant(
@@ -244,7 +234,7 @@ export function onPrimaryVariant(
   share = ON_PRIMARY_VARIANT_SHARE,
 ): string {
   const full = contrast(ink, fill);
-  const target = Math.min(full, Math.max(ON_PRIMARY_VARIANT_FLOOR, share * full));
+  const target = Math.max(ON_PRIMARY_VARIANT_FLOOR, share * full);
   const fillTone = Math.round(hctOf(fill).tone);
   const step = inkTone < fillTone ? 1 : -1;
   /* Down from white the ink is a tint of the ramp's hue; up from a dark ink it is the ramp itself. */
@@ -261,13 +251,23 @@ export function onPrimaryVariant(
   return best;
 }
 
+/** Shift the whole bar six tones away from its fixed ink. Near white or
+ * black, turn inward instead: clipping to the endpoint would erase the progress. */
+function appBarLoading(fill: string, ink: string) {
+  const { hue, chroma, tone } = hctOf(fill);
+  const step = tone > hctOf(ink).tone ? 6 : -6;
+  const next = tone + step;
+  return hexFromHct(hue, chroma, next < 6 || next > 94 ? tone - step : next);
+}
+
 export interface BrandTones {
   /** `primary`, light scheme. */
   light: string;
   /** `primary`, dark scheme. */
   dark: string;
-  /** `on-primary`. One value: it does not flip between schemes, because `primary` does not. */
-  onPrimary: string;
+  /** Share `on-primary` unless the two fills require opposite foregrounds. */
+  onPrimaryLight: string;
+  onPrimaryDark: string;
   /** `on-primary-variant` per scheme: the bar's quieter ink, against that scheme's fill. */
   onPrimaryVariantLight: string;
   onPrimaryVariantDark: string;
@@ -278,76 +278,48 @@ export interface BrandTones {
   onPrimaryInkDark: string;
 }
 
-/**
- * Paired foreground for a flipping `primary-ink` mark (e.g. a checkbox tick on a `primary-ink`
- * fill). Unlike `on-primary` — which stays pinned to the non-flipping `primary` fill — this role
- * flips with `primary-ink` so the mark clears 4.5:1 in both schemes across built-in and custom
- * themes alike (M3's T100 on dark marks in light, T20 lowered as needed on bright marks in dark).
- */
-function onInkTone(p: (tone: number) => string, fill: string): string {
-  const whiteContrast = contrast('#ffffff', fill);
-  if (whiteContrast >= 4.5) return '#ffffff';
-  let tone = 20;
-  while (tone > 0 && contrast(p(tone), fill) < 4.5) tone -= 1;
-  const dark = p(tone);
-  return contrast(dark, fill) >= whiteContrast ? dark : '#ffffff';
-}
-
-/**
- * `on-primary`, and the two ink values — measured against the TonalSpot surfaces,
- * so 多色 and 单色 share one brand whatever tint the default's coat gives its page.
- *
- *   exact-custom keeps the established 3:1 white / tone-20 policy and its original
- *                page-only ink floors, so manual/saved themes retain every role.
- *   built-in     requires 4.5:1 on both fills, lowering the paired dark ink where
- *                needed; primary-ink also clears raised/selected surfaces as text.
- *   ink, light   the lightest tone at or below the light fill's that still makes
- *                `LIGHT_INK` against this theme's own surface.
- *   ink, dark    the darkest tone at or above the dark fill's that still makes
- *                `DARK_SEPARATION` against this theme's own dark surface. It
- *                walks *up* where the fill is allowed not to, keeping a mark
- *                legible on the bars that deliberately have no edge.
- */
-function inkTones(
-  palettes: Record<PaletteName, TonalPalette>,
-  light: string,
-  dark: string,
-  policy: InkPolicy,
-): BrandTones {
+/** Solve foregrounds without changing either fill or the primary ramp. */
+function inkTones(palettes: Record<PaletteName, TonalPalette>, light: string, dark: string): BrandTones {
   const p = (t: number) => hexFromArgb(palettes.primary.tone(t)).toLowerCase();
-  const readable = policy === 'built-in';
-  const surfaceLight = hexFromArgb(palettes.neutral.tone(readable ? 90 : 98)).toLowerCase();
-  const surfaceDark = hexFromArgb(palettes.neutral.tone(readable ? 30 : 6)).toLowerCase();
-  const bar = readable ? 4.5 : WHITE_INK_BAR;
 
-  const white = contrast('#ffffff', light) >= bar && contrast('#ffffff', dark) >= bar;
+  // Prefer white, then lower P20 just enough for every supplied background.
+  const foreground = (...fills: string[]) => {
+    const readable = (hex: string) => fills.every((fill) => contrast(hex, fill) >= TEXT_CONTRAST);
+    if (readable('#ffffff')) return { hex: '#ffffff', tone: 100 };
+    for (let tone = 20; tone >= 0; tone -= 1) {
+      const hex = p(tone);
+      if (readable(hex)) return { hex, tone };
+    }
+    return null;
+  };
 
+  // A custom pair can straddle the white/dark cutoff. A single fill always admits
+  // at least white or P0 (black) at 4.5:1, but the two need not admit the same one.
+  const shared = foreground(light, dark);
+  const onLight = shared ?? foreground(light)!;
+  const onDark = shared ?? foreground(dark)!;
+
+  // N90 and N30 stand in for the hardest raised/selected surfaces across both harmonies.
+  const surfaceLight = hexFromArgb(palettes.neutral.tone(90)).toLowerCase();
+  const surfaceDark = hexFromArgb(palettes.neutral.tone(30)).toLowerCase();
   let inkLight = Math.round(hctOf(light).tone);
-  while (inkLight > 10 && contrast(p(inkLight), surfaceLight) < (readable ? BUILT_IN_INK_CONTRAST : LIGHT_INK))
-    inkLight -= 1;
-
+  while (inkLight > 10 && contrast(p(inkLight), surfaceLight) < INK_CONTRAST) inkLight -= 1;
   let inkDark = Math.round(hctOf(dark).tone);
-  while (inkDark < 95 && contrast(p(inkDark), surfaceDark) < (readable ? BUILT_IN_INK_CONTRAST : DARK_SEPARATION))
-    inkDark += 1;
+  while (inkDark < 95 && contrast(p(inkDark), surfaceDark) < INK_CONTRAST) inkDark += 1;
 
-  let onTone = 20;
-  if (readable && !white) {
-    while (onTone > 0 && Math.min(contrast(p(onTone), light), contrast(p(onTone), dark)) < bar) onTone -= 1;
-  }
-  const ink = white ? '#ffffff' : p(onTone);
-  const inkTone = white ? 100 : onTone;
   const inkLightHex = p(inkLight);
   const inkDarkHex = p(inkDark);
   return {
     light,
     dark,
-    onPrimary: ink,
-    onPrimaryVariantLight: onPrimaryVariant(palettes.primary, ink, inkTone, light),
-    onPrimaryVariantDark: onPrimaryVariant(palettes.primary, ink, inkTone, dark),
+    onPrimaryLight: onLight.hex,
+    onPrimaryDark: onDark.hex,
+    onPrimaryVariantLight: onPrimaryVariant(palettes.primary, onLight.hex, onLight.tone, light),
+    onPrimaryVariantDark: onPrimaryVariant(palettes.primary, onDark.hex, onDark.tone, dark),
     inkLight: inkLightHex,
     inkDark: inkDarkHex,
-    onPrimaryInkLight: onInkTone(p, inkLightHex),
-    onPrimaryInkDark: onInkTone(p, inkDarkHex),
+    onPrimaryInkLight: foreground(inkLightHex)!.hex,
+    onPrimaryInkDark: foreground(inkDarkHex)!.hex,
   };
 }
 
@@ -449,9 +421,8 @@ export const isGuardedHue = (hue: number) => {
  *   the declared     a floor, never a ceiling — a second colour already clear of the bar does not
  *                    move, so the four clean themes stay byte-identical.
  *
- * **The ten built-ins only**, by the same split as `inkPolicy`: a saved custom theme keeps its
- * exact role derivation (docs/design/colour.md#fill-and-foreground-policy),
- * so a stored custom choice retains its dark containers.
+ * Built-ins only: a custom theme keeps its chosen companion chroma in both schemes
+ * (docs/design/colour.md#multi-hue-harmony).
  * A built-in second colour is never on a guarded hue (ASSERTION 13), so purity is never raised in
  * the olive shoulder or under a severity.
  *
@@ -575,9 +546,12 @@ type ToneSpec =
   | number
   | 'primary-light'
   | 'primary-dark'
-  | 'on-primary'
+  | 'on-primary-light'
+  | 'on-primary-dark'
   | 'on-primary-variant-light'
   | 'on-primary-variant-dark'
+  | 'app-bar-loading-light'
+  | 'app-bar-loading-dark'
   | 'ink-light'
   | 'ink-dark'
   | 'on-ink-light'
@@ -590,26 +564,22 @@ export type Role = readonly [token: string, slot: Slot, light: ToneSpec, dark: T
  * Verbatim from AOSP's generated `ColorLightTokens.kt` / `ColorDarkTokens.kt`
  * (VERSION v0_210); only the roles this app declares are listed, plus three of its
  * own on the `selection` slot and `surface-raised` on `neutral` (N100 light / N30 dark).
- * Six entries are names rather than tones — `primary` and `on-primary` are literal
- * hexes, and `on-primary-variant`, `primary-ink`, `on-primary-ink` and `secondary-ink`
- * are solved against contrast or ramp chroma.
+ * Named entries use the actual brand fills or their derived tones instead of fixed ramp steps.
  */
 export const ROLES: readonly Role[] = [
   // token,                     slot,             light,             dark
   ['primary', 'primary', 'primary-light', 'primary-dark'],
-  /* One value on purpose: `primary` does not invert between schemes, so a filled
-     button cannot read as two different components depending on the scheme. */
-  ['on-primary', 'primary', 'on-primary', 'on-primary'],
+  ['on-primary', 'primary', 'on-primary-light', 'on-primary-dark'],
   /* The app bar's own ink, a step quieter than `on-primary`: see `onPrimaryVariant`. */
   ['on-primary-variant', 'primary', 'on-primary-variant-light', 'on-primary-variant-dark'],
+  ['app-bar-loading', 'primary', 'app-bar-loading-light', 'app-bar-loading-dark'],
   ['primary-container', 'primary', 90, 30],
   ['on-primary-container', 'primary', 10, 90],
   ['inverse-primary', 'primary', 80, 40],
   /* The brand as *ink* — a mark, never lighter than the brand in light, never
      darker in dark. Fill and ink may differ: one is a surface, one a mark. */
   ['primary-ink', 'primary', 'ink-light', 'ink-dark'],
-  /* Paired foreground on a `primary-ink` mark (e.g. a checked checkbox tick): flips with
-     `primary-ink`, clearing 4.5:1 in both schemes where non-flipping `on-primary` does not. */
+  /* Foreground on a `primary-ink` mark (e.g. a checked checkbox tick). */
   ['on-primary-ink', 'primary', 'on-ink-light', 'on-ink-dark'],
   /* Navigable text: the brand hue at a text tone. Prose links carry a rest-state
      underline so the affordance no longer rests on hue alone. */
@@ -796,7 +766,7 @@ export function deriveTheme(
   lightHex: string,
   darkHex?: string,
   accents?: Accents,
-  inkPolicy: InkPolicy = 'exact-custom',
+  source: 'exact-custom' | 'built-in' = 'exact-custom',
   options?: DeriveThemeOptions,
 ): DerivedTheme {
   const light = lightHex.toLowerCase();
@@ -807,14 +777,17 @@ export function deriveTheme(
 
   const derivedDark = !darkHex;
   const dark = (darkHex ?? deriveDarkFill(palettes, f.tone)).toLowerCase();
-  const brand = inkTones(palettes, light, dark, inkPolicy);
+  const brand = inkTones(palettes, light, dark);
 
   const named: Record<string, string> = {
     'primary-light': brand.light,
     'primary-dark': brand.dark,
-    'on-primary': brand.onPrimary,
+    'on-primary-light': brand.onPrimaryLight,
+    'on-primary-dark': brand.onPrimaryDark,
     'on-primary-variant-light': brand.onPrimaryVariantLight,
     'on-primary-variant-dark': brand.onPrimaryVariantDark,
+    'app-bar-loading-light': appBarLoading(light, brand.onPrimaryVariantLight),
+    'app-bar-loading-dark': appBarLoading(dark, brand.onPrimaryVariantDark),
     'ink-light': brand.inkLight,
     'ink-dark': brand.inkDark,
     'on-ink-light': brand.onPrimaryInkLight,
@@ -834,7 +807,7 @@ export function deriveTheme(
        built-ins; a custom theme keeps one chroma in both, as it always had (`deepSecondChroma`). */
     const second = TonalPalette.fromHueAndChroma(accents.second.hue, accents.second.chroma);
     const secondDeep =
-      inkPolicy === 'built-in'
+      source === 'built-in'
         ? TonalPalette.fromHueAndChroma(accents.second.hue, deepSecondChroma(accents.second.hue, accents.second.chroma))
         : second;
     const spark = TonalPalette.fromHueAndChroma(accents.spark.hue, accents.spark.chroma);

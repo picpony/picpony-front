@@ -15,6 +15,7 @@ import {
   getAssistantRuntime,
   getAssistantTurn,
   saveAssistantReceipt,
+  type AssistantDeleteResult,
 } from '@/lib/api/assistant';
 import { ApiError, apiErrorMessage, isAborted } from '@/lib/api/errors';
 import { tasks as taskResource, coinTransactions, sessionUser } from '@/lib/resources';
@@ -209,6 +210,23 @@ export function createAssistantSession(
   const revokeAllUrls = () => {
     for (const url of [...ownedPreviewUrls]) revokeUrl(url);
   };
+  const revokeMessageUrls = (message: AssistantMessage, keep?: ReadonlySet<string>) => {
+    if (!message.images) return;
+    for (const image of message.images) {
+      if (image.previewUrl && !keep?.has(image.previewUrl)) revokeUrl(image.previewUrl);
+    }
+  };
+  const revokeUnreferencedMessageUrls = (messages: readonly AssistantMessage[]) => {
+    const stillReferenced = new Set<string>();
+    for (const item of snapshot.attachments) stillReferenced.add(item.previewUrl);
+    for (const item of pendingAttachmentItems) stillReferenced.add(item.previewUrl);
+    for (const image of snapshot.pendingImages) {
+      if (image.previewUrl) stillReferenced.add(image.previewUrl);
+    }
+    for (const old of messages) revokeMessageUrls(old, stillReferenced);
+  };
+  const isHistoryConflict = (error: unknown) =>
+    error instanceof AssistantRefusal && error.status === 409 && error.code === 'HISTORY_CONFLICT';
   const toMessageImages = (items: readonly CompressedAssistantImage[]): AssistantMessageImage[] =>
     items.map((item) => ({
       mime_type: item.payload.mime_type,
@@ -254,17 +272,22 @@ export function createAssistantSession(
     role: AssistantMessage['role'],
     content: string,
     id = '',
-    tools?: AssistantLiveTool[],
-    thinking?: string,
-    images?: AssistantMessageImage[],
-    receipts?: AssistantReceipt[],
+    extra: {
+      turnId?: string;
+      thinking?: string;
+      tools?: AssistantLiveTool[];
+      receipts?: AssistantReceipt[];
+      images?: AssistantMessageImage[];
+    } = {},
   ) => {
+    const { turnId, thinking, tools, receipts, images } = extra;
     if (
       (!content && !tools?.length && !images?.length && !receipts?.length) ||
       (id && snapshot.messages.some((message) => message.id === id))
     )
       return;
     const message: AssistantMessage = { role, content, id };
+    if (turnId) message.turnId = turnId;
     if (thinking?.trim()) message.thinking = thinking.trim();
     if (tools?.length) message.tools = tools;
     if (receipts?.length) message.receipts = receipts;
@@ -272,9 +295,7 @@ export function createAssistantSession(
     const nextMessages = [...snapshot.messages, message];
     if (nextMessages.length > MAX_HISTORY) {
       for (const evicted of nextMessages.slice(0, nextMessages.length - MAX_HISTORY)) {
-        if (evicted.images) {
-          for (const image of evicted.images) revokeUrl(image.previewUrl);
-        }
+        revokeMessageUrls(evicted);
       }
     }
     publish({ messages: nextMessages.slice(-MAX_HISTORY) });
@@ -350,6 +371,7 @@ export function createAssistantSession(
     return messages
       .map((message) => ({
         id: message.id,
+        turnId: message.turnId,
         content: usableReply(message.content),
         thinking: message.thinking.trim(),
       }))
@@ -362,7 +384,8 @@ export function createAssistantSession(
     if (fromArray.length > 0) return fromArray;
     const messageId = uuid(result.message_id);
     const reply = usableReply(str(result.reply) || str(result.message));
-    return messageId && reply ? [{ id: messageId, content: reply, thinking: '' }] : [];
+    const turnId = uuid(result.turn_id) || undefined;
+    return messageId && reply ? [{ id: messageId, turnId, content: reply, thinking: '' }] : [];
   }
 
   function finishTurn(patch: Partial<AssistantSnapshot> = {}) {
@@ -395,27 +418,21 @@ export function createAssistantSession(
         const thinking = isLast
           ? message.thinking || (finished ? turn.thinking.trim() || liveThinking : '')
           : message.thinking;
-        add(
-          'assistant',
-          message.content,
-          message.id,
-          isLast && tools.length ? tools : undefined,
-          thinking || undefined,
-          undefined,
-          isLast && turnReceipts.length ? turnReceipts : undefined,
-        );
+        add('assistant', message.content, message.id, {
+          tools: isLast && tools.length ? tools : undefined,
+          thinking: thinking || undefined,
+          receipts: isLast && turnReceipts.length ? turnReceipts : undefined,
+          turnId: message.turnId || turn.id || undefined,
+        });
       });
     } else if (fallbackText || tools.length || turnReceipts.length) {
       const thinking = finished ? turn.thinking.trim() || liveThinking : turn.thinking.trim();
-      add(
-        'assistant',
-        fallbackText,
-        fallbackText ? turn.message_id : '',
-        tools.length ? tools : undefined,
-        thinking || undefined,
-        undefined,
-        turnReceipts.length ? turnReceipts : undefined,
-      );
+      add('assistant', fallbackText, fallbackText ? turn.message_id : '', {
+        tools: tools.length ? tools : undefined,
+        thinking: thinking || undefined,
+        receipts: turnReceipts.length ? turnReceipts : undefined,
+        turnId: turn.id || undefined,
+      });
     }
     const failureNotice = turn.notice.trim() || ENDED[turn.status] || '彩彩 AI 未能完成此次请求，请稍后再试';
     finishTurn({
@@ -658,7 +675,10 @@ export function createAssistantSession(
     }
     if (snapshot.task?.id !== taskId) return;
     for (const message of messages) {
-      add('assistant', message.content, message.id, undefined, message.thinking || undefined);
+      add('assistant', message.content, message.id, {
+        thinking: message.thinking || undefined,
+        turnId: message.turnId || taskId || undefined,
+      });
     }
     finishTurn({ status: messages.length ? '' : fallbackStatus, error: '' });
   }
@@ -822,19 +842,7 @@ export function createAssistantSession(
           syncConversationRevision(state.revision);
           /* Active tasks come newest first. */
           const activeTask = state.tasks.find((task) => ACTIVE_STATES.includes(task.status));
-          const stillReferenced = new Set<string>();
-          for (const item of snapshot.attachments) stillReferenced.add(item.previewUrl);
-          for (const item of pendingAttachmentItems) stillReferenced.add(item.previewUrl);
-          for (const image of snapshot.pendingImages) {
-            if (image.previewUrl) stillReferenced.add(image.previewUrl);
-          }
-          for (const old of snapshot.messages) {
-            if (old.images) {
-              for (const image of old.images) {
-                if (image.previewUrl && !stillReferenced.has(image.previewUrl)) revokeUrl(image.previewUrl);
-              }
-            }
-          }
+          revokeUnreferencedMessageUrls(snapshot.messages);
           publish({
             ...IDLE_TURN,
             ready: true,
@@ -944,11 +952,12 @@ export function createAssistantSession(
           } catch (error) {
             /* Another tab or a prior rejection advanced the conversation revision: refresh once
                and replay with the same idempotent `request_id`. */
-            if (error instanceof AssistantRefusal && error.status === 409 && error.code === 'HISTORY_CONFLICT') {
+            if (isHistoryConflict(error)) {
               assertCurrent();
               const latest = await getAssistantConversationState(token, cid, controller.signal);
               assertCurrent();
               syncConversationRevision(latest.revision);
+              revokeUnreferencedMessageUrls(snapshot.messages);
               publish({ messages: latest.messages });
               turn = await submitTurn(conversationRevision);
             } else {
@@ -977,7 +986,7 @@ export function createAssistantSession(
         assertCurrent();
         syncConversationRevision(turn.conversation_revision);
         const sentImages = outgoingAttachments.length ? toMessageImages(outgoingAttachments) : undefined;
-        add('user', message, '', undefined, undefined, sentImages);
+        add('user', message, turn.userMessageId ?? '', { images: sentImages, turnId: turn.id || undefined });
         writeJournalText(accountId, 'pending-chat', null);
         writeJournalText(accountId, 'draft', null);
         pendingAttachmentItems = [];
@@ -1013,7 +1022,7 @@ export function createAssistantSession(
         try {
           result = await cancelAssistantTurn(token, cid, taskId, conversationRevision);
         } catch (error) {
-          if (error instanceof AssistantRefusal && error.status === 409 && error.code === 'HISTORY_CONFLICT') {
+          if (isHistoryConflict(error)) {
             assertCurrent();
             if (!ownsTurn()) return;
             const latest = await getAssistantTurn(token, cid, taskId, controller.signal);
@@ -1104,16 +1113,47 @@ export function createAssistantSession(
       });
     },
     removeMessage(id: string) {
+      if (!id || snapshot.task || snapshot.pending) return Promise.resolve();
       return run(async () => {
         const cid = await ensureConversation(controller.signal);
-        const saved = await deleteAssistantMessage(token, cid, conversationRevision, id);
+        const deleteTurn = () => deleteAssistantMessage(token, cid, conversationRevision, id);
+        let saved: AssistantDeleteResult;
+        try {
+          saved = await deleteTurn();
+        } catch (error) {
+          if (!isHistoryConflict(error)) throw error;
+          assertCurrent();
+          const latest = await getAssistantConversationState(token, cid, controller.signal);
+          assertCurrent();
+          syncConversationRevision(latest.revision);
+          const activeTask = latest.tasks.find((task) => ACTIVE_STATES.includes(task.status));
+          revokeUnreferencedMessageUrls(snapshot.messages);
+          publish({
+            messages: latest.messages,
+            ...(activeTask ? { task: following(activeTask.id, activeTask.status) } : {}),
+          });
+          if (activeTask) throw error;
+          if (!latest.messages.some((message) => message.id === id)) {
+            publish({ status: '' });
+            return;
+          }
+          saved = await deleteTurn();
+        }
         assertCurrent();
         syncConversationRevision(saved.revision);
-        const removed = snapshot.messages.find((m) => m.id === id);
-        if (removed?.images) {
-          for (const image of removed.images) revokeUrl(image.previewUrl);
+        const target = snapshot.messages.find((message) => message.id === id);
+        const effectiveTurnId = saved.deletedTurnId ?? target?.turnId ?? null;
+        const deletedIds = new Set(saved.deletedMessageIds);
+        if (saved.removed === 0 && deletedIds.size === 0) deletedIds.add(id);
+        const remaining: AssistantMessage[] = [];
+        for (const message of snapshot.messages) {
+          const matched =
+            (Boolean(message.id) && deletedIds.has(message.id)) ||
+            (effectiveTurnId !== null && message.turnId === effectiveTurnId);
+          if (matched) revokeMessageUrls(message);
+          else remaining.push(message);
         }
-        publish({ messages: snapshot.messages.filter((m) => m.id !== id), status: '' });
+        publish({ messages: remaining, status: '' });
       });
     },
     clear() {

@@ -131,8 +131,9 @@ export default function CoinLedger() {
           />
         )}
         <div
+          inert={(read.isPrevious && read.isLoading) || undefined}
           className={cn(
-            'flex flex-col gap-6 transition-opacity spring-default-effects',
+            'flex flex-col gap-section transition-opacity spring-default-effects',
             read.isPrevious && read.isLoading ? 'paging-dim' : 'opacity-100',
           )}
           aria-busy={read.isLoading || undefined}
@@ -177,8 +178,8 @@ export default function CoinLedger() {
             currentPage={Math.min(page, totalPages)}
             totalPages={totalPages}
             onPageChange={turnPage}
+            disabled={read.isPrevious && read.isLoading}
             onPrefetchPage={(next) => token && coinTransactions.prefetch({ token, page: next })}
-            className="mt-8"
           />
         )}
       </div>

@@ -284,7 +284,7 @@ function NavItem({
         {...handlers}
         data-ripple
         aria-label={compact ? description : undefined}
-        aria-current={active ? 'page' : undefined}
+        aria-current={current ? 'page' : active ? 'location' : undefined}
         className={className}
       >
         {content}
@@ -331,6 +331,8 @@ const SidebarNav = memo(function SidebarNav({
   /* A thread belongs to 论坛: the destination stays lit while you read one. */
   const inThread = backgroundPathname.startsWith('/forum/') && backgroundPathname !== '/forum/create';
   const inSubscriptions = backgroundPathname === '/subscriptions' || backgroundPathname.startsWith('/subscriptions/');
+  const inFavorites = backgroundPathname === '/favorites' || backgroundPathname.startsWith('/favorites/folder/');
+  const inTasks = backgroundPathname === '/tasks' || backgroundPathname === '/tasks/coins';
   const staff = isStaff(user?.role);
   /* 标签订阅's count: the new pictures across the account's subscriptions (the original's badge). */
   const subscriptionUpdates = useSubscriptionUpdates();
@@ -403,9 +405,10 @@ const SidebarNav = memo(function SidebarNav({
             <Section label="我的">
               <NavItem
                 href="/favorites"
-                icon={<FavoritesGlyph filled={backgroundPathname === '/favorites'} size={ICON.standard} />}
+                icon={<FavoritesGlyph filled={inFavorites} size={ICON.standard} />}
                 label="我的收藏"
-                active={backgroundPathname === '/favorites'}
+                active={inFavorites}
+                current={backgroundPathname === '/favorites'}
                 onClick={onNavigate}
                 onReselect={onReselect}
               />
@@ -439,9 +442,10 @@ const SidebarNav = memo(function SidebarNav({
               />
               <NavItem
                 href="/tasks"
-                icon={<TasksGlyph filled={backgroundPathname === '/tasks'} size={ICON.standard} />}
+                icon={<TasksGlyph filled={inTasks} size={ICON.standard} />}
                 label="任务"
-                active={backgroundPathname === '/tasks'}
+                active={inTasks}
+                current={backgroundPathname === '/tasks'}
                 onClick={onNavigate}
                 onReselect={onReselect}
               />

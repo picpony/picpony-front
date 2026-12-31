@@ -56,7 +56,7 @@ function RangeCard({ children }: { children: ReactNode }) {
 function StatsSkeleton() {
   return (
     <div data-page-loading="" aria-busy="true" aria-label="正在加载站点统计">
-      <div className="mb-6 flex h-12 items-center gap-6 overflow-hidden border-b border-outline-variant">
+      <div className="mb-section flex h-12 items-center gap-6 overflow-hidden border-b border-outline-variant">
         {[0, 1, 2, 3].map((index) => (
           <Skeleton key={index} className="h-4 w-16 shrink-0" delay={index * 80} />
         ))}
@@ -166,7 +166,7 @@ function StatsBody({
 
   return (
     <div data-stats-start={data.start} data-stats-end={data.end}>
-      <Tabs tabs={STAT_TABS} value={category} onChange={setCategory} label="统计项目" className="mb-6" />
+      <Tabs tabs={STAT_TABS} value={category} onChange={setCategory} label="统计项目" className="mb-section" />
       <p
         role="status"
         className={failedRangeChange ? 'mb-3 text-body-s tabular-nums text-on-surface-variant' : 'sr-only'}
@@ -185,7 +185,7 @@ function StatsBody({
         }
       >
         {STATS_SECTIONS.map((section) => (
-          <TabPane key={section.value} value={section.value} inertWhenInactive>
+          <TabPane key={section.value} value={section.value}>
             <Card padding="lg" className="min-w-0">
               <div className="mb-4 flex items-start gap-x-3">
                 <SectionHeading

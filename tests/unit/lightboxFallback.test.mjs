@@ -101,6 +101,33 @@ test('direct, private and external images fail once; a successful preload makes 
   assert.equal(image.src, edge + 'large.png');
 });
 
+test('the image tier cuts discrete lightbox motion without cutting the viewer fade or finger gesture', () => {
+  const springs = loadTsModule('lib/spring.ts');
+  for (const tier of ['standard', 'reduced', 'off']) {
+    const hooks = createReactHarness();
+    const scale = tier === 'off' ? 0 : 1.4;
+    const { default: PicLightbox } = loadTsModule('components/PicLightbox.tsx', {
+      fallbackProxy: true,
+      overrides: {
+        ...hooks.dependencies,
+        '@/lib/spring': springs,
+        '@/lib/appearance': {
+          useMotionTier: (category) => (category === 'image' ? tier : 'standard'),
+          useMotionScale: (category) => (category === 'image' ? scale : 1),
+        },
+        '@/lib/historyLayers': { useHistoryLayer() {} },
+        '@/lib/mediaSizeContext': { useMediaUrl: () => (src) => src },
+      },
+    });
+    const { animation } = hooks.render(() => PicLightbox({ open: true, slides: slides.slice(0, 3) })).props;
+    assert.equal(animation.fade, springs.SPRING_MS.defaultEffects * scale);
+    assert.equal(animation.swipe, springs.COMPONENT_SPRING_MS.pager * scale);
+    assert.equal(animation.navigation, tier === 'standard' ? animation.swipe : 0);
+    assert.equal(animation.zoom, tier === 'standard' ? springs.SPRING_MS.layout * scale : 0);
+    hooks.dispose();
+  }
+});
+
 test('only the first supported format attempts the Worker; direct and codec fallbacks share the CDN', () => {
   const { testComponent: videoSources } = loadTsModule('components/PicLightbox.tsx', {
     fallbackProxy: true,

@@ -62,7 +62,7 @@ const ReplyRow = memo(function ReplyRow({
          the surface ladder and carries a primary-ink inset ring so it stays distinct without
          changing child ink roles. */
       className={cn(
-        'm3-row scroll-mt-20 p-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset sm:p-4',
+        'group m3-row scroll-mt-20 p-4 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset compact:p-3',
         highlighted ? 'bg-surface-container-high inset-ring-2 inset-ring-primary-ink' : 'bg-surface-container-low',
       )}
     >
@@ -83,19 +83,19 @@ const ReplyRow = memo(function ReplyRow({
           </>
         }
         actions={
-          <>
+          <div className={cn('flex items-center gap-1 pointer-coarse:gap-4', !deleting && 'hover-reveal')}>
             <IconButton size="sm" aria-label="回复" icon={<MdReply />} onClick={() => onReply(comment)} />
             {canDelete && (
               <IconButton
                 size="sm"
-                variant="danger-text"
+                variant="danger-quiet"
                 loading={deleting}
                 aria-label="删除"
                 icon={<MdDeleteOutline />}
                 onClick={() => onDelete(comment)}
               />
             )}
-          </>
+          </div>
         }
       >
         {/* A reply is a remark, not an article: `body-m`, and the rhythm follows in `em`. */}
@@ -164,7 +164,7 @@ export default function ThreadComments({
   const now = useNow();
   const failed = error !== undefined && error !== null;
   return (
-    <section data-pagination-anchor aria-labelledby={headingId} className="mb-8 scroll-mt-20">
+    <section data-pagination-anchor aria-labelledby={headingId} className="mb-region scroll-mt-20">
       <SectionHeading id={headingId} aside={total}>
         全部回复
       </SectionHeading>
@@ -204,7 +204,7 @@ export default function ThreadComments({
         </div>
       )}
       {totalPages > 1 && comments !== undefined && (
-        <Pagination currentPage={page} totalPages={totalPages} onPageChange={onPageChange} className="mt-6" />
+        <Pagination currentPage={page} totalPages={totalPages} onPageChange={onPageChange} />
       )}
     </section>
   );

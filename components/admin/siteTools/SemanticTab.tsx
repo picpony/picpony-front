@@ -66,7 +66,7 @@ function Feedback({ token, state }: { token: string; state: ReturnType<typeof us
     setSelection({ scope, ids: [] });
     feedbackQuery.invalidate();
   };
-  const deleteIds = (targets: number[]) => {
+  const deleteIds = (targets: number[], source: number | 'selection') => {
     if (!targets.length || locked) return;
     confirmThen(
       '确认删除搜索反馈',
@@ -76,7 +76,7 @@ function Feedback({ token, state }: { token: string; state: ReturnType<typeof us
           () => api.deleteFeedback(token, targets),
           () => showToast('已删除反馈', 'success'),
           '反馈删除失败',
-          { onCommitted: refresh },
+          { key: source, onCommitted: refresh },
         ),
       { tone: 'danger' },
     );
@@ -149,11 +149,12 @@ function Feedback({ token, state }: { token: string; state: ReturnType<typeof us
           />
           <IconButton
             size="sm"
-            variant="danger-text"
+            variant="danger-quiet"
             icon={<MdDeleteOutline />}
             aria-label={`删除反馈 #${r.id}`}
             disabled={locked}
-            onClick={() => deleteIds([r.id])}
+            loading={remove.pendingKeys.has(r.id)}
+            onClick={() => deleteIds([r.id], r.id)}
           />
         </>
       ),
@@ -201,9 +202,9 @@ function Feedback({ token, state }: { token: string; state: ReturnType<typeof us
         <Button
           variant="danger-text"
           className="tabular-nums"
-          disabled={!selected.length || read.isPrevious || archive.busy}
-          loading={remove.busy}
-          onClick={() => deleteIds(selected)}
+          disabled={!selected.length || locked}
+          loading={remove.pendingKeys.has('selection')}
+          onClick={() => deleteIds(selected, 'selection')}
         >
           删除所选（{selected.length}）
         </Button>
@@ -214,6 +215,7 @@ function Feedback({ token, state }: { token: string; state: ReturnType<typeof us
           rows={read.data?.rows ?? []}
           listKey={read.listKey}
           rowKey={(r) => r.id}
+          paging={read.isPrevious && read.isLoading}
           loading={read.loading}
           {...tableError(read.isPrevious ? `搜索反馈第 ${pages.page} 页加载失败` : '搜索反馈加载失败', read.message)}
           onRetry={read.retry}

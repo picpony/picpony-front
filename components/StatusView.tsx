@@ -39,7 +39,7 @@ interface StatusViewProps {
    * state must **not** set this, or the scroller gains a bar with nothing to
    * scroll to.
    *
-   * It also *replaces* the size's floor rather than adding to it — see `FILL_BOX` —
+   * It also *replaces* the size's floor rather than adding to it
    * and its title is the route's `<h1>`: the block is the whole page, so its title is
    * the page's heading (the 404 had no `<h1>` at all).
    */
@@ -69,34 +69,17 @@ interface StatusViewProps {
  * arriving-on-mount block. Deliberately not scroll-driven: an empty state is on
  * screen at commit by definition.
  */
-const SIZES: Record<StatusViewSize, string> = {
-  page: 'min-h-status-page px-4 py-8',
-  pane: 'min-h-status-pane px-4 py-8',
-  /* No minimum and barely any padding: an inline status view is one sentence,
-     and a heavier box is itself what makes a 120px well scroll. */
-  inline: 'px-4 py-2',
-};
+const FLOORS = { page: 'min-h-status-page', pane: 'min-h-status-pane', inline: '' };
 
-/**
- * The box a status view of `size` occupies — its floor, its padding and its centring — for a
- * placeholder that stands in for one (a skeleton in the shape of the state it is waiting for), so
- * the geometry is composed rather than re-typed at the call site.
- */
-export function statusViewBox(size: StatusViewSize): string {
-  return cn('flex flex-col items-center justify-center text-center', SIZES[size]);
+/** A full-route state takes the free space above the footer, not a competing height floor. */
+function statusViewBox(size: StatusViewSize, fill: boolean, className: string) {
+  return cn(
+    'flex flex-col items-center justify-center px-4 text-center text-on-surface-variant',
+    !fill && !/(?:^|\s)min-h-/.test(className) && FLOORS[size],
+    !/(?:^|\s)(?:py|p)-/.test(className) && (size === 'inline' && !fill ? 'py-2' : 'py-region'),
+    className,
+  );
 }
-
-/**
- * `fill` brings its own height — `flex-1` — so a `min-height` floor beside it is not a
- * belt-and-braces, it is a competitor, and on a short viewport it wins.
- *
- * That is what kept the failure states reading as "stuck to the top" after `fill` was
- * added. The route plane shares a flex column with the footer, so `flex-1` divides
- * the space **above the footer**; once that space drops under the status floor the block
- * overflows the column and lands at the top of the
- * scroller instead of anywhere near the middle. Same padding, no floor.
- */
-const FILL_BOX = 'px-4 py-8';
 
 export default function StatusView({
   icon,
@@ -131,15 +114,11 @@ export default function StatusView({
       {/* Each of these is a direct child of `Reveal`, which staggers its own
           children — nesting them in a wrapper would collapse the cascade into
           one block, which is the thing the stagger exists to avoid. */}
-      {/* 24px, not 48: under a 48px glyph, 48px above the title makes the block
-          so top-heavy that its optical centre sits well below its geometric one —
-          a geometrically centred block then reads as sitting high. 24 is the grid
-          step that keeps the glyph reading as part of the same object. */}
       {icon && (
         <span
           className={cn(
             ICON_TONES[iconTone],
-            inline ? 'mb-3' : 'mb-6',
+            inline ? 'mb-3' : 'mb-section',
             'flex w-full min-w-0 justify-center [&>svg]:block',
           )}
         >
@@ -156,7 +135,9 @@ export default function StatusView({
           {title}
         </p>
       ) : (
-        <Title className="text-title-l text-on-surface wrap-anywhere text-pretty">{title}</Title>
+        <Title className={cn('text-on-surface wrap-anywhere text-pretty', fill ? 'text-headline-s' : 'text-title-l')}>
+          {title}
+        </Title>
       )}
       {/* `text-pretty`: a wrapped description ended on a lone glyph (隐私空间's empty
           state, 「片」 by itself on the second line). */}
@@ -174,15 +155,11 @@ export default function StatusView({
       {/* Margin on the action rather than on the description above it: the
           description is optional, and hanging the gap off it left an action with
           no description sitting flush against the title. */}
-      {action && <div className={inline ? 'mt-3' : 'mt-6'}>{action}</div>}
+      {action && <div className={inline ? 'mt-3' : 'mt-section'}>{action}</div>}
     </>
   );
 
-  const shell = cn(
-    'text-on-surface-variant',
-    fill ? cn('flex flex-col items-center justify-center text-center', FILL_BOX) : statusViewBox(size),
-    className,
-  );
+  const shell = statusViewBox(size, fill, className);
   /* Without its own entrance — in a pane, or standing down for the caller's swap — the shell is
      the wrapper itself. `entrance` is read once, as the block mounts: an entrance is decided when
      a block arrives, and a block already on screen never changes structure under its controls

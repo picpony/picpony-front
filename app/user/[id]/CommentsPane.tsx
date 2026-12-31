@@ -189,7 +189,10 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
           />
         </div>
       )}
-      <div className={cn('transition-opacity spring-default-effects', read.isLoading ? 'paging-dim' : 'opacity-100')}>
+      <div
+        inert={read.isLoading || undefined}
+        className={cn('transition-opacity spring-default-effects', read.isLoading ? 'paging-dim' : 'opacity-100')}
+      >
         {data.comments.map((comment, index) => (
           <MemoCommentRow key={`${comment.kind}-${comment.id}-${index}`} comment={comment} token={token} now={now} />
         ))}
@@ -201,7 +204,6 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
           onPageChange={turnPage}
           onPrefetchPage={(next) => userComments.prefetch({ id, page: next, token })}
           disabled={read.isLoading}
-          className="mt-8"
         />
       )}
     </div>

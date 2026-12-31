@@ -152,6 +152,9 @@ export default function HeroStageActive({ phase, snapshot, sessionId }: HeroStag
   const fixedAnchorRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const pullDismissEnabled = isStagePullDismissEnabled();
+  // The Stage arms before activation updates the sequence. Only the featured banner
+  // clears it; a step replay can lack a source key and still have both arrows.
+  const reserveStepSpace = !snapshot.sourceKey?.startsWith('featured:');
 
   useLayoutEffect(() => {
     if (sessionId === null) return;
@@ -189,6 +192,7 @@ export default function HeroStageActive({ phase, snapshot, sessionId }: HeroStag
         ref={overlayRef}
         data-image-detail-overlay
         data-image-hero-stage
+        data-image-hero-stage-steps={reserveStepSpace ? '' : undefined}
         data-image-hero-stage-state={phase}
         aria-hidden="true"
         className="pointer-events-auto absolute inset-0 z-hero-stage overflow-hidden"

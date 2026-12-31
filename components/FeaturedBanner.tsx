@@ -5,14 +5,13 @@ import Link from 'next/link';
 import { SKIP, useResource } from '@/lib/resource';
 import { featuredImage, useBrowsingFingerprint } from '@/lib/resources';
 import { MdPerson, MdVisibilityOff, MdBrokenImage } from '@/components/icons/shell';
-import { MdThumbUp, MdComment, MdRefresh } from '@/components/icons/common';
+import { MdThumbUp, MdComment } from '@/components/icons/common';
 import FadeInImage from '@/components/FadeInImage';
 import Badge from '@/components/Badge';
-import Button from '@/components/Button';
+import ErrorRetry from '@/components/ErrorRetry';
 import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
 import { useHeroLink } from '@/lib/useHero';
 import { ICON } from '@/lib/icons';
-import { useSession } from '@/lib/hooks';
 import { useMotionTier } from '@/lib/appearance';
 import { parseBrowsingFingerprint } from '@/lib/searchQuery';
 import { useMounted } from '@/lib/overlay';
@@ -58,7 +57,7 @@ const BANNER_HEIGHT = 'max(220px, min(42dvh, 460px))';
  */
 export function FeaturedBannerSkeleton({ paused = false }: { paused?: boolean }) {
   return (
-    <div data-sidebar-banner="" className="mb-6 sm:mb-8 overflow-hidden rounded-lg" aria-hidden="true">
+    <div data-sidebar-banner="" className="mb-region overflow-hidden rounded-lg" aria-hidden="true">
       <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
         <MediaLoadingPlaceholder size="md" paused={paused} className="rounded-lg" />
       </div>
@@ -96,8 +95,6 @@ export default function FeaturedBanner({
   const heroElementRef = useRef<HTMLDivElement>(null);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const { user, ready } = useSession();
-  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey ? user.derpiApiKey : undefined;
 
   /* **The server's settings for the hydrating render, the device's from then on** — the same
      hand-off the feed makes with its fingerprint, so the first key agrees with the seed's and
@@ -111,14 +108,8 @@ export default function FeaturedBanner({
   const device = useMemo(() => parseBrowsingFingerprint(fingerprint), [fingerprint]);
   const contentFilter = mounted ? device.contentFilter : (seed?.contentFilter ?? 'safe');
 
-  /* Before the session is known, only a seeded read may start — the anonymous one the server
-     already made. Without a seed the read waits for the session, so a signed-in visitor with a
-     key does not pay for an anonymous read first. */
-  const args = !enabled ? SKIP : ready ? { apiKey, contentFilter } : seed ? { apiKey: undefined, contentFilter } : SKIP;
-  const read = useResource(featuredImage, args, {
+  const read = useResource(featuredImage, enabled && (mounted || seed) ? { contentFilter } : SKIP, {
     initial: seed ? { key: seed.key, data: seed.data, generatedAt: seed.generatedAt } : undefined,
-    /* A keyed re-read keeps the anonymous picture up meanwhile; a filter change does not. */
-    keepPrevious: contentFilter,
   });
   const featured = read.data ?? null;
   const loading = read.data === undefined && !read.error;
@@ -266,7 +257,7 @@ export default function FeaturedBanner({
        corner morph is a no-op and the handoff is continuous. All layers are
        coincident, so they must move together — including the skeleton's two,
        or the placeholder stops matching what it replaces. */
-    <div data-sidebar-banner="" className="relative mb-6 sm:mb-8">
+    <div data-sidebar-banner="" className="relative mb-region">
       <Link
         {...heroLinkProps}
         ref={linkRef}
@@ -393,12 +384,12 @@ export default function FeaturedBanner({
           aria-hidden="true"
         >
           <div className={`${styles.caption} absolute inset-x-0 bottom-0`}>
-            <div data-sidebar-banner-content="" className="p-4 sm:p-6 md:p-8">
+            <div data-sidebar-banner-content="" className="p-6 compact:p-4 @[51.25rem]/page:p-8">
               <Badge
                 size="md"
                 data-featured-badge=""
                 colors="bg-primary text-on-primary"
-                className="mb-2 text-shadow-none sm:mb-3"
+                className="mb-3 text-shadow-none compact:mb-2"
                 icon={
                   <svg fill="currentColor" viewBox="0 0 20 20">
                     <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
@@ -410,34 +401,34 @@ export default function FeaturedBanner({
               {teaser && (
                 /* A plain-text pass over the description's markup (R4-054): the first readable
                    paragraph, spoilers dropped, cut at 150 characters. */
-                <p className="text-body-m text-on-media sm:text-body-l mb-2 line-clamp-1 max-w-2xl sm:mb-3 sm:line-clamp-2">
+                <p className="text-body-l text-on-media mb-3 line-clamp-2 max-w-2xl compact:text-body-m compact:mb-2 compact:line-clamp-1">
                   {teaser}
                 </p>
               )}
               {bannerTags.length > 0 && (
-                <div className="mb-2 flex max-w-2xl flex-nowrap items-center gap-1.5 overflow-hidden sm:mb-3">
+                <div className="mb-3 flex max-w-2xl items-center gap-1.5 compact:mb-2">
                   {bannerTags.map((tag, tagIndex) => (
                     <Badge
                       key={tag}
                       tone="media"
-                      className={cn('max-w-36 shrink-0 text-shadow-none', tagIndex >= 4 && 'max-sm:hidden')}
+                      className={cn('max-w-36 text-shadow-none', tagIndex >= 3 && 'compact:hidden')}
                     >
                       {tagName(tag) || tag}
                     </Badge>
                   ))}
-                  {(featured.tags?.length ?? 0) > 4 && (
-                    <span className="text-body-s text-on-media-variant shrink-0 px-2 py-0.5 tabular-nums sm:hidden">
-                      +{(featured.tags?.length ?? 0) - 4}
+                  {(featured.tags?.length ?? 0) > 3 && (
+                    <span className="text-body-s text-on-media-variant shrink-0 px-2 py-0.5 tabular-nums hidden compact:inline">
+                      +{(featured.tags?.length ?? 0) - 3}
                     </span>
                   )}
                   {(featured.tags?.length ?? 0) > 6 && (
-                    <span className="text-body-s text-on-media-variant hidden shrink-0 px-2 py-0.5 tabular-nums sm:inline">
+                    <span className="text-body-s text-on-media-variant shrink-0 px-2 py-0.5 tabular-nums compact:hidden">
                       +{(featured.tags?.length ?? 0) - 6}
                     </span>
                   )}
                 </div>
               )}
-              <div className="text-body-s text-on-media-variant sm:text-body-m flex items-center gap-3 tabular-nums sm:gap-4">
+              <div className="text-body-m text-on-media-variant flex items-center gap-4 tabular-nums compact:text-body-s compact:gap-3">
                 <div className="flex shrink-0 items-center gap-1">
                   <MdThumbUp size={ICON.dense} className="shrink-0" />
                   <span>{formatCount(featured.score ?? 0)}</span>
@@ -488,14 +479,16 @@ export default function FeaturedBanner({
  */
 function FeaturedFailure({ onRetry }: { onRetry: () => void }) {
   return (
-    <div data-sidebar-banner="" className="mb-6 sm:mb-8 overflow-hidden rounded-lg">
+    <div data-sidebar-banner="" className="mb-region overflow-hidden rounded-lg">
       <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface-container-high px-6 text-center text-on-surface-variant">
-          <MdBrokenImage size={ICON.large} aria-hidden="true" />
-          <p className="text-title-m text-on-surface">近日推荐加载失败</p>
-          <Button variant="tonal" icon={<MdRefresh />} onClick={onRetry}>
-            重试
-          </Button>
+        <div className="absolute inset-0 flex items-center bg-surface-container-high">
+          <ErrorRetry
+            size="inline"
+            title="近日推荐加载失败"
+            icon={<MdBrokenImage size={ICON.large} aria-hidden="true" />}
+            onRetry={onRetry}
+            entrance={false}
+          />
         </div>
       </div>
     </div>

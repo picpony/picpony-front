@@ -37,7 +37,6 @@ import {
   parseBrowsingFingerprint,
   parseSearchFilters,
   splitQueryTerms,
-  toggleQueryTerm,
   type SearchFilters,
 } from '@/lib/searchQuery';
 import {
@@ -53,7 +52,6 @@ import { scrollAppToElement } from '@/lib/scrollTo';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { readImageSearch, saveImageSearch } from './imageSearchStore';
 import ImageSearchResults from './ImageSearchResults';
-import QuickTags from './QuickTags';
 import { rememberSearch } from './searchHistory';
 import SearchField from './SearchField';
 import SearchResults, { type EmptyAdvice } from './SearchResults';
@@ -792,54 +790,59 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       <h1 className="sr-only">搜索图片</h1>
       {/* `2xl`, the form column: the page is `7xl` because what fills it is a grid of pictures,
           and the field, what its words became and the toolbar are a form inside that column. */}
-      <div className="mx-auto mb-6 max-w-2xl">
+      <div className="mx-auto mb-section max-w-2xl">
         <SearchField
           value={inputValue}
           onValueChange={setInputValue}
           onSubmit={runQuery}
           onRecentPick={runQuery}
           onImageSearch={openImageSearch}
+          resultKey={location.query || location.image ? viewKey : undefined}
           safeMode={settings.contentFilter === 'safe'}
           placeholder="搜索图片…"
           inputRef={inputRef}
-        />
-        {location.sharedBy && !location.image && (
-          <div className="mt-2">
-            <SharedByNotice
-              name={location.sharedBy}
-              onDismiss={() => {
-                writeHistory(hrefFor({ sharedBy: null }), 'replace');
-                inputRef.current?.focus({ preventScroll: true });
-              }}
-            />
-          </div>
-        )}
-        {semanticState && (
-          <div className="mt-2">
-            <SemanticLine
-              state={semanticState}
-              onSearchOriginal={() => refine({ literal: true, tags: null })}
-              onUseTags={() => refine({ literal: false, tags: null })}
-              onToggleTag={toggleTag}
-              onRetry={() => parse.refresh()}
-            />
-          </div>
-        )}
-        {location.query && !location.image && (
-          <div className="mt-4">
-            <SearchToolbar
-              sortBy={sortBy}
-              sortDir={sortDir}
-              defaultSort={prefs.defaultSort}
-              canRank={queryHasRanking(rankingText)}
-              onSort={(sort) => refine({ sort })}
-              onDirection={(direction) => refine({ direction })}
-              onResetSort={() => refine({ sort: prefs.defaultSort, direction: 'desc' })}
-              filters={filters}
-              onApplyFilters={applyFilters}
-            />
-          </div>
-        )}
+          renderToolbar={
+            location.query && !location.image
+              ? (shortcutButton) => (
+                  <SearchToolbar
+                    shortcutButton={shortcutButton}
+                    sortBy={sortBy}
+                    sortDir={sortDir}
+                    defaultSort={prefs.defaultSort}
+                    canRank={queryHasRanking(rankingText)}
+                    onSort={(sort) => refine({ sort })}
+                    onDirection={(direction) => refine({ direction })}
+                    onResetSort={() => refine({ sort: prefs.defaultSort, direction: 'desc' })}
+                    filters={filters}
+                    onApplyFilters={applyFilters}
+                  />
+                )
+              : undefined
+          }
+        >
+          {location.sharedBy && !location.image && (
+            <div className="mt-2">
+              <SharedByNotice
+                name={location.sharedBy}
+                onDismiss={() => {
+                  writeHistory(hrefFor({ sharedBy: null }), 'replace');
+                  inputRef.current?.focus({ preventScroll: true });
+                }}
+              />
+            </div>
+          )}
+          {semanticState && (
+            <div className="mt-2">
+              <SemanticLine
+                state={semanticState}
+                onSearchOriginal={() => refine({ literal: true, tags: null })}
+                onUseTags={() => refine({ literal: false, tags: null })}
+                onToggleTag={toggleTag}
+                onRetry={() => parse.refresh()}
+              />
+            </div>
+          )}
+        </SearchField>
       </div>
 
       {/* One tag searched: the dictionary's entry for it, full width above the feed. Keyed on
@@ -854,29 +857,22 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
             onClose={closeImageResults}
           />
         ) : !location.query ? (
-          <div className="mx-auto max-w-2xl">
-            <QuickTags
-              value={inputValue}
-              onToggle={(tag) => setInputValue((text) => toggleQueryTerm(text, tag))}
-              excluded={excluded}
-            />
-            {/* The Lottie rides in `StatusView`'s glyph slot, so the resting screen has the
-                geometry and entrance of every other empty list. */}
-            <EmptyState
-              size="pane"
-              icon={
-                <LottieIcon
-                  className="w-72 max-w-full sm:w-88"
-                  load={loadSearchArtwork}
-                  /* 3000×1553, the composition's own box. */
-                  aspect={3000 / 1553}
-                  fallback={<MdImageSearch size={ICON.display} />}
-                />
-              }
-              title="输入关键词搜索图片"
-              description={semanticHintActive ? '支持中英文标签或自然语言' : '支持中英文标签'}
-            />
-          </div>
+          /* The Lottie rides in `StatusView`'s glyph slot, so the resting screen has the
+             geometry and entrance of every other empty list. */
+          <EmptyState
+            size="page"
+            icon={
+              <LottieIcon
+                className="w-72 max-w-full sm:w-88"
+                load={loadSearchArtwork}
+                /* 3000×1553, the composition's own box. */
+                aspect={3000 / 1553}
+                fallback={<MdImageSearch size={ICON.display} />}
+              />
+            }
+            title="输入关键词搜索图片"
+            description={semanticHintActive ? '支持中英文标签或自然语言' : '支持中英文标签'}
+          />
         ) : (
           <SearchResults
             waiting={effectiveQuery === null || !sortKnown}

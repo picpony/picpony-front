@@ -62,9 +62,10 @@ export async function requestGalleryPause() {
   await requestBootstrap().promise;
   const state = sharedProtection;
   if (!state || !Number.isFinite(state.until)) return undefined;
-  const age = Date.now() - state.at;
+  const now = Date.now();
+  const age = now - state.at;
   if (age < 0 || age >= 5000) return undefined;
-  return state.until > state.at;
+  return state.until > now;
 }
 
 /** Public definitions shared by the layout policy and home feed. In-flight coalescing is

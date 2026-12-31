@@ -21,7 +21,7 @@ import { useResource } from '@/lib/resource';
 import { mascotConfig } from '@/lib/mascot/queries';
 import { computeFooterOverlap } from '@/lib/mascot/footerFloor';
 import { shapeHead, shapeLift, shapePath } from '@/lib/mascot/shapeModel';
-import { MOTION_SPEED_SCALE, entranceMotion, motionTier, scaledMs } from '@/lib/appearance';
+import { MOTION_SPEED_SCALE, entranceMotion, motionTier, scaledMs, useMotionTier } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
 import { TOUCH_PRESS_DELAY_MS, TOUCH_SLOP_PX } from '@/lib/ripple';
 import { SPRING_MS } from '@/lib/spring';
@@ -104,6 +104,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   const wide = useMediaQuery(MEDIA.md);
   const coarse = useMediaQuery(MEDIA.pointerCoarse);
   const collapsed = useStoredBoolean(MASCOT_KEYS.collapsed);
+  const ambientTier = useMotionTier('ambient');
   const src = config.data?.enabled ? config.data.image : '';
   const embeddedShape = config.data?.enabled ? config.data.shape : null;
 
@@ -175,6 +176,14 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   const peekY = -(PLATE_PX - artH * peek) / 2;
   const visible = active && ready;
   const open = bubbleOpen && shown && !collapsed;
+
+  // A hop already in flight owns its WAAPI transform independently of the CSS springs.
+  useLayoutEffect(() => {
+    if (ambientTier !== 'off') return;
+    clearTimeout(hopTimer.current);
+    for (const animation of reaction.current?.getAnimations() ?? []) animation.cancel();
+  }, [ambientTier]);
+
   /* An outline of another shape is another picture's (a stale answer, a rotated file): not used. */
   const outline =
     ready && art && embeddedShape && Math.abs(embeddedShape.w / embeddedShape.h - aspect) < 0.05 ? embeddedShape : null;

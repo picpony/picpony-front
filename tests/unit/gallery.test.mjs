@@ -261,14 +261,14 @@ test('a card’s width follows the container column thresholds beside the docked
   assert.equal(masonry.clampedCardAspect(1000, 100), masonry.MASONRY_MIN_RATIO);
 });
 
-test('a concealed or boxless grid releases its height and drops every leaver without waiting for fades', async () => {
+function gridFixture(useDeferredValue = (value) => value) {
   const harness = createReactHarness();
   const { default: Grid } = loadTsModule('components/MasonryGrid.tsx', {
     fallbackProxy: true,
     globals: { window: env.window, document: env.document },
     overrides: {
       ...harness.dependencies,
-      react: { ...harness.react, useDeferredValue: (value) => value, startTransition: (run) => run() },
+      react: { ...harness.react, useDeferredValue, startTransition: (run) => run() },
       '@/lib/appearance': { motionTier: () => 'standard' },
       '@/lib/appScroller': { getAppScroller: () => null },
       '@/lib/imageSequence': { createPagedSequence: () => null },
@@ -279,6 +279,27 @@ test('a concealed or boxless grid releases its height and drops every leaver wit
       '@/lib/utils': { cn: () => '' },
     },
   });
+  return { harness, Grid };
+}
+
+test('retained search cards are inert only while a different page is rendering', () => {
+  let retained;
+  const { harness, Grid } = gridFixture((next) => (retained ??= next));
+  const render = (page, id) => {
+    const tree = harness.render(() => Grid({ page, images: [{ id }], listKey: 'pony' }));
+    return findElement(tree, (node) => node.props?.['data-masonry-grid']).props;
+  };
+  assert.ok(!render(1, 17).inert);
+  assert.ok(!render(1, 17).inert, 'refreshing the current page must not steal focus');
+  const pending = render(2, 92);
+  assert.equal(pending.children[0].props['data-masonry-id'], 17);
+  assert.equal(pending.inert, true);
+  retained = undefined;
+  assert.ok(!render(2, 92).inert);
+});
+
+test('a concealed or boxless grid releases its height and drops every leaver without waiting for fades', async () => {
+  const { harness, Grid } = gridFixture();
   const flags = new Set(['data-tab-pane', 'data-tab-pane-active', 'data-tab-pane-done']);
   const grid = {
     parentElement: { hasAttribute: (name) => flags.has(name) },
@@ -352,12 +373,9 @@ test('the server’s seeds and the client’s resources build one key', () => {
     catalogue.homeFeed.keyOf({ page: 3, sort: 'score', fp: 'safe|-|d|-|' }),
     homeFeedKey(3, 'score', 'safe|-|d|-|'),
   );
-  assert.equal(catalogue.featuredImage.keyOf({ contentFilter: 'developer' }), featuredKey(undefined, 'developer'));
-  assert.notEqual(
-    catalogue.featuredImage.keyOf({ apiKey: 'k', contentFilter: 'safe' }),
-    featuredKey(undefined, 'safe'),
-    'a keyed read never lands on the anonymous seed',
-  );
+  assert.equal(catalogue.featuredImage.keyOf({ contentFilter: 'developer' }), featuredKey('developer'));
+  assert.equal(catalogue.featuredImage.keyOf({ contentFilter: 'safe' }), featuredKey('safe'));
+  assert.notEqual(featuredKey('safe'), featuredKey('developer'));
 });
 
 // --- decision 15 adapters --------------------------------------------------------------------
@@ -490,14 +508,14 @@ test('the featured seed is anonymous, keyed like the resource, and carries the d
     });
   });
   const plain = await feedServer.readFeatured('safe|-|d|-|');
-  assert.equal(plain.key, featuredKey(undefined, 'safe'));
+  assert.equal(plain.key, featuredKey('safe'));
   assert.equal(plain.data.id, 9);
   assert.equal(plain.hidden, false);
   const hiding = await feedServer.readFeatured('safe|-|d|-|guitar');
   assert.equal(hiding.hidden, true, 'the fingerprint’s hidden tags withhold it');
   assert.equal(reads.length, 1, 'one upstream read per content filter, shared');
   const developer = await feedServer.readFeatured('developer|-|d|-|');
-  assert.equal(developer.key, featuredKey(undefined, 'developer'));
+  assert.equal(developer.key, featuredKey('developer'));
   assert.equal(reads.at(-1).searchParams.get('filter_id'), '56027', 'developer mode reads through its own filter');
   const unknown = await feedServer.readFeatured('unmirrorable');
   assert.equal(unknown.hidden, true, 'a device whose hidden tags the server cannot see gets no picture from it');

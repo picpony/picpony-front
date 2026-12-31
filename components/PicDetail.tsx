@@ -55,7 +55,7 @@ import {
   subscribeImageDetail,
 } from '@/lib/detail';
 import { historyPreviewUrl, useDetailViewer } from '@/lib/detailAccess';
-import { downloadOriginal, startParallelOriginal, type ParallelOriginal } from '@/lib/download';
+import { downloadOriginal, startParallelOriginal, type OriginalRequest } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
 import { isAnimatedImage } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
@@ -90,7 +90,6 @@ import { isImeEvent } from '@/lib/ime';
 import { useMounted, useOverlayLayer } from '@/lib/overlay';
 import { translateSwitch } from '@/lib/resources';
 import { useSyncedSetting } from '@/lib/settingsSync';
-import { rememberTagGlossary } from '@/lib/tagTranslations';
 import { useImageTranslation } from '@/lib/translation';
 import type { DetailSeed, RestrictedDetail } from '@/lib/types/image';
 import { cn, runWhenIdle } from '@/lib/utils';
@@ -453,11 +452,12 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
-  const [downloads, setDownloads] = useState<{ id: number; transfer: ParallelOriginal | null }[]>([]);
+  const [downloads, setDownloads] = useState<{ id: number; request: OriginalRequest | null }[]>([]);
   const downloading = downloads.find((item) => item.id === imageId);
-  const [lightbox, setLightbox] = useState<'single' | 'slideshow' | ParallelOriginal | null>(null);
+  const [lightbox, setLightbox] = useState<'single' | 'slideshow' | OriginalRequest | null>(null);
   if (!image && lightbox !== null) setLightbox(null);
-  const transfer = typeof lightbox === 'object' ? lightbox : null;
+  const opened = typeof lightbox === 'object' ? lightbox : null;
+  const transfer = opened && 'forSave' in opened ? opened : null;
   useEffect(() => () => transfer?.release(), [transfer]);
   const isLightboxOpen = lightbox !== null;
   const [actionsLayered, setActionsLayered] = useState(false);
@@ -588,12 +588,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       uploader: record.uploader || '匿名用户',
     }).catch(() => {});
   }, [record, session.token]);
-
-  /* Reuse the direct page's glossary names and categories on the next picture. */
-  const seedGlossary = pageSeed?.glossary ?? null;
-  useEffect(() => {
-    if (seedGlossary) rememberTagGlossary(seedGlossary);
-  }, [seedGlossary]);
 
   // ---- The record, and the body under the picture ----
   /* The read starts (or joins the one a hover started) on the first render; a failure lands in
@@ -997,45 +991,50 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const detailVideoSize = useDetailVideoSize();
   const preferWebm = !mounted || supportsWebmVideo();
   const facts = image ? mediaFacts(image, { preferWebm, detailSize, detailVideoSize }) : null;
+  const routeFinal = (src: string) => (facts?.smallSource ? src : mediaUrl(src));
+  // A medium or large alias is already the original. Reuse its host and native cache mode for Save too.
+  const sameFile = facts && !facts.isVideo && facts.fullSrc === facts.imageSrc;
   /* The service keys its cache on the original's canonical URL. */
   const translationSource = facts && !facts.isVideo && image?.view_url ? image.view_url : null;
   const translationEnabled = useSyncExternalStore(subscribeTranslateSwitch, readTranslateSwitch, serverTranslateSwitch);
   const translateOff = translationEnabled === false;
-  const [checkingSwitchId, setCheckingSwitchId] = useState<number | null>(null);
+  const [switchCheck, setSwitchCheck] = useState<{ imageId: number; source: string; start: () => void } | null>(null);
+  if (switchCheck && (switchCheck.imageId !== imageId || switchCheck.source !== translationSource))
+    setSwitchCheck(null);
   const imageTranslation = useImageTranslation(translateOff ? null : translationSource, {
     onFinished: () => showToast('翻译完成，已显示译图', 'success'),
     onBroken: () => showToast('译图暂时无法显示，已恢复原图', 'error'),
   });
   const translationBusy =
-    checkingSwitchId === imageId ||
+    switchCheck !== null ||
     imageTranslation.phase === 'requesting' ||
-    imageTranslation.phase === 'queued' ||
     imageTranslation.phase === 'translating' ||
     imageTranslation.phase === 'loading';
-  /* The site switch is read on the first press, not on every picture: an administrator's switch
-     is not worth a request per visit, and a press that finds it off hides the control. */
-  const handleTranslate = () => {
-    if (imageTranslation.phase !== 'idle') {
-      imageTranslation.toggle();
-      return;
-    }
-    const targetId = imageId;
-    const start = imageTranslation.toggle;
-    setCheckingSwitchId(targetId);
-    translateSwitch.read({}).then(
+  // The setting read is shared; the intent to start a job belongs to this visit to this picture only.
+  useLayoutEffect(() => {
+    if (!switchCheck) return;
+    let current = true;
+    void translateSwitch.read({}).then(
       (enabled) => {
-        setCheckingSwitchId((current) => (current === targetId ? null : current));
-        if (!enabled) {
-          showToast('图片翻译暂未开放', 'info');
-          return;
-        }
-        start();
+        if (!current) return;
+        setSwitchCheck(null);
+        if (enabled) switchCheck.start();
+        else showToast('图片翻译暂未开放', 'info');
       },
       (error: unknown) => {
-        setCheckingSwitchId((current) => (current === targetId ? null : current));
+        if (!current) return;
+        setSwitchCheck(null);
         showToast(apiErrorMessage(error, '图片翻译暂时不可用'), 'error');
       },
     );
+    return () => {
+      current = false;
+    };
+  }, [switchCheck]);
+  const handleTranslate = () => {
+    if (!translationSource || translationBusy) return;
+    if (imageTranslation.phase !== 'idle') imageTranslation.toggle();
+    else setSwitchCheck({ imageId, source: translationSource, start: imageTranslation.toggle });
   };
 
   // ---- Download (shared by DetailActionsBar and PicLightbox) ----
@@ -1053,13 +1052,14 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       return;
     }
     // Save can precede zoom, or vice versa. Keep only the in-flight jobs for this detail.
-    const job = {
-      id: image.id,
-      transfer: transfer?.raw === source.url ? transfer : startParallelOriginal(source.url, source),
-    };
+    const current = opened?.raw === source.url ? opened : null;
+    const request =
+      current ??
+      (sameFile ? { raw: source.url, nativeUrl: routeFinal(source.url) } : startParallelOriginal(source.url, source));
+    const job = { id: image.id, request };
     const done = () => setDownloads((current) => current.filter((item) => item !== job));
     setDownloads((current) => [...current, job]);
-    void downloadOriginal(source, undefined, job.transfer).then(
+    void downloadOriginal(source, undefined, request).then(
       () => {
         done();
         // The browser has received the save request, not a file-system completion signal.
@@ -1070,6 +1070,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
         showToast('原图下载失败', 'error', {
           action: {
             label: '在新标签页打开',
+            viewerSafe: true,
             /* Open the canonical original URL directly in a new tab on a fresh gesture. */
             onClick: () => window.open(source.url, '_blank', 'noopener,noreferrer'),
           },
@@ -1292,23 +1293,25 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const heroVideoPreviewSrc = heroSeed?.previewSrc || undefined;
   const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
   const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
-  const routeFinal = (src: string) => (facts.smallSource ? src : mediaUrl(src));
-  // Small files may alias medium, large and full. Compare canonical URLs before routing.
-  const sameFile = facts.fullSrc === facts.imageSrc;
-  const original =
-    !facts.isVideo && !imageTranslation.shown && facts.fullSrc
-      ? sameFile
-        ? routeFinal(facts.imageSrc)
-        : mediaUrl(facts.fullSrc)
-      : '';
+  const nativeUrl =
+    opened && 'nativeUrl' in opened && opened.raw === facts.fullSrc && !imageTranslation.shown
+      ? opened.nativeUrl
+      : undefined;
   const handleOpenLightbox = () => {
     if (!isImageHeroPublicationQuiet()) return;
     warmLightbox();
+    if (facts.isVideo || imageTranslation.shown || !facts.fullSrc) {
+      setLightbox('single');
+      return;
+    }
+    // Decide once per open. A preference change in another tab must not restart a live image.
+    const raw = facts.fullSrc;
+    const canShare = !sameFile && !isAnimatedImage(image);
+    const existing = downloading?.request;
+    const shared = canShare && existing?.raw === raw ? existing : null;
     const parallel =
-      original && !sameFile && !isAnimatedImage(image)
-        ? (downloading?.transfer ?? startParallelOriginal(facts.fullSrc, image))
-        : null;
-    setLightbox(parallel ?? 'single');
+      shared ?? (canShare && typeof ImageDecoder === 'function' ? startParallelOriginal(raw, image) : null);
+    setLightbox(parallel ?? { raw, nativeUrl: sameFile ? routeFinal(raw) : mediaUrl(raw) });
   };
   const canTranslate = Boolean(translationSource) && !translateOff;
   const activeTargetCommentId = imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null;
@@ -1464,7 +1467,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                     offline={offline}
                     deferredBodyReady={deferredBodyReady}
                     presentation={presentation}
-                    seedGlossary={seedGlossary}
+                    seedGlossary={pageSeed?.id === imageId ? pageSeed.glossary : null}
                     scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
                     targetCommentId={activeTargetCommentId}
                     isStepping={isStepping}
@@ -1482,12 +1485,12 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
         </div>
       </div>
       {/* Start the exact <img> request in parallel with the lazy viewer, only after a confirmed open. */}
-      {lightbox === 'single' && original && <link rel="preload" as="image" href={original} fetchPriority="high" />}
+      {nativeUrl && <link rel="preload" as="image" href={nativeUrl} fetchPriority="high" />}
       {isLightboxOpen && (
         <DetailLightbox
           image={image}
           checkAccess={viewer.check}
-          originalSrc={original || undefined}
+          originalSrc={nativeUrl}
           transfer={transfer?.raw === facts.fullSrc ? transfer : null}
           translated={imageTranslation.shown ? imageTranslation.url : null}
           slideshow={lightbox === 'slideshow'}

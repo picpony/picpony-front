@@ -6,7 +6,7 @@ This standard applies to technical documentation and documentation references in
 
 Write technical headings, prose, captions, diagram labels and examples in English. Chinese is reserved for PicPony-specific names and exact literals in the [UI copy contract](design/typography-and-copy.md#copy). Describe ordinary controls, states and operations in English.
 
-- Keep identifiers, protocol fields and filenames exactly as implemented.
+- Keep identifiers, protocol fields and filenames exactly as implemented. Name new variables in examples by purpose, not by deployment region or hostname.
 - Put literal UI strings in code spans; do not use them as explanatory prose.
 - Product screenshots retain the site's actual interface language.
 - Use one term for one concept. Name the component, resource or setting instead of inventing a synonym.
@@ -17,7 +17,7 @@ Write technical headings, prose, captions, diagram labels and examples in Englis
 
 | Location | Responsibility |
 | --- | --- |
-| [Project README](../README.md) | Product overview, setup, configuration and deployment |
+| [Project README](../README.md) | Product overview, setup, configuration and standalone packaging |
 | [AGENTS.md](../AGENTS.md) | Global constraints, required checks and topic routing |
 | [CLAUDE.md](../CLAUDE.md) | Import AGENTS.md without duplicating its rules |
 | [Documentation index](README.md) | Current topic navigation |
@@ -27,6 +27,8 @@ Write technical headings, prose, captions, diagram labels and examples in Englis
 Define each rule fully in one owning document. Elsewhere, link to it with only the context the reader needs. Update the index when adding a topic and AGENTS.md when it changes required reading.
 
 ## Content
+
+The README and other open-source documentation must not include instructions for deploying individual request lines or operating a specific site. Keep relay and Worker setup, DNS and proxy rules, certificate renewal, secret provisioning and traffic cutovers in private runbooks outside the repository. Document general setup, routing behaviour, fallback rules and security boundaries here.
 
 - State the rule or action first. Add a reason only when it prevents a likely mistake.
 - Document current behaviour and supported inputs. Remove obsolete APIs, investigation diaries, redundant warnings and superseded measurements.

@@ -350,7 +350,11 @@ function PagedImages<T>({
         </div>
       )}
       {notice?.(data)}
-      <div ref={setRows} className={`transition-opacity spring-default-effects ${busy ? 'paging-dim' : 'opacity-100'}`}>
+      <div
+        ref={setRows}
+        inert={busy || undefined}
+        className={`transition-opacity spring-default-effects ${busy ? 'paging-dim' : 'opacity-100'}`}
+      >
         {/* No entrance of its own: both lists live in swapping panes (全部 / 本站讨论), and a grid
             that mounts while its pane slides in — 本站讨论 warmed on intent does — would cascade
             its cards on a second clock under the pane's own. */}
@@ -369,7 +373,7 @@ function PagedImages<T>({
            navigation in a gallery stops being the one with no head start. Never
            speculatively — see `Pagination`. */
         onPrefetchPage={onPrefetchPage}
-        disabled={read.isLoading}
+        disabled={busy}
       />
       <FailedTurnHold failed={failedTurn} rows={rows} failure={failureRef} />
     </div>
@@ -867,7 +871,14 @@ function GalleryPane({
         }}
       >
         {/* M3 secondary tabs: two views of the same destination, under its header. */}
-        <Tabs tabs={VIEW_TABS} value={view} onChange={selectView} label="图库视图" className="mb-4 sm:mb-6" />
+        <Tabs
+          activation="manual"
+          tabs={VIEW_TABS}
+          value={view}
+          onChange={selectView}
+          label="图库视图"
+          className="mb-section"
+        />
       </div>
       <TabPanes value={view} lean>
         <TabPane value="home-feed">
@@ -975,7 +986,7 @@ export function HomeGallerySkeleton() {
   return (
     <div className="max-w-7xl mx-auto">
       {hasFeatured(view, searchPage(params.get('page'))) && <FeaturedBannerSkeleton />}
-      <div className="mb-4 flex h-12 items-center border-b border-outline-variant sm:mb-6" aria-hidden="true">
+      <div className="mb-section flex h-12 items-center border-b border-outline-variant" aria-hidden="true">
         {VIEW_TABS.map(({ value, label }) => (
           <span key={value} className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">
             {label}

@@ -114,7 +114,7 @@ async function media(req: IncomingMessage, quota: Quota, signal: AbortSignal) {
 }
 
 /** One private HTTP listener behind the HTTPS ingress. No media buffering on disk. */
-export function createTaiwanRelay(quota: Quota, token: string) {
+export function createRemoteMediaRelay(quota: Quota, token: string) {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid traffic control token');
   const expected = Buffer.from(`Bearer ${token}`);
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 15_000 }, async (req, res) => {

@@ -1,29 +1,66 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Modal from '@/components/Modal';
 import Button from '@/components/Button';
 import ProgressBar from '@/components/ProgressBar';
 import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { COMPONENT_SPRING_MS } from '@/lib/spring';
-import type { ProgressState } from './progressState';
+import { completeProgress, type ProgressState } from './progressState';
 
-export { completeProgress, runSummary, type ProgressState } from './progressState';
+export { runSummary, type ProgressState } from './progressState';
 
-/**
- * A run that went to its end shows its end. The last step's `done` and the run's close used to
- * arrive in one render, so the meter never drew its last step and left from wherever it was, and
- * a run whose steps were all skipped never moved at all (M1-007). The caller fills the meter
- * (`completeProgress`), waits this long, and only then closes.
- *
- * The meter's fill runs on `PROGRESS_SPRING` (ζ1 k50, ~1.2s — Compose's `ProgressAnimationSpec`);
- * waiting a slow-effects fade instead closed the dialog with the bar at ~60–80%. A wall-clock wait for it takes the slowest
- * speed through `MOTION_SPEED_SCALE.slow` (docs/motion-system.md#animation-watchdogs).
- * The off tier has no animated fill to wait for.
- */
-export function progressLanding(): Promise<void> {
-  if (motionTier('overlay') === 'off') return Promise.resolve();
-  return new Promise((resolve) => window.setTimeout(resolve, COMPONENT_SPRING_MS.progress * MOTION_SPEED_SCALE.slow));
+/** One synchronous lock for both the work and its final frame. Only the work is stoppable. */
+export function useProgressRun() {
+  const [progress, setProgress] = useState<ProgressState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = useRef<AbortController | null>(null);
+  const landing = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      run.current?.abort();
+      landing.current?.();
+    },
+    [],
+  );
+
+  const begin = (title: string, detail: string, total: number, show = true) => {
+    if (run.current) return null;
+    const controller = new AbortController();
+    run.current = controller;
+    setBusy(true);
+    if (show) setProgress({ title, detail, done: 0, total });
+    return controller;
+  };
+  const step = (done: number, total: number) =>
+    setProgress((current) => (current ? { ...current, done, total } : current));
+  const stop = () => {
+    if (!run.current || run.current.signal.aborted || landing.current) return;
+    run.current.abort();
+    setProgress((current) => (current ? { ...current, stopping: true } : current));
+  };
+  const end = async (controller: AbortController, summary: string | null) => {
+    if (run.current !== controller) return;
+    if (summary !== null && !controller.signal.aborted) {
+      await new Promise<void>((resolve) => {
+        const landed = () => {
+          if (landing.current !== landed) return;
+          clearTimeout(watchdog);
+          resolve();
+        };
+        // Bound a stalled or missing meter, not the normal reading time.
+        const watchdog = setTimeout(landed, COMPONENT_SPRING_MS.progress * MOTION_SPEED_SCALE.slow);
+        landing.current = landed;
+        setProgress(completeProgress(summary, landed));
+      });
+      landing.current = null;
+    }
+    run.current = null;
+    setBusy(false);
+    setProgress(null);
+  };
+  return { progress, busy, run, begin, step, stop, end };
 }
 
 /**
@@ -36,10 +73,29 @@ export function progressLanding(): Promise<void> {
  */
 export function ProgressBody({ state }: { state: ProgressState }) {
   const percent = state.total > 0 ? (state.done / state.total) * 100 : 0;
+  const body = useRef<HTMLDivElement>(null);
+  const { onLanded } = state;
+  // Read after the final value commits: a skipped batch, an already full meter or disabled
+  // feedback has no transition. Overlay motion only controls the enclosing dialog.
+  useLayoutEffect(() => {
+    if (!onLanded) return;
+    // The sole button was replaced by a non-interactive status. Do not leave focus on body.
+    if (document.activeElement === document.body) {
+      body.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+    }
+    const fill = body.current?.querySelector('[data-progress-fill]');
+    const transition =
+      motionTier('feedback') !== 'off' &&
+      fill
+        ?.getAnimations()
+        .find((animation) => 'transitionProperty' in animation && animation.transitionProperty === 'transform');
+    if (transition) void transition.finished.then(onLanded, onLanded);
+    else onLanded();
+  }, [onLanded]);
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={body} className="flex flex-col gap-3">
       <ProgressBar value={percent} label={state.title} />
-      {state.summary ? (
+      {state.summary !== undefined ? (
         <p key="summary" className="text-body-m text-on-surface-variant tabular-nums">
           {state.summary}
         </p>
@@ -67,6 +123,9 @@ export function StopButton({
   className?: string;
   autoFocus?: boolean;
 }) {
+  if (state.summary !== undefined) {
+    return <span className="inline-flex h-10 items-center px-4 text-label-l text-on-surface-variant">处理完毕</span>;
+  }
   return (
     <Button
       variant="text"

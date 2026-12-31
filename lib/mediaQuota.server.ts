@@ -8,12 +8,12 @@ import {
   type MediaControl,
   type MediaControlPatch,
 } from '@/lib/mediaControl';
-import { isMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
+import { isMediaMethod, REMOTE_RELAY_METHOD, type MediaMethod } from '@/lib/mediaRoute';
 
 /** Shanghai calendar month, decimal GB. Charge reservations before moving bytes;
  * a cancelled request cannot give back bytes that may already have crossed the wire. */
 export const MEDIA_MONTHLY_BYTES = 100_000_000_000;
-export const TAIWAN_MONTHLY_BYTES = 300_000_000_000;
+export const REMOTE_RELAY_MONTHLY_BYTES = 300_000_000_000;
 const SHANGHAI_OFFSET = 8 * 60 * 60 * 1000;
 const LEDGER = 'media-usage.sqlite';
 
@@ -124,7 +124,7 @@ export function createMediaQuota(
           THEN 'taiwan' ELSE method END AS method
       FROM media_usage WHERE id = 1
     `);
-    const pinTaiwan = db.prepare('INSERT OR REPLACE INTO media_taiwan_pin(id, version) VALUES (1, ?)');
+    const pinRemoteRelay = db.prepare('INSERT OR REPLACE INTO media_taiwan_pin(id, version) VALUES (1, ?)');
     const rotate = db.prepare('UPDATE media_usage SET until_ms = ?, used = 0 WHERE id = 1 AND until_ms < ?');
     const save = db.prepare(`
       UPDATE media_usage SET used = ?, limit_bytes = ?, method = ?, version = version + 1 WHERE id = 1
@@ -162,8 +162,8 @@ export function createMediaQuota(
           const used = usage ? row.usedBytes - usage.from + usage.to : row.usedBytes;
           if ((usage && usage.from > row.usedBytes) || !validMediaBytes(used))
             throw new RangeError('Invalid media usage');
-          save.run(used, limitBytes ?? row.limitBytes, method === 'taiwan' ? null : method);
-          if (method === 'taiwan') pinTaiwan.run(version + 1);
+          save.run(used, limitBytes ?? row.limitBytes, method === REMOTE_RELAY_METHOD ? null : method);
+          if (method === REMOTE_RELAY_METHOD) pinRemoteRelay.run(version + 1);
           return read();
         });
       },

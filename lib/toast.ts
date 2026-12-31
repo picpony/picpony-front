@@ -9,6 +9,8 @@ export type ToastType = 'success' | 'error' | 'info' | 'warning';
 export interface ToastAction {
   label: string;
   onClick: () => void;
+  /** May run inside the fullscreen viewer without opening UI underneath it. */
+  viewerSafe?: boolean;
 }
 
 export interface ToastOptions {

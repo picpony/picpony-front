@@ -65,6 +65,7 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
           <Button
             size="xs"
             variant="danger-text"
+            loading={mutation.busyRow === row.badge_name}
             disabled={mutation.busy || mutation.uncertain}
             onClick={() =>
               confirmThen(
@@ -75,6 +76,7 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
                     () => api.deleteBadgeDescription(token, row.badge_name),
                     () => showToast('已删除徽章简介', 'success'),
                     committed,
+                    row.badge_name,
                   ),
                 { tone: 'danger' },
               )
@@ -152,7 +154,12 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
         />
         <MutationResult mutation={mutation} />
         <FormActions>
-          <Button type="submit" variant="filled" loading={mutation.busy} disabled={mutation.uncertain}>
+          <Button
+            type="submit"
+            variant="filled"
+            loading={mutation.busy && mutation.busyRow === undefined}
+            disabled={mutation.uncertain || mutation.busy}
+          >
             保存简介
           </Button>
         </FormActions>

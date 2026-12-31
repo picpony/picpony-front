@@ -368,7 +368,8 @@ def create_context(
     context_kwargs = {
         'viewport': {'width': width, 'height': height},
         'color_scheme': scheme,
-        'is_mobile': mobile,
+        # Firefox supports a narrow touch viewport, but rejects mobile viewport emulation.
+        'is_mobile': mobile and browser.browser_type.name != 'firefox',
         'has_touch': touch,
         'service_workers': service_workers,
     }
@@ -431,9 +432,6 @@ def run_axe_audit(page, *, active_pane_overflow=False, nested_scope='document'):
         """async ({activePaneOverflow, nestedScope}) => {
           const result = await axe.run(document, {
             runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']},
-            // Palette exceptions: docs/design/colour.md#known-contrast-exceptions.
-            // The generator checks its role matrix; browser suites check the other WCAG contracts.
-            rules: {'color-contrast': {enabled: false}},
           });
           const main = document.querySelector('main');
           const scroller = document.querySelector('[data-app-scroller]') || document.querySelector('main.app-scroller');

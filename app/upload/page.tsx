@@ -9,7 +9,6 @@ import Collapse from '@/components/Collapse';
 import { useConfirm } from '@/components/ConfirmDialog';
 import DropZone from '@/components/DropZone';
 import EmptyState from '@/components/EmptyState';
-import FollowHeight from '@/components/FollowHeight';
 import IconButton from '@/components/IconButton';
 import { Input, Textarea } from '@/components/Input';
 import PageHeader from '@/components/PageHeader';
@@ -31,6 +30,7 @@ import {
 } from '@/lib/api/upload';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
+import { apiKeyPrompt, derpiCredential } from '@/lib/derpiCredential';
 import { readToken, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { scrollAppToTop } from '@/lib/scrollTo';
@@ -38,7 +38,6 @@ import { UPLOAD_MAX_TAG_INPUT, uploadDescriptionProblem, uploadSourceUrl, upload
 import { cn } from '@/lib/utils';
 import SizeSwap from './SizeSwap';
 import UploadAutoTags from './UploadAutoTags';
-import UploadQuickTags from './UploadQuickTags';
 import {
   attachUploadScreen,
   cancelUpload,
@@ -94,11 +93,7 @@ function fileProblem(file: File): string | null {
   return null;
 }
 
-/**
- * A source, when there is one, is a whole web address — what Derpibooru stores — and one the
- * submit hop forwards: the same check (`uploadSourceUrl`), so the form never accepts an address
- * the hop then refuses as 「来源链接无效」 (review P4-F2: one with a user name in it, or a long one).
- */
+/** A source is optional; when supplied it must be a complete web URL without credentials. */
 function sourceProblem(value: string): string | null {
   const text = value.trim();
   if (!text || uploadSourceUrl(text)) return null;
@@ -344,8 +339,8 @@ function ProgressRow({ job, onCancel }: { job: UploadJob; onCancel: () => void }
 }
 
 /**
- * 发布图片 — the original front end's flow, ported (R7-023): the file is staged on PicPony with
- * its progress shown, then handed to Derpibooru by URL through the relay. Everything the form
+ * 发布图片 — the file is staged on PicPony with its progress shown, then published by URL
+ * through the confirmed Derpibooru account on the server. Everything the form
  * asks is said on the field it belongs to; the four content ratings are one required choice;
  * three tags are the floor, the rating counted, as the original page warned.
  *
@@ -370,8 +365,11 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
   const router = useRouter();
   const { confirm, confirmDialog } = useConfirm();
   const { draft, job } = useUpload(token);
-  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey.trim() ? user.derpiApiKey.trim() : null;
-  const username = typeof user?.username === 'string' ? user.username : undefined;
+  const credential = derpiCredential(user);
+  const prompt = apiKeyPrompt(
+    user?.upstream_credential_status,
+    '发布作品需绑定 Derpibooru API Key，作品将通过对应账号发布',
+  );
 
   const [errors, setErrors] = useState<Errors>({});
   const [seenOutcome, setSeenOutcome] = useState<UploadOutcome | null>(null);
@@ -559,14 +557,8 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
     else edit({ tags: list }, ['tags']);
   };
 
-  const toggleTag = (tag: string, category: string) => {
-    picked.remember(tag, category);
-    if (draft.tags.includes(tag)) edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags']);
-    else addTags([tag]);
-  };
-
   const submit = async () => {
-    if (!token || !apiKey || busy || landing || tagging) return;
+    if (!token || !credential || credential.token !== token || busy || landing || tagging) return;
     const found = validate(draft);
     setErrors(found);
     if (found.file) {
@@ -603,9 +595,7 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
     if (readToken() !== token) return;
     const tagInput = uploadTagInput(draft.rating, draft.tags);
     void startUpload({
-      owner: token,
-      apiKey,
-      username,
+      credential,
       tagInput,
       navigate: (href) => router.push(href, { scroll: false }),
     });
@@ -614,16 +604,15 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
   const header = <PageHeader title="发布图片" />;
 
   let body;
-  if (!ready) {
+  if (!ready || (token && !credential && !prompt)) {
     body = <UploadSkeleton />;
   } else if (!token) {
     body = <SignInRequired description="登录后即可发布作品到 Derpibooru" />;
-  } else if (!apiKey) {
+  } else if (prompt) {
     body = (
       <EmptyState
         icon={<MdKey size={ICON.display} />}
-        title="需要绑定 API Key"
-        description="发布作品需绑定 Derpibooru API Key，作品将通过对应账号发布"
+        {...prompt}
         action={
           <ButtonLink href={settingsHref('account')} variant="filled" icon={<MdSettings />}>
             前往设置
@@ -766,18 +755,16 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
               error={errors.tags}
               helper={`至少 ${MIN_UPLOAD_TAGS} 个标签（含分级）；支持中文名称搜索，多个标签用逗号分隔`}
             />
-            <FollowHeight watch={formDraft.tags.length}>
-              <TagWell
-                level={2}
-                title="已添加的标签"
-                tags={formDraft.tags}
-                categories={picked.categories}
-                onRemove={(tag) => edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags'])}
-                empty="暂无标签"
-                disabled={showBusy}
-              />
-            </FollowHeight>
-            <UploadQuickTags chosen={chosen} onToggle={toggleTag} disabled={showBusy} />
+            <TagWell
+              level={2}
+              title="已添加的标签"
+              tags={formDraft.tags}
+              categories={picked.categories}
+              onRemove={(tag) => edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags'])}
+              fallbackFocus={() => tagField.current?.focus()}
+              empty="暂无标签"
+              disabled={showBusy}
+            />
           </div>
 
           <Input

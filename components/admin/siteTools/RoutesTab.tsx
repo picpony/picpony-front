@@ -61,7 +61,7 @@ function BackupFields(editor: EditorFields) {
           <SettingsFields fields={KEY_FIELD} {...editor} />
         </div>
       ) : (
-        <AdminNote>API Key 透传仅在「第三方线路」模式下可设置。其他基础线路不向第三方传递密钥。</AdminNote>
+        <AdminNote>仅选择第三方线路时，才可允许旧版客户端转发自行提供的 API Key。</AdminNote>
       )}
     </div>
   );
@@ -86,9 +86,10 @@ function RoutesTab({ token }: AdminPanelProps) {
   const keySettings = data && (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-container-low p-4">
       <div className="min-w-0 flex-1 space-y-1">
-        <div className="text-title-s">第三方 API Key 透传 · {forwards ? '已开启' : '已关闭'}</div>
+        <div className="text-title-s">旧版客户端 API Key 透传 · {forwards ? '已开启' : '已关闭'}</div>
         <p className="text-body-s text-on-surface-variant wrap-anywhere">
-          {forwards ? '当前接收方：' + (data.currentUrl || '等待分配') : '仅基础线路可配置，公开线路池不传密钥。'}
+          {forwards ? `当前第三方地址：${data.currentUrl || '等待分配'}。` : ''}
+          仅适用于旧版客户端自行提供的密钥。本站绑定的 API Key 不会发给第三方。
         </p>
       </div>
       <Button
@@ -111,7 +112,8 @@ function RoutesTab({ token }: AdminPanelProps) {
         isLoading={routes.refreshing}
         refreshLabel="刷新用量"
       />
-      <SchedulerPanel token={token} keySettings={keySettings} />
+      {keySettings}
+      <SchedulerPanel token={token} />
       <ReadState
         title="全站线路加载失败"
         loading={routes.loading}
@@ -125,7 +127,7 @@ function RoutesTab({ token }: AdminPanelProps) {
               tabIndex={-1}
               className="space-y-3 rounded-lg focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
             >
-              <SectionHeading as="h3">基础线路与 API Key 透传</SectionHeading>
+              <SectionHeading as="h3">基础线路与媒体加速</SectionHeading>
               <ConfigEditor
                 key={`${data.revision}:${data.media?.version}:${data.media?.untilMs}`}
                 title="线路设置"
@@ -162,11 +164,11 @@ function RoutesTab({ token }: AdminPanelProps) {
                 }}
                 refresh={applied}
                 confirmation={(v) =>
-                  `图库 API：${POLICY_LABELS[String(v.policy)]}。` +
+                  `确定要保存全站线路设置吗？图库 API：${POLICY_LABELS[String(v.policy)]}。` +
+                  (data.previousPolicy ? '手动保存将取消本轮自动切回。' : '') +
                   describeMedia(v, data.media) +
                   (v.policy === 'third_party' && v.third_party_pass_api_key
-                    ? '允许向第三方透传用户的 API Key。请确认候选地址均可信：' +
-                      String(routePayload(v).third_party_urls).split('\n').join('、')
+                    ? `仅允许旧版客户端将自行提供的 API Key 发往首选地址 ${String(routePayload(v).third_party_urls).split('\n')[0]}。自动换站后将关闭透传，不影响本站绑定的密钥。`
                     : '')
                 }
               >
@@ -174,7 +176,7 @@ function RoutesTab({ token }: AdminPanelProps) {
                   <AdminNote>
                     {data.currentUrl ? `当前使用的第三方地址：${data.currentUrl}。` : ''}
                     {data.previousPolicy
-                      ? `原站恢复后将切回「${POLICY_LABELS[data.previousPolicy] ?? data.previousPolicy}」。`
+                      ? `Derpibooru 恢复后将切回「${POLICY_LABELS[data.previousPolicy] ?? data.previousPolicy}」。手动保存将取消本轮自动切回。`
                       : ''}
                   </AdminNote>
                 )}

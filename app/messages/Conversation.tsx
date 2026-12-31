@@ -225,6 +225,8 @@ export default function Conversation({
      popover off its button. */
   const docked = layout === 'screen' && !wide;
   const [emojiOpen, setEmojiOpen] = useState(false);
+  // An exiting conversation is inert, but its popover portal and Back entry are siblings.
+  if (!active && emojiOpen) setEmojiOpen(false);
   const emojiButtonRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<EmojiPickerHandle>(null);
   const panelId = useId();
@@ -305,7 +307,7 @@ export default function Conversation({
         isOwn={isOwn}
         me={me}
         contact={{ name: contact.username, avatar: contact.avatar }}
-        loading={first.data === undefined && first.error === undefined}
+        loading={thread.source === undefined && first.error === undefined}
         error={first.data === undefined ? first.error : undefined}
         onRetry={first.refresh}
         older={{

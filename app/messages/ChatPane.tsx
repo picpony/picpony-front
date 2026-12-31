@@ -7,9 +7,14 @@ import { MdOutlineChatBubbleOutline } from '@/components/icons/messages';
 import EmptyState from '@/components/EmptyState';
 import { showToast } from '@/components/Toast';
 import { apiErrorMessage, isNotFound } from '@/lib/api/errors';
+import { getAppScroller } from '@/lib/appScroller';
+import { motionTier } from '@/lib/appearance';
 import { useEscapeBack } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
-import { OverlayLayerContext, useMounted, useOverlayLayer } from '@/lib/overlay';
+import { TRAVEL_PX } from '@/lib/motionTokens';
+import { OverlayLayerContext, useExitAnimation, useMounted, useOverlayLayer } from '@/lib/overlay';
+import { SPRING_MS } from '@/lib/spring';
+import { surfaceArrival, surfaceDeparture } from '@/lib/springTiming';
 import { useResource } from '@/lib/resource';
 import { recentContacts, userProfile } from '@/lib/resources';
 import { useScreenState } from '@/lib/screenState';
@@ -116,7 +121,15 @@ export default function ChatPane({ token, me, active, target, onTargetConsumed, 
   const contacts = useResource(recentContacts, { token }, { refetchInterval: active ? CONTACTS_POLL_MS : undefined });
   const columnRef = useRef<HTMLDivElement>(null);
   const split = useSplitLayout(columnRef);
-  const screenOpen = split === false && active && selected !== null;
+  const pathname = usePathname();
+  const singleColumn = split === false && active && pathname === '/messages';
+  const screenOpen = singleColumn && selected !== null;
+  const rendering = useExitAnimation(screenOpen, SPRING_MS.defaultEffects);
+  // Retain the same thread only for a local dismissal. A tab, route or layout handoff
+  // belongs to the new surface and must not keep a portal over it.
+  const [lastScreen, setLastScreen] = useState<ChatUser | null>(null);
+  const screen = singleColumn && rendering ? (selected ?? lastScreen) : null;
+  if (screen !== lastScreen) setLastScreen(screen);
 
   const lookup = useRef(0);
   const select = useCallback(
@@ -131,8 +144,18 @@ export default function ChatPane({ token, me, active, target, onTargetConsumed, 
     [me.id, setSelected],
   );
 
-  useEffect(() => {
-    onScreenChange(screenOpen);
+  useLayoutEffect(() => {
+    if (!screenOpen) return;
+    onScreenChange(true);
+    // The footer and the scroller itself are outside MessagesScreen. Cover them too,
+    // without borrowing the detail overlay's aria-hidden marker or disabling app chrome.
+    const main = getAppScroller();
+    const acquired = main && !main.inert;
+    if (acquired) main.inert = true;
+    return () => {
+      if (acquired) main.inert = false;
+      onScreenChange(false);
+    };
   }, [screenOpen, onScreenChange]);
 
   /* A link asked for somebody (`/messages?to=<id>`): straight away, with no wait for the list —
@@ -174,7 +197,6 @@ export default function ChatPane({ token, me, active, target, onTargetConsumed, 
   }, [target, token, me.id, onTargetConsumed, setSelected]);
 
   /* Back from a trip out of the conversation: reopen it. */
-  const pathname = usePathname();
   useEffect(() => {
     if (pathname !== '/messages' || !resume) return;
     const pending = resume;
@@ -235,11 +257,12 @@ export default function ChatPane({ token, me, active, target, onTargetConsumed, 
         </div>
       )}
       {split === false && list}
-      {screenOpen && selected && (
+      {screen && (
         <ConversationScreen
-          key={selected.id}
+          key={screen.id}
+          open={screenOpen}
           token={token}
-          contact={selected}
+          contact={screen}
           me={me}
           onClose={close}
           onClickCapture={noteTripOut}
@@ -250,17 +273,18 @@ export default function ChatPane({ token, me, active, target, onTargetConsumed, 
 }
 
 /**
- * The phone's conversation view: a dialog-shaped layer over the content host, so Back, Esc and
- * the focus containment are the overlay layer's (`useOverlayLayer` with `history`), and focus
- * goes back to the contact's row when it closes.
+ * A content-area dialog: it owns Back and focus entry/return, not the app bar or drawer.
+ * Start the reverse leg at the last painted pose, even when reopened before unmount.
  */
 function ConversationScreen({
+  open,
   token,
   contact,
   me,
   onClose,
   onClickCapture,
 }: {
+  open: boolean;
   token: string;
   contact: ChatUser;
   me: Me;
@@ -270,28 +294,80 @@ function ConversationScreen({
   const mounted = useMounted();
   const panelRef = useRef<HTMLElement>(null);
   const host = mounted ? (document.querySelector('[data-page-back-slot]')?.parentElement ?? null) : null;
-  const layer = useOverlayLayer(host !== null, panelRef, {
+  const layer = useOverlayLayer(open && host !== null, panelRef, {
     onClose,
     history: true,
+    containFocus: false,
     returnFocus: () => document.querySelector<HTMLElement>(`[data-contact-id="${contact.id}"]`),
   });
+
+  const pose = useRef<{ opacity: string; transform: string; background?: string } | null>(null);
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const tier = motionTier('overlay');
+    const slide = tier === 'standard';
+    // Push into the thread from the trailing edge. Keep both text surfaces opaque;
+    // only the short, reduced-motion handoff needs a crossfade.
+    const hidden = slide
+      ? { opacity: '1', transform: 'translateX(100%)' }
+      : { opacity: '0', transform: `translateX(${TRAVEL_PX.small}px)` };
+    const from = pose.current ?? hidden;
+    const target = open ? { opacity: '1', transform: 'none' } : hidden;
+    Object.assign(panel.style, target);
+    if (tier === 'off') {
+      pose.current = target;
+      return;
+    }
+    const arrival = open ? surfaceArrival('slow', 'overlay') : null;
+    const leave = surfaceDeparture('default', 'overlay');
+    const travel = arrival?.spatial ?? leave;
+    const fade = slide
+      ? null
+      : panel.animate([{ opacity: from.opacity }, { opacity: target.opacity }], arrival?.effects ?? leave);
+    const move = panel.animate([{ transform: from.transform }, { transform: target.transform }], travel);
+    const main = slide ? getAppScroller() : null;
+    // Nudge the actual list, not a snapshot. The same clock brings the contact back
+    // to the exact tap position, even when Back interrupts the opening leg.
+    const depth = main?.animate(
+      [
+        { transform: pose.current?.background ?? 'none' },
+        { transform: open ? `translateX(-${TRAVEL_PX.standard}px)` : 'none' },
+      ],
+      { ...travel, fill: 'both' },
+    );
+    return () => {
+      const painted = getComputedStyle(panel);
+      pose.current = {
+        opacity: painted.opacity,
+        transform: painted.transform,
+        background: main ? getComputedStyle(main).transform : undefined,
+      };
+      fade?.cancel();
+      move.cancel();
+      depth?.cancel();
+    };
+  }, [open, host]);
   if (!host) return null;
   return createPortal(
     <OverlayLayerContext.Provider value={layer}>
       <section
         ref={panelRef}
         role="dialog"
-        aria-modal="true"
+        data-conversation-screen=""
+        inert={!open}
+        aria-hidden={!open || undefined}
         aria-label={`与 ${contact.username} 的私信`}
         tabIndex={-1}
         onClickCapture={onClickCapture}
-        className="animate-page-transition absolute inset-0 z-page-chrome flex flex-col bg-surface focus-visible:outline-hidden"
+        className="edge-skirt-r absolute inset-0 z-detail-overlay flex flex-col bg-surface focus-visible:outline-hidden"
       >
         <Conversation
           token={token}
           contact={contact}
           me={me}
           layout="screen"
+          active={open}
           onBack={onClose}
           historyParent={layer.history}
         />

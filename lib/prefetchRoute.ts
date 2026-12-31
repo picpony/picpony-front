@@ -9,7 +9,7 @@
  * flight) and routes whose first read needs destination-only state.
  */
 
-import { readDerpiApiKey, readToken } from '@/lib/hooks';
+import { readToken } from '@/lib/hooks';
 import { getBrowsingSettings } from '@/lib/api/client';
 import { warmSearchArtwork } from '@/lib/lottieAssets';
 import {
@@ -23,7 +23,6 @@ import {
   forumPosts,
   homeFeed,
   profileFaveFolders,
-  quickTags,
   sharedFaveIds,
   shopItems,
   tagGallery,
@@ -57,12 +56,9 @@ export function prefetchRoute(href: string) {
     return;
   }
 
-  /* The empty /search screen reads its quick tags on arrival, unconditionally, so warming them moves
-     a request earlier and adds none; the artwork was warmed alone, and a hover landed on an empty
-     row of tags (G0-001). */
+  /* Warm the empty /search screen's artwork ahead of arrival. */
   if (path === '/search' && !search.get('q')) {
     warmSearchArtwork();
-    void quickTags.prefetch({});
     return;
   }
 
@@ -80,7 +76,7 @@ export function prefetchRoute(href: string) {
     /* `fp` must be the same string the screen will compute (`homeFeed` in `lib/resources.ts`),
        or the warm entry lands under a key nothing reads. */
     homeFeed.prefetch({ page: 1, sort: settings.homeSort, fp: browsingFingerprint() });
-    featuredImage.prefetch({ apiKey: readDerpiApiKey() ?? undefined });
+    featuredImage.prefetch({});
     return;
   }
 

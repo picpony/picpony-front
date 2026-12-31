@@ -317,11 +317,13 @@ test('shared favourites links use numeric ownerId; defaults and auto privacy fol
   assert.ok(validatePrivacyPassword('ab 123'));
   assert.ok(validatePrivacyPassword('12345'));
 });
-test('lookup bounds URL size and both favourites reads explicitly ask Everything', async () => {
+test('lookup bounds public queries and keeps account favourites on the signed-in API', async () => {
   answer = () => ({ images: [], total: 0 });
   await api.lookupImagesByIds([1, 2]);
-  await api.getDerpiFaves('test-key', 1, 50);
-  assert.ok(sent.every((x) => new URL(x.url).searchParams.get('filter_id') === '56027'));
+  await api.getDerpiFaves({ token: 'owner', revision: 2 }, 1, 50);
+  assert.equal(new URL(sent[0].url).searchParams.get('filter_id'), '56027');
+  assert.equal(sent[1].path, '/api/v1/me/derpi/favorites');
+  assert.equal(new URL(sent[1].url, 'https://example.invalid').searchParams.get('expected_credential_revision'), '2');
   await assert.rejects(api.lookupImagesByIds(Array.from({ length: 51 }, (_, i) => i + 1)), RangeError);
 });
 test('all six settings are registered with account scope', () => {

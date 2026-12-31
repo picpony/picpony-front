@@ -122,7 +122,7 @@ function CommentRow({
       /* A grouped list: `m3-row` is the app's shape for a run of related rows — large outer
          corners, the small step at every cut, a 2px seam between. */
       className={cn(
-        'group m3-row scroll-mt-20 flex gap-3 p-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset sm:gap-4 sm:p-4',
+        'group m3-row scroll-mt-20 flex gap-4 p-4 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset compact:gap-3 compact:p-3',
         highlighted ? 'bg-surface-container-high inset-ring-2 inset-ring-primary-ink' : 'bg-surface-container-low',
       )}
     >
@@ -175,7 +175,7 @@ function CommentRow({
         {/* `wrap-anywhere` and `min-w-0`: a comment holding one long URL used to keep its
             min-content width and push the detail's scroller sideways, which now clips. */}
         <div className="mt-2 min-w-0 text-body-m text-on-surface wrap-anywhere">
-          <RichTextRenderer content={body} />
+          <RichTextRenderer content={body} format={fromDerpibooru ? 'markdown' : 'bbcode'} />
         </div>
         {translation.translation !== null && (
           <div className="mt-2 rounded-sm bg-surface-container px-3 py-2">
@@ -400,7 +400,6 @@ export default function CommentSection({
         id={headingId}
         icon={<MdChatBubbleOutline size={ICON.standard} />}
         aside={known !== null ? formatCount(known) : undefined}
-        className="mb-6"
       >
         评论
       </SectionHeading>

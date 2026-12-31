@@ -74,6 +74,7 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
   };
   const http = {
     api: (method, path, options) => send(method, path, options),
+    waitForShared: (read) => read(),
     seg: (value) => encodeURIComponent(String(value)),
     deadlineSignal: (caller) => ({
       signal: caller ?? new AbortController().signal,
@@ -97,7 +98,7 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
       './http': http,
       '@/lib/adminMutations': mutations,
       './messages': { readAnnouncementHistory() {} },
-      '@/lib/hooks': { readToken: () => currentToken, readDerpiApiKey: () => null },
+      '@/lib/hooks': { readToken: () => currentToken },
       '@/lib/constants': {
         LS_KEYS: { galleryHold: 'picpony_gallery_hold_v1', galleryPool: 'picpony_gallery_pool_v1' },
         DERPIBOORU_API_BASE: 'https://fixture.test/api/v1/json',
@@ -1071,6 +1072,93 @@ test('the API route editor offers auto, and candidates are deduplicated in order
     'https://two.test\nhttps://one.test',
   );
 });
+test('base route permission applies only to legacy third-party clients and confirmed canonical origins', () => {
+  const values = {
+    policy: 'third_party',
+    third_party_urls: 'https://EXAMPLE.test:443/ https://example.test',
+    third_party_pass_api_key: true,
+  };
+  assert.equal(model.routePayload(values).third_party_urls, 'https://example.test');
+  for (const policy of ['auto', 'direct', 'picpony_api']) {
+    const body = model.routePayload({ ...values, policy, api_key: 'not-a-field' });
+    assert.equal(body.third_party_pass_api_key, false);
+    assert.equal('api_key' in body, false);
+  }
+  for (const third_party_urls of [
+    'https://host.test?',
+    'https://host.test#',
+    'https://user@host.test',
+    Array.from({ length: 11 }, (_, i) => `https://node${i}.test`).join('\n'),
+  ])
+    assert.throws(() => model.routePayload({ ...values, third_party_urls }), model.FormProblem);
+});
+
+test('scheduler editor accepts only public origins, unique operations and relay-scoped rules', () => {
+  const { checkPlan, editNode } = load('lib/routeDashboard.ts');
+  const { initialPlan, newNode } = load('lib/routePlan.ts');
+  const plan = initialPlan();
+  plan.mode = 'primary';
+  const extra = newNode('custom-1', 'custom', '备用', 1, 'https://12.34.example.test:4433');
+  plan.nodes.push(extra);
+  assert.equal(checkPlan(plan), '');
+  assert.equal(checkPlan(editNode(plan, 'relay', { rules: { relay_busy: 8 } })), '');
+  for (const url of [
+    'https://example.internal',
+    'https://127.0.0.1',
+    'https://test.lan',
+    'https://test.home.arpa',
+    'https://a..test',
+    'https://a.test?key=no',
+    'https://user:pw@a.test',
+  ])
+    assert.ok(checkPlan(editNode(plan, extra.id, { url })), url);
+  for (const patch of [{ id: 'legacy' }, { id: 'relay' }, { ops: ['tags', 'tags'] }, { rules: { relay_busy: 7 } }])
+    assert.ok(checkPlan(editNode(plan, extra.id, patch)));
+  assert.ok(checkPlan({ ...plan, groups: [{}, { relay_timeout: 9 }, {}] }));
+  assert.equal(checkPlan(plan), '', 'validating edits does not mutate the original plan');
+});
+
+test('service pauses affect actual returns, not node health or transfer success', () => {
+  const { describe, outcomeLabel } = load('lib/routeDashboard.ts');
+  const row = (hits, outcome, prev = '', final = true) => ({
+    hits,
+    outcome,
+    prev,
+    final,
+    total_ms: hits * 10,
+    elapsed: 100,
+  });
+  const result = describe([
+    row(4, 'ok'),
+    row(3, 'service_pause'),
+    row(1, '429'),
+    row(2, '502', '', false),
+    row(1, 'ok', 'relay'),
+    row(1, 'timeout', 'relay'),
+  ]);
+  assert.equal(outcomeLabel('service_pause'), '服务暂停');
+  assert.equal(result.final, '50.0%');
+  assert.equal(result.rescuedRate, '50.0%');
+  assert.equal(result.health, '62.5%');
+  assert.equal(describe([row(3, 'service_pause')]).rescuedRate, '—');
+});
+
+test('scheduler reads one requested window and writes only its plan and expected revision', async () => {
+  const plan = load('lib/routePlan.ts').initialPlan();
+  const f = fixture(({ method }) => ({ revision: method === 'PUT' ? 13 : 11, plan }));
+  const signal = new AbortController().signal;
+  const data = await f.api.readScheduler('fixture-token', signal, 1440);
+  await f.api.saveScheduler('fixture-token', data.revision, data.plan);
+  assert.deepEqual(
+    f.calls.map((c) => `${c.method} ${c.path}`),
+    ['GET /admin/route-scheduler', 'PUT /admin/route-scheduler'],
+  );
+  assert.deepEqual(plain(f.calls[0].options.query), { minutes: 1440 });
+  assert.equal(f.calls[0].options.signal, signal);
+  assert.equal(f.calls[1].options.idempotencyKey, 'fixture-key');
+  assert.deepEqual(plain(f.calls[1].options.json), { revision: 11, plan: plain(plan) });
+});
+
 test('administrator inputs use decimal GB and distinguish no correction from resetting usage', () => {
   const { mediaControlPatch, FormProblem } = model;
   const snapshot = { usedBytes: 123456789, limitBytes: 100e9, version: 42, untilMs: 1800000000000, method: null };
@@ -1097,67 +1185,79 @@ test('administrator inputs use decimal GB and distinguish no correction from res
   assert.throws(() => mediaControlPatch(snapshot, { ...form, media_method: 'none' }), FormProblem);
   assert.equal(mediaControlPatch(snapshot, { ...form, adjust_traffic: false }).usage, undefined);
 });
-const taiwanModel = load(
+const remoteModel = load(
   'lib/adminSiteTools/model.ts',
   {},
   {
-    process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'https://taiwan-media.invalid' } },
+    process: { env: { NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: 'https://media-relay.invalid' } },
   },
 );
-const taiwan = { usedBytes: 3e9, limitBytes: 20e9, version: 9, untilMs: 1814371200000 };
-const dualMeter = { usedBytes: 12e9, limitBytes: 100e9, version: 7, untilMs: 1811779200000, method: null, taiwan };
-const taiwanForm = {
+const remoteMeter = { usedBytes: 3e9, limitBytes: 20e9, version: 9, untilMs: 1814371200000 };
+const dualMeter = {
+  usedBytes: 12e9,
+  limitBytes: 100e9,
+  version: 7,
+  untilMs: 1811779200000,
+  method: null,
+  taiwan: remoteMeter,
+};
+const remoteForm = {
   force_media_acceleration: true,
   media_method: 'taiwan',
-  taiwan_adjust_traffic: taiwanModel.trafficFields('taiwan', taiwan).token,
-  taiwan_limit_gb: '20',
-  taiwan_used_gb: '',
+  remote_adjust_traffic: remoteModel.trafficFields('taiwan', remoteMeter).token,
+  remote_limit_gb: '20',
+  remote_used_gb: '',
 };
-test('Taiwan has an independent monthly cap, correction baseline and revision', () => {
-  const { mediaControlPatch } = taiwanModel;
+test('the remote relay has an independent monthly cap, correction baseline and revision', () => {
+  const { mediaControlPatch } = remoteModel;
   const unchanged = { method: 'taiwan', version: dualMeter.version, untilMs: dualMeter.untilMs };
-  assert.deepEqual(plain(mediaControlPatch(dualMeter, taiwanForm)), unchanged);
-  assert.deepEqual(plain(mediaControlPatch(dualMeter, { ...taiwanForm, taiwan_used_gb: '3.000000001' })), {
+  assert.deepEqual(plain(mediaControlPatch(dualMeter, remoteForm)), unchanged);
+  assert.deepEqual(plain(mediaControlPatch(dualMeter, { ...remoteForm, remote_used_gb: '3.000000001' })), {
     ...unchanged,
-    taiwan: { version: taiwan.version, untilMs: taiwan.untilMs, usage: { from: 3e9, to: 3e9 + 1 } },
+    taiwan: { version: remoteMeter.version, untilMs: remoteMeter.untilMs, usage: { from: 3e9, to: 3e9 + 1 } },
   });
   const both = {
-    ...taiwanForm,
+    ...remoteForm,
     adjust_traffic: true,
     limit_gb: '95',
     used_gb: '11',
-    taiwan_limit_gb: '0',
-    taiwan_used_gb: '0',
+    remote_limit_gb: '0',
+    remote_used_gb: '0',
   };
   assert.deepEqual(plain(mediaControlPatch(dualMeter, both)), {
     ...unchanged,
     limitBytes: 95e9,
     usage: { from: 12e9, to: 11e9 },
-    taiwan: { version: taiwan.version, untilMs: taiwan.untilMs, limitBytes: 0, usage: { from: 3e9, to: 0 } },
+    taiwan: { version: remoteMeter.version, untilMs: remoteMeter.untilMs, limitBytes: 0, usage: { from: 3e9, to: 0 } },
   });
   assert.throws(
-    () => mediaControlPatch(dualMeter, { ...both, limit_gb: '', taiwan_used_gb: '1001' }),
+    () => mediaControlPatch(dualMeter, { ...both, limit_gb: '', remote_used_gb: '1001' }),
     (error) => {
-      assert.ok(error instanceof taiwanModel.FormProblem);
-      assert.deepEqual(Object.keys(error.fields), ['limit_gb', 'taiwan_used_gb']);
+      assert.ok(error instanceof remoteModel.FormProblem);
+      assert.deepEqual(Object.keys(error.fields), ['limit_gb', 'remote_used_gb']);
       return true;
     },
   );
 });
-test('unavailable, cancelled or stale Taiwan edits never block Hong Kong or fabricate a Taiwan write', () => {
-  const form = { ...taiwanForm, adjust_traffic: true, limit_gb: '80', taiwan_limit_gb: '-1' };
+test('unavailable, cancelled or stale remote edits never block local changes or fabricate a remote write', () => {
+  const form = { ...remoteForm, adjust_traffic: true, limit_gb: '80', remote_limit_gb: '-1' };
   const expected = { method: 'taiwan', version: dualMeter.version, untilMs: dualMeter.untilMs, limitBytes: 80e9 };
-  for (const meter of [null, undefined, { ...taiwan, version: 10 }, { ...taiwan, untilMs: dualMeter.untilMs }])
-    assert.deepEqual(plain(taiwanModel.mediaControlPatch({ ...dualMeter, taiwan: meter }, form)), expected);
+  for (const meter of [
+    null,
+    undefined,
+    { ...remoteMeter, version: 10 },
+    { ...remoteMeter, untilMs: dualMeter.untilMs },
+  ])
+    assert.deepEqual(plain(remoteModel.mediaControlPatch({ ...dualMeter, taiwan: meter }, form)), expected);
   assert.deepEqual(
-    plain(taiwanModel.mediaControlPatch(dualMeter, { ...form, taiwan_adjust_traffic: false })),
+    plain(remoteModel.mediaControlPatch(dualMeter, { ...form, remote_adjust_traffic: false })),
     expected,
   );
   const disabled = load(
     'lib/adminSiteTools/model.ts',
     {},
     {
-      process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'off' } },
+      process: { env: { NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: 'off' } },
     },
   );
   assert.throws(() => disabled.mediaControlPatch(dualMeter, form), disabled.FormProblem);
@@ -1992,4 +2092,61 @@ test('an announcement body is Markdown, sent as the editor wrote it', () => {
     'trimmed as every field is',
   );
   assert.equal(model.announcementHtml, undefined, 'the HTML converter is gone');
+});
+
+test('Lens accepts only editable fields, enforces key, cache and timeout limits and preserves the read revision', () => {
+  const cfg = {
+    translate_enabled: true,
+    timeout_ms: '40000',
+    cache_mib: '256',
+    revision: '0',
+    api_key: '',
+    clear_key: false,
+    endpoint: 'https://ignored.invalid',
+  };
+  const body = model.lensPayload(cfg);
+  assert.equal(body.endpoint, undefined);
+  assert.equal(body.expected_revision, 0);
+  assert.equal(body.cache_mib, 256);
+  for (const wrong of [
+    { cache_mib: '15' },
+    { cache_mib: '2049' },
+    { timeout_ms: '4999' },
+    { api_key: 'short' },
+    { clear_key: true },
+    { revision: '' },
+  ])
+    assert.throws(() => model.lensPayload({ ...cfg, ...wrong }));
+});
+
+test('Lens saves only a versioned write and tests the saved service without sending credentials', async () => {
+  const { api, calls } = fixture(() => ({ ok: true, elapsed_ms: 42, bytes: 107 }));
+  await api.saveLens('fixture-token', {
+    translate_enabled: true,
+    timeout_ms: '40000',
+    cache_mib: '256',
+    revision: '0',
+    api_key: '',
+    clear_key: false,
+  });
+  await api.probeLens('fixture-token', false);
+  await api.probeLens('fixture-token', true);
+  assert.deepEqual(plain(calls[0].options.json), {
+    translate_enabled: true,
+    timeout_ms: 40000,
+    cache_mib: 256,
+    expected_revision: 0,
+    api_key: '',
+    clear_key: false,
+  });
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.path]),
+    [
+      ['PUT', '/admin/translation'],
+      ['GET', '/admin/translation/health'],
+      ['POST', '/admin/translation/test'],
+    ],
+  );
+  assert.ok(calls.every((c) => c.options.token === 'fixture-token'));
+  assert.ok(calls.slice(1).every((c) => !c.options.json));
 });

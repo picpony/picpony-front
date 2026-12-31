@@ -59,7 +59,7 @@ import SearchInput from '@/components/SearchInput';
 import {Field,Input} from '@/components/Input';
 import Popover from '@/components/Popover';
 import {Tooltip} from '@/components/Tooltip';
-import {ToastContainer,showToast} from '@/components/Toast';
+import {ToastContainer,lightboxToastSlot,showToast} from '@/components/Toast';
 import {useCombobox} from '@/lib/useCombobox';
 window.log=[];
 const WORDS=['apple','apricot','banana'];
@@ -68,7 +68,7 @@ function Combo(){
   const options=useMemo(()=>text?WORDS.filter(w=>w.startsWith(text)):[],[text]);
   const [locked,setLocked]=useState(false);window.lockCombo=next=>flushSync(()=>setLocked(next));
   const edit=next=>{setText(next);setOpen(true)};window.editCombo=next=>flushSync(()=>edit(next));
-  const box=useCombobox({options,open,disabled:locked,onOpenChange:setOpen,onSelect:o=>{window.log.push('pick:'+o);setText('')},onEnterWithoutActive:()=>window.log.push('enter:'+text),resetKey:text});
+  const box=useCombobox({options,open,completeOnTab:text==="ap",disabled:locked,onOpenChange:setOpen,onSelect:o=>{window.log.push('pick:'+o);setText('')},onEnterWithoutActive:()=>window.log.push('enter:'+text),resetKey:text});
   return <div><input ref={anchor} id="combo" readOnly={locked} aria-label="水果" {...box.inputProps} value={text} onChange={e=>edit(e.target.value)}/>
     <Popover variant="search" open={box.isOpen} {...box.listboxProps} aria-label="建议" anchorRef={anchor} onClose={()=>setOpen(false)}>
       {options.map((o,i)=><div key={o} {...box.getOptionProps(i)} className={box.optionClassName(i)}>{o}</div>)}
@@ -101,6 +101,7 @@ function Fixture(){
   window.fx.setMenu=next=>flushSync(()=>setMenuOpen(next));
   window.fx.setFold=(open,locked=false)=>flushSync(()=>{setFoldOpen(open);setFoldLocked(locked);});
   window.fx.toast=()=>showToast('已删除','success',{action:{label:'撤销',onClick:()=>{window.log.push('undo');window.fx.toast();}}});
+  window.fx.enterViewer=()=>{const slot=document.createElement('div');document.body.append(slot);const release=lightboxToastSlot(slot);window.fx.exitViewer=()=>{release();slot.remove()}};
   if(positioning)return <Positioning/>;
   return <main>
     <ToastContainer/>

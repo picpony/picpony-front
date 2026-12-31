@@ -635,7 +635,7 @@ for (const m of css.matchAll(/--md-sys-color-((?:on-)?accent-[a-z]+):\s*oklch\((
  *
  * Fourth column, how the ten are held to it:
  *   spread — shared tone map, held to ±SPREAD of the default (where uniformity lives)
- *   floor  — a brand member; held to its own bar per theme, no spread
+ *   floor  — a foreground held to its own bar per theme, no spread
  *   report — printed for review, asserted nowhere (default already fails it, or it measures a
  *            hue-dependent brand fill against a surface)
  * Both 配色方案 are held to the table, each against the default's own.
@@ -644,6 +644,8 @@ const PAIRS = [
   ['primary', 'surface', 4.5, 'report'],
   ['primary', 'surface-container-highest', 4.5, 'report'],
   ['on-primary', 'primary', 4.5, 'floor'],
+  ['on-primary-variant', 'primary', 4.5, 'floor'],
+  ['on-primary-variant', 'app-bar-loading', 4.5, 'floor'],
   ['primary-ink', 'surface', 4.5, 'floor'],
   ['primary-ink', 'surface-container-highest', 4.5, 'floor'],
   ['primary-ink', 'secondary-container', 4.5, 'floor'],
@@ -656,6 +658,12 @@ const PAIRS = [
   ['secondary-ink', 'secondary-container', 3, 'floor'],
   ['secondary', 'primary', 3, 'report'],
   ['on-surface', 'surface', 4.5, 'spread'],
+  /* Filled combobox, list and supporting line share these pairs across all themes. */
+  ['on-surface', 'surface-container-highest', 4.5, 'floor'],
+  ['on-surface-variant', 'surface-container-highest', 4.5, 'floor'],
+  ['on-surface', 'surface-container', 4.5, 'floor'],
+  ['on-surface-variant', 'surface-container', 4.5, 'floor'],
+  ['warning', 'surface-container', 4.5, 'floor'],
   ['on-surface-variant', 'surface', 4.5, 'spread'],
   ['outline', 'surface', 3, 'spread'],
   ['outline', 'surface-container-highest', 3, 'spread'],
@@ -782,8 +790,7 @@ console.log(
 );
 console.log(
   `neutral chroma ${NEUTRAL_CHROMA}. Direction-A fills retain guide hue and light/deep character;` +
-    ` dark ${DARK_SHIFT} tones deeper. Built-in on-primary and primary-ink clear 4.5:1 text contrast;` +
-    ` custom/manual themes retain their established derivation.`,
+    ` dark ${DARK_SHIFT} tones deeper. Built-in and custom primary foregrounds clear 4.5:1 text contrast.`,
 );
 console.log(
   `ramp chroma: the light fill's own, floored at min(${BRAND_CHROMA.toFixed(1)}, gamut ceiling)` +
@@ -813,8 +820,8 @@ for (const theme of THEMES) {
       `  tone ${m.toneLight.toFixed(0).padStart(2)}/${m.toneDark.toFixed(0).padStart(2)}` +
       `  share ${shareOf(m.light).toFixed(2)}/${shareOf(m.dark).toFixed(2)}` +
       `  ramp ${m.chroma.toFixed(0).padStart(2)}` +
-      `  on-primary ${m.onPrimary === '#ffffff' ? 'white  ' : m.onPrimary}` +
-      ` ${contrast(m.onPrimary, m.light).toFixed(2)}/${contrast(m.onPrimary, m.dark).toFixed(2)}`,
+      `  on-primary ${m.onPrimaryLight === '#ffffff' ? 'white  ' : m.onPrimaryLight}` +
+      ` ${contrast(m.onPrimaryLight, m.light).toFixed(2)}/${contrast(m.onPrimaryDark, m.dark).toFixed(2)}`,
   );
   console.log(
     `              ink ${m.inkLight} / ${m.inkDark}` +
@@ -869,7 +876,7 @@ for (const scheme of ['light', 'dark']) {
  *
  * Three kinds declared per pair in PAIRS: `spread` (±SPREAD of the default — every surface step,
  * both neutral-variant roles, the secondary harmony, the semantic containers, the link roles),
- * `floor` (the two pairs a hue-dependent brand tone may move), and `report` (printed, not
+ * `floor` (absolute foreground contrast), and `report` (printed, not
  * asserted). Both asserted kinds also keep "no theme loses a bar the default clears", so the
  * divergences globals.css argues for do not fail the run. */
 const SPREAD = 0.25;
@@ -910,11 +917,7 @@ for (const variant of VARIANTS) {
  * deliberately not applied to the user's colour — a person who wants a grey theme is not making a
  * mistake. `rampChroma` tapers its chroma floor to zero as a fill runs out of hue (inert above
  * this constant), so a grey lands on a near-monochrome scheme rather than a grey bar over a
- * randomly-hued ramp.
- *
- * No assertion here that `on-primary` does not invert between schemes — it cannot fail, since
- * both scheme columns get the same lookup. The `on-primary`/`primary` `floor` row in PAIRS is
- * what guards the choice, and ASSERTION 9 what holds a character's bar to text. */
+ * randomly-hued ramp. */
 for (const theme of THEMES) {
   const { fillChroma, light } = generated.get(theme.id).meta;
   if (fillChroma < MIN_SEED_CHROMA) {
@@ -1058,15 +1061,14 @@ for (const theme of THEMES) {
 const BAR_TEXT = 4.5;
 for (const theme of THEMES) {
   const m = generated.get(theme.id).meta;
-  for (const [scheme, fill] of [
-    ['light', m.light],
-    ['dark', m.dark],
+  if (m.onPrimaryLight !== m.onPrimaryDark) failures.push(`${theme.id}: built-in fills must share on-primary`);
+  for (const [scheme, fill, ink] of [
+    ['light', m.light, m.onPrimaryLight],
+    ['dark', m.dark, m.onPrimaryDark],
   ]) {
-    const c = contrast(m.onPrimary, fill);
+    const c = contrast(ink, fill);
     if (c < BAR_TEXT) {
-      failures.push(
-        `${theme.id} ${scheme} bar ${fill}: its ink ${m.onPrimary} is ${c.toFixed(2)}:1, under ${BAR_TEXT}:1`,
-      );
+      failures.push(`${theme.id} ${scheme} bar ${fill}: its ink ${ink} is ${c.toFixed(2)}:1, under ${BAR_TEXT}:1`);
     }
     if (theme.fill) {
       const chroma = hctOf(fill).chroma;
@@ -1116,9 +1118,7 @@ for (const theme of THEMES) {
  *
  * `on-primary-variant` is the bar's icons and wordmark at `ON_PRIMARY_VARIANT_SHARE` of
  * `on-primary`'s contrast against the bar, floored at 4.5:1 so it would still carry text, never past
- * `on-primary` itself. Held for the ten in both schemes and both 配色方案, and for the custom sweep
- * below, where an exact custom theme's `on-primary` may sit under the floor and the variant must
- * then be `on-primary` (its contrast, not more). */
+ * `on-primary` itself. PAIRS enforces the floor for built-ins, sky and the custom sweep. */
 const BAR_INK_SLACK = 0.005;
 const barInk = [];
 for (const theme of THEMES) {
@@ -1130,8 +1130,6 @@ for (const theme of THEMES) {
       if (variant === 'multi')
         barInk.push(`${theme.id.slice(0, 4)} ${scheme[0]} ${full.toFixed(2)}→${quiet.toFixed(2)}`);
       const where = `${theme.id} ${VARIANT_LABEL[variant]} ${scheme} on-primary-variant ${roles['on-primary-variant']}`;
-      if (quiet < ON_PRIMARY_VARIANT_FLOOR - BAR_INK_SLACK)
-        failures.push(`${where}: ${quiet.toFixed(2)}:1 on the bar, under ${ON_PRIMARY_VARIANT_FLOOR}:1`);
       if (quiet > full + BAR_INK_SLACK)
         failures.push(`${where}: ${quiet.toFixed(2)}:1, above on-primary's ${full.toFixed(2)}:1`);
       /* Lighter than the bar, it is a tint: 邪茧's came out a saturated aqua at the ramp's C45.7. */
@@ -1350,19 +1348,19 @@ for (const theme of THEMES) {
 
 /* ASSERTION 15 — the custom palette's rule holds the same floors for any colour.
  *
- * A sweep rather than a sample: 24 hues at four fills each (dark, middle, pale, very pale), three
- * greys, and every way to choose a 副色相 — 自动, the three relations, and a named hue inside a
- * guarded band, which is taken at its word. Each derivation is held to ACCENT_PAIRS in both
- * 配色方案; a *relation* must also land outside the guards, and 自动 on a fill with a hue must be
- * multi by ASSERTION 10's bar. */
+ * Sweep 24 hues, including fills that straddle the shared-ink cutoff, plus greys and both
+ * extremes. Test both harmonies with 自动, every relation, and a named hue in a guarded band.
+ * A relation must avoid the guards; 自动 on a chromatic fill must clear ASSERTION 10's gap. */
+const SWEEP_PAIRS = [...PAIRS.filter(([, , , kind]) => kind === 'floor'), ...ACCENT_PAIRS];
 const SWEEP_FILLS = [
   [30, 0.6],
+  [51, 0.8],
   [55, 0.8],
   [80, 0.5],
   [92, 0.35],
 ];
 const SWEEP_ACCENTS = [null, 'analogous', 'triadic', 'complement', 150];
-const sweepSeeds = ['#808080', '#1f1f1f', '#f2f2f2'];
+const sweepSeeds = ['#000000', '#1f1f1f', '#777777', '#808080', '#888888', '#f2f2f2', '#ffffff'];
 for (let hue = 0; hue < 360; hue += 15) {
   for (const [tone, share] of SWEEP_FILLS) sweepSeeds.push(hexFromHct(hue, share * maxChroma(hue, tone), tone));
 }
@@ -1379,12 +1377,18 @@ for (const sweepSeed of sweepSeeds) {
     for (const variant of VARIANTS) {
       const maps = variant === 'mono' ? d.mono : d;
       for (const scheme of ['light', 'dark']) {
-        for (const [a, b, bar] of ACCENT_PAIRS) {
+        for (const [a, b, bar] of SWEEP_PAIRS) {
           const v = contrast(maps[scheme][a], maps[scheme][b]);
           if (v < bar) {
             sweepFailures += 1;
             failures.push(`${where} ${VARIANT_LABEL[variant]} ${scheme} ${a}/${b}: ${v.toFixed(2)} under ${bar}:1`);
           }
+        }
+        const full = contrast(maps[scheme]['on-primary'], maps[scheme].primary);
+        const quiet = contrast(maps[scheme]['on-primary-variant'], maps[scheme].primary);
+        if (quiet > full + BAR_INK_SLACK) {
+          sweepFailures += 1;
+          failures.push(`${where} ${VARIANT_LABEL[variant]} ${scheme} on-primary-variant exceeds on-primary`);
         }
         for (const fillToken of FIXED_FILL_TOKENS) {
           const fillHex = current.light[fillToken];
@@ -1430,29 +1434,6 @@ for (const sweepSeed of sweepSeeds) {
     if (typeof accent !== 'number' && isGuardedHue(hue)) {
       sweepFailures += 1;
       failures.push(`${where}: the relation landed on H${hue}, inside a guarded band`);
-    }
-    /* ASSERTION 19 for the eleventh palette, plus paired foreground on `primary-ink`. */
-    for (const scheme of ['light', 'dark']) {
-      const full = contrast(d[scheme]['on-primary'], d[scheme].primary);
-      const quiet = contrast(d[scheme]['on-primary-variant'], d[scheme].primary);
-      if (quiet < Math.min(ON_PRIMARY_VARIANT_FLOOR, full) - BAR_INK_SLACK || quiet > full + BAR_INK_SLACK) {
-        sweepFailures += 1;
-        failures.push(
-          `${where} ${scheme} on-primary-variant: ${quiet.toFixed(2)}:1 against on-primary's ${full.toFixed(2)}:1`,
-        );
-      }
-      const inkOn = contrast(d[scheme]['on-primary-ink'], d[scheme]['primary-ink']);
-      if (inkOn < 4.5) {
-        sweepFailures += 1;
-        failures.push(`${where} ${scheme} on-primary-ink/primary-ink: ${inkOn.toFixed(2)}:1 under 4.5:1`);
-      }
-      for (const target of ['surface', 'secondary-container']) {
-        const secInk = contrast(d[scheme]['secondary-ink'], d[scheme][target]);
-        if (secInk < 3) {
-          sweepFailures += 1;
-          failures.push(`${where} ${scheme} secondary-ink/${target}: ${secInk.toFixed(2)}:1 under 3:1`);
-        }
-      }
     }
     const own = hctOf(sweepSeed);
     if (accent === null && own.chroma >= MIN_SEED_CHROMA && Math.abs(norm180(hue - own.hue)) < SECOND_GAP) {
@@ -1591,7 +1572,7 @@ console.log('\nSKY PHASES (天空)');
       }
       const full = contrast(roles['on-primary'], roles.primary);
       const quiet = contrast(roles['on-primary-variant'], roles.primary);
-      if (quiet < ON_PRIMARY_VARIANT_FLOOR - BAR_INK_SLACK || quiet > full + BAR_INK_SLACK) {
+      if (quiet > full + BAR_INK_SLACK) {
         failures.push(
           `sky ${phase.id} ${VARIANT_LABEL[variant]} on-primary-variant: ${quiet.toFixed(2)}:1 vs ${full.toFixed(2)}:1`,
         );
@@ -1988,7 +1969,7 @@ const paletteCss = (() => {
         `/* ${theme.label} — ${theme.from}. fill ${m.light} / ${m.dark},` +
           ` hue ${m.hue.toFixed(1)}, ramp chroma ${m.chroma.toFixed(1)},` +
           ` ink ${m.inkLight} / ${m.inkDark},` +
-          ` on-primary ${m.onPrimary === '#ffffff' ? 'white' : m.onPrimary}.`,
+          ` on-primary ${m.onPrimaryLight === '#ffffff' ? 'white' : m.onPrimaryLight}.`,
       );
       lines.push(
         `   多色：第二色 H${theme.second.hue} C${theme.second.chroma}` +

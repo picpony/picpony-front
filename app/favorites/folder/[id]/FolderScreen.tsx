@@ -49,9 +49,11 @@ import { useAddressPage } from '@/components/favorites/useAddressPage';
 function FolderSkeleton() {
   return (
     <div className="mx-auto max-w-7xl page-back-room-7xl" data-page-loading="">
-      <div className="mb-6 flex flex-col gap-2" aria-hidden="true">
-        <Skeleton className="h-8 w-48 max-w-full" />
-        <Skeleton className="h-4 w-24" />
+      <div className="mb-section flex flex-col gap-1" aria-hidden="true">
+        <div className="flex h-10 items-center">
+          <Skeleton className="h-8 w-48 max-w-full" />
+        </div>
+        <Skeleton className="h-5 w-24" />
       </div>
       <ImageGridSkeleton />
     </div>

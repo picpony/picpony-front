@@ -105,6 +105,7 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
     return <EmptyState size="pane" icon={<MdNotificationsNone size={ICON.display} />} title={copy.empty} />;
   }
 
+  const turning = read.isPrevious && read.isLoading;
   return (
     <div data-pagination-anchor aria-busy={read.isLoading || undefined}>
       {read.isPrevious && read.error !== undefined && (
@@ -116,7 +117,10 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
           onRetry={isRetryable(read.error) ? read.refresh : undefined}
         />
       )}
-      <ul>
+      <ul
+        inert={turning || undefined}
+        className={`transition-opacity spring-default-effects ${turning ? 'paging-dim' : 'opacity-100'}`}
+      >
         {data.notifications.map((item) => (
           <NotificationRow key={item.id} item={item} now={now} />
         ))}
@@ -126,8 +130,8 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
           currentPage={page}
           totalPages={data.totalPages}
           onPageChange={turnPage}
+          disabled={turning}
           onPrefetchPage={(next) => notificationPage.prefetch({ token, type, page: next })}
-          className="mt-6"
         />
       )}
     </div>

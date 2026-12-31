@@ -304,6 +304,46 @@ def admin_actions(context, base):
 
     page = context.new_page()
     pending = []
+    # The second cursor is the last known page immediately, before its rows arrive.
+    def sent_notice(number):
+        return {'id': number, 'recipient_id': None, 'username': None, 'kind': 'system',
+                'title': f'Sent notice {number}', 'content': 'Body', 'important': False, 'created_at': STAMP}
+
+    def notification_history(route):
+        if 'before' in urllib.parse.parse_qs(urllib.parse.urlparse(route.request.url).query):
+            pending.append(route)
+        else:
+            fulfill_json(route, {'notifications': [sent_notice(2)], 'next_cursor': 2})
+
+    page.route(api_route('/admin/notifications'), only('GET', notification_history))
+    try:
+        page.goto(base + '/admin?tab=notifications', wait_until='networkidle')
+        pager = page.locator('main [data-pagination]')
+        forward = pager.get_by_role('button', name='下一页', exact=True)
+        previous = pager.get_by_role('button', name='上一页', exact=True)
+        assert previous.evaluate('button => button.disabled')
+        forward.press('Enter')
+        wait_requests(page, pending, 1)
+        expect(pager).to_have_attribute('aria-busy', 'true')
+        expect(forward).to_be_focused()
+        expect(forward).to_have_attribute('aria-disabled', 'true')
+        expect(page.locator('main [inert].paging-dim').get_by_text('Sent notice 2', exact=True)).to_have_count(1)
+        page.keyboard.press('Enter')
+        previous.press('Enter')
+        expect(pager.locator('[aria-current=page]')).to_have_text('2')
+        assert len(pending) == 1
+        fulfill_json(pending[0], {'notifications': [sent_notice(1)], 'next_cursor': None})
+        expect(page.get_by_text('Sent notice 1', exact=True)).to_be_visible()
+        expect(previous).to_be_focused()
+        assert forward.evaluate('button => button.disabled')
+        page.keyboard.press('Enter')
+        expect(pager.locator('[aria-current=page]')).to_have_text('1')
+        expect(previous).to_be_focused()
+    finally:
+        page.close()
+
+    page = context.new_page()
+    pending = []
     page.route(api_route('/admin/notifications'), only('POST', pending.append))
     try:
         page.goto(base + '/admin?tab=notifications', wait_until='networkidle')
@@ -451,7 +491,15 @@ def inspect_route(page, base, output, name, route_path, results, failures):
             expect(page.get_by_role('tab', name=labels[requested], exact=True)).to_have_count(0)
             expect(page).to_have_url(re.compile(r'/messages\?tab=notification$'))
         elif 'to' in query and page.viewport_size['width'] < 500:
-            expect(page.get_by_role('dialog', name=re.compile(r'^与 .+ 的私信$'))).to_be_visible()
+            chat = page.get_by_role('dialog', name=re.compile(r'^与 .+ 的私信$'))
+            expect(chat).to_be_visible()
+            assert chat.get_attribute('aria-modal') != 'true'
+            assert page.locator('main#app-main').evaluate('el => Boolean(el.closest("[inert]"))')
+            menu = page.locator('[data-app-bar] button').first
+            menu.focus()
+            expect(menu).to_be_focused()
+            page.get_by_role('link', name='跳到主要内容').press('Enter')
+            expect(chat).to_be_focused()
         else:
             page.get_by_role('tab', name=labels[requested], exact=True).click()
             expect(page.get_by_role('tab', name=labels[requested], exact=True)).to_have_attribute(
@@ -512,6 +560,10 @@ def inspect_route(page, base, output, name, route_path, results, failures):
         pass
 
     report = run_axe_audit(page)
+    if route_path.startswith('/messages?tab=chat&to=') and name == 'mobile-admin':
+        page.keyboard.press('Escape')
+        expect(page.locator('[data-conversation-screen]')).to_have_count(0)
+        assert page.locator('main#app-main').evaluate('el => !el.closest("[inert]")')
     report.update({'profile': name, 'route': route_path, 'status': response.status, 'pageErrors': errors})
     results.append(report)
     bad = report['violations'] or errors or report['invalidNestedControls'] or report['textLength'] == 0

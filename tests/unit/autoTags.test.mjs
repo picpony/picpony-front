@@ -21,7 +21,12 @@ beforeEach(async () => {
   await env.flushFrames();
   clearAllResources();
   env.reset();
-  hooks.writeUserInfo({ token, csrfToken: 'csrf', derpiApiKey: 'never-forward' });
+  hooks.writeUserInfo({
+    token,
+    csrfToken: 'csrf',
+    upstream_credential_status: 'verified',
+    upstream_credential_revision: 1,
+  });
 });
 after(() => env.restore());
 
@@ -275,7 +280,7 @@ test('navigation retains one pending action; merging honours additions, removals
   assert.equal(f.draft().autoTags.phase, 'pending');
   const detach = f.store.attachUploadScreen();
   await f.start();
-  await f.store.startUpload({ owner: token, apiKey: 'fixture', tagInput: 'safe, pony, removed' });
+  await f.store.startUpload({ credential: { token, revision: 1 }, tagInput: 'safe, pony, removed' });
   assert.equal(f.store.useUpload(token).job, null);
   f.edit({ tags: ['pony', 'added', 'temporary'], rating: 'suggestive' });
   f.edit({ tags: ['pony', 'added'], description: '手动描述' });

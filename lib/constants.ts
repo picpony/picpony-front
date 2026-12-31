@@ -48,14 +48,22 @@ export const LS_KEYS = {
   banDiscomfort: 'trixie_ban_discomfort',
   onlyPony: 'trixie_only_pony',
   /* The API line preference — `lib/route.ts` owns resolution. */
+  useApiRelay: 'picpony_hk_relay',
   galleryHold: 'picpony_gallery_hold_v1',
   relayWait: 'picpony_relay_wait_v1',
   galleryPool: 'picpony_gallery_pool_v1',
-  useHongKongRelay: 'picpony_hk_relay',
   homeSort: 'picpony_default_home_sort',
   searchSort: 'picpony_default_search_sort',
   /** /search's recent queries, newest first. */
   searchHistory: 'trixie_search_history',
+  tagGroupOrder: 'picpony_tag_group_order',
+  tagTranslations: 'picpony_tag_translations_v2',
+  tagGlossaryChanged: 'picpony_tag_glossary_changed',
+  searchGroupIds: 'picpony_search_group_ids',
+  searchQuickTags: 'picpony_search_quick_tags',
+  searchQuickLayout: 'picpony_search_quick_layout',
+  guestQuickTags: 'picpony_guest_quick_tags',
+  guestQuickLayout: 'picpony_guest_quick_layout',
   /** Banner announcements the visitor dismissed, as `id:revision` entries. */
   bannerAnnouncementsDismissed: 'picpony_banner_announcements_dismissed',
   /** The last /perf run's report (`lib/perf/report.ts`), so the page shows it again. */
@@ -65,6 +73,7 @@ export const LS_KEYS = {
   darkMode: 'darkMode',
   followSystemScheme: 'followSystemPrefersColorScheme',
   sidebarCollapsed: 'sidebar_collapsed',
+  /** Migration only: earlier builds kept a second, plaintext copy here. */
   derpiApiKey: 'derpi_api_key',
   developer: 'picpony_developer',
   readAnnouncementVersion: 'read_announcement_version',

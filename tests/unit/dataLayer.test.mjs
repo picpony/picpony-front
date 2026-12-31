@@ -160,11 +160,11 @@ test('only a valid, active media pin survives a refresh, and an older refresh ca
   assert.deepEqual(requests, Array(6).fill('/api/v1/routing-policy'));
 });
 
-test('auto resolves between picpony_api and direct from useHongKongRelay, and retired api_accel degrades to auto', (t) => {
+test('auto resolves between picpony_api and direct from the API relay preference, and retired api_accel degrades to auto', (t) => {
   t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'auto' }));
-  env.values.set(LS_KEYS.useHongKongRelay, 'true');
+  env.values.set(LS_KEYS.useApiRelay, 'true');
   assert.equal(route.resolveApiLine(), 'picpony_api');
-  env.values.set(LS_KEYS.useHongKongRelay, 'false');
+  env.values.set(LS_KEYS.useApiRelay, 'false');
   assert.equal(route.resolveApiLine(), 'direct');
 
   /* A retired `api_accel` policy degrades cleanly to `auto` instead of pinning a dead host. */
@@ -241,6 +241,24 @@ test('a late SSR failure cannot shorten another page’s Retry-After', async (t)
   now += 44_000;
   await readImageDetailSeed(83);
   assert.equal(calls, 3);
+});
+
+test('SSR gallery restrictions include the safety margin even with a longer Retry-After', async (t) => {
+  const { fetchDerpiSeed } = await import('@/lib/derpi.server');
+  let now = 20_000_000;
+  t.mock.method(Date, 'now', () => now);
+  let calls = 0;
+  env.setFetch(async () => {
+    calls++;
+    return new Response(null, { status: 500, headers: { 'retry-after': '1800' } });
+  });
+  assert.equal((await fetchDerpiSeed('/images/321')).status, 500);
+  now += 1_804_999;
+  assert.equal(await fetchDerpiSeed('/images/322'), null);
+  assert.equal(calls, 1);
+  now++;
+  env.setFetch(async () => json({ image: { id: 322 } }));
+  assert.equal((await fetchDerpiSeed('/images/322')).status, 200);
 });
 
 test('a failed SSR bootstrap omits inline filters/blacklist so the browser fetches live policy and public rules', async () => {

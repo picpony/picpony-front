@@ -109,6 +109,7 @@ export default function MascotsTab({ token }: AdminPanelProps) {
           <Button
             size="xs"
             variant="danger-text"
+            loading={mutation.busyRow === row.id}
             disabled={mutation.busy || mutation.uncertain}
             onClick={() =>
               confirmThen(
@@ -119,6 +120,7 @@ export default function MascotsTab({ token }: AdminPanelProps) {
                     () => api.deleteMascot(token, revision, row.id),
                     () => showToast('已删除吉祥物', 'success'),
                     () => committed(token),
+                    row.id,
                   ),
                 { tone: 'danger' },
               )

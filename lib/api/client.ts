@@ -4,7 +4,7 @@ import { buildSearchQueryFrom, parseContentFilter, parseSortField, withDerpiCont
 import { defaultSearchSort, searchSort } from '@/lib/searchState';
 import { currentBlockFilters, currentPublicBlacklist } from '@/lib/blockFilters';
 import { ApiError, toApiError } from './errors';
-import { deadlineSignal } from './http';
+import { deadlineSignal, waitForShared } from './http';
 import { applyApiLineToWrite, buildApiLineUrl, ensureRoutePolicy, resolveApiLine } from '@/lib/route';
 
 /**
@@ -140,53 +140,28 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-/** One caller leaving must stop waiting without aborting the shared policy read for others. */
-function waitForRoutePolicy(signal?: AbortSignal | null): Promise<void> {
-  signal?.throwIfAborted();
-  const ready = ensureRoutePolicy();
-  if (!signal) return ready;
-  return new Promise((resolve, reject) => {
-    const cancel = () => reject(signal.reason);
-    signal.addEventListener('abort', cancel, { once: true });
-    ready.then(
-      () => {
-        signal.removeEventListener('abort', cancel);
-        resolve();
-      },
-      (error) => {
-        signal.removeEventListener('abort', cancel);
-        reject(error);
-      },
-    );
-  });
-}
-
-type DerpiOptions = RequestInit & { requiresKey?: boolean };
-
 /** Queries that depend on the public rules build their URL only after this wait. */
 export async function prepareDerpiRead(signal?: AbortSignal) {
-  await waitForRoutePolicy(signal);
+  await waitForShared(ensureRoutePolicy, signal);
   return (url: string, contentFilter?: string) => fetchOnLine(url, { cache: 'no-store', signal }, contentFilter);
 }
 
 /** Wait for the site policy before selecting a destination. See docs/request-lines.md#failure-and-recovery. */
-export async function proxyFetch(url: string, options: DerpiOptions = {}, contentFilter?: string): Promise<Response> {
-  await waitForRoutePolicy(options.signal);
+export async function proxyFetch(url: string, options: RequestInit = {}, contentFilter?: string): Promise<Response> {
+  await waitForShared(ensureRoutePolicy, options.signal);
   return fetchOnLine(url, options, contentFilter);
 }
 
-async function fetchOnLine(
-  url: string,
-  { requiresKey, ...options }: DerpiOptions,
-  contentFilter?: string,
-): Promise<Response> {
+async function fetchOnLine(url: string, options: RequestInit, contentFilter?: string): Promise<Response> {
   const callerSignal = options.signal;
   callerSignal?.throwIfAborted();
 
   const method = (options.method ?? 'GET').toUpperCase();
-  await guardGallery();
+  const read = method === 'GET' || method === 'HEAD';
+  const line = resolveApiLine();
+  await waitForShared(() => guardGallery(read && line === 'picpony_api'), callerSignal);
   callerSignal?.throwIfAborted();
-  if (method !== 'GET' && method !== 'HEAD') {
+  if (!read) {
     // Writes bypass the read relay and are never replayed, even on a transport error.
     try {
       const response = await fetch(applyApiLineToWrite(url), options);
@@ -198,9 +173,8 @@ async function fetchOnLine(
     }
   }
 
-  const line = resolveApiLine(requiresKey);
   url = withDerpiContentFilter(url, contentFilter ?? getBrowsingSettings().contentFilter);
-  const request = scheduled(url, options, requiresKey === true);
+  const request = scheduled(url, options);
   if (request) return request;
   const target = buildApiLineUrl(url, line);
   const end = Date.now() + DERPI_TOTAL_BUDGET_MS;
@@ -209,7 +183,7 @@ async function fetchOnLine(
   for (let attempt = 1; ; attempt++) {
     const deadline = deadlineSignal(callerSignal, Math.min(DERPI_ATTEMPT_DEADLINE_MS, end - Date.now()));
     try {
-      if (attempt > 1) await guardGallery();
+      if (attempt > 1) await waitForShared(guardGallery, deadline.signal);
       if (line === 'picpony_api') guardRelay();
       const res = await fetch(target, { ...options, signal: deadline.signal });
       /* The deadline stays armed for the body: a stalled body read is as stuck as a stalled
@@ -240,7 +214,7 @@ async function fetchOnLine(
     if (attempt >= MAX_ATTEMPTS || end - Date.now() < delay + 1_000) throw lastError;
     await sleep(delay, callerSignal);
     callerSignal?.throwIfAborted();
-    // A backgrounded tab can wake after the budget expires. Never replay a key after permission changes.
+    // A backgrounded tab can wake after the budget or the selected destination changes.
     if (end - Date.now() < 1_000) throw lastError;
     if (line === 'third_party' && (resolveApiLine() !== line || buildApiLineUrl(url, line) !== target)) throw lastError;
   }

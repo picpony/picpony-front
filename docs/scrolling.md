@@ -37,7 +37,7 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 
 | Change | Owner and result |
 | --- | --- |
-| New pathname | Route memory starts at zero |
+| New pathname | Cancel the previous page’s glide when saving its position; route memory starts at zero |
 | Back / Forward | Restore that history entry's offset |
 | Explicit page turn | Pagination scrolls to its anchor using the distance-based law |
 | Sidebar content filter | Reset the visible gallery to the top before replacing its grid |
@@ -45,6 +45,8 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 | Tab switch | `startTabTransition` / `TabPanesDriver` |
 | Back / Forward between search queries | Search restores after the matching results render |
 | Image detail | Hero owns the detail and its background handoff |
+
+`ChatJump` uses the same scroll controller in both direct messages and assistant threads. Its control follows `feedback`; its movement through content follows `scroll`. Follow the live bottom as content or the viewport changes during the glide. A user scroll cancels the jump.
 
 Query changes alone do not reset the scroller. The route owner recognizes traversal within a sequence of manual page turns. Search handles its own traversal from the rendered entry, after the matching results arrive.
 
@@ -66,6 +68,7 @@ One explicit page turn creates one native history entry, including jumps and tur
 - An overlay's scrolling body also carries `data-app-scroll-container`. Modal and Sheet already supply it.
 - Several pagers can share an enclosing anchor.
 - Without `totalPages`, show only the current page and a possible next page.
+- A waiting pager blocks repeat activation without disabling the focused button. Retained rows must be inert for both keyboard and pointer for the duration of the paging dim.
 - Retain rows during a page read with scoped `keepPrevious`; see [Data requests](data-requests.md#resource-snapshots).
 
 Programmatic scrolling follows the square root of travel over the shared 360–1100 ms range, using the tab-strip response. Do not add a fixed-duration argument to `runScroll`. The off tier still positions immediately.
@@ -107,7 +110,7 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 
 `MasonryGrid` mounts the visible band first and fills in the current page in batches of 12. On ordinary connections, a shared observer starts new still thumbnails and video posters one scroller height ahead and 600 px behind. Keep the initial server-rendered images and decoded cache hits in place. Save-Data and 2G retain native lazy loading. Scrolling does not request another API page.
 
-Let the browser paint incoming image data on gallery cards, in detail and in the lightbox. Do not start a second image fetch. The exception to native loading is the optional [parallel original](request-lines.md#original-image-connection): replace the ordinary preload and viewer fetch with one verified, in-memory result. Keep this out of thumbnail and resized detail requests. Partial painting depends on the encoded format, the browser and buffering along the route. Keep the preview underneath the detail image after the opening handoff. A partial frame is not a decoded cache hit or a signal to advance a slideshow.
+Let the browser paint incoming image data on gallery cards, in detail and in the lightbox. Do not start a second image fetch. Keep the preview underneath the detail image after the opening handoff. For a [parallel original](request-lines.md#original-image-connection), `OriginalPreview` decodes contiguous bytes into a temporary canvas while the verified file is pending. Only the verified result replaces it. Partial painting depends on the format, decoder and buffering along the route. A partial frame is never a decoded cache hit or a signal to advance a slideshow.
 
 A failed cached optimizer URL counts as the one optimizer attempt. `lib/imageLoader.ts` then allows at most three browser attempts per load. An accelerator failure consumes one retry to switch immediately to the same file on `derpicdn.net`; retries never switch back. Direct failures use 500 ms and 1 s backoff (±25% jitter). Offline holds do not spend this budget.
 
@@ -129,7 +132,7 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 - Launch from the available card frame. Do not wait for a sharper preflight source.
 - A decoded still-image final may repaint the flyer upward in resolution through `repaintHeroFrame`; geometry remains based on `flight.base`.
 - Do not upgrade an animated source to frame zero.
-- `warmImageHeroSource` / `warmedDetailFrames` are for previous/next steps only.
+- `warmImageHeroSource` / `warmedDetailFrames` are for previous/next steps only. Skip previews that alias the original.
 - A slow final can leave the opening flight on the card bitmap until landing. Do not enlarge every gallery download to eliminate that short-lived limit.
 
 ## Verification

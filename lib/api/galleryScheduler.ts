@@ -1,9 +1,11 @@
 import { LS_KEYS } from '@/lib/constants';
+import { schedule, scheduleReceivedAt, acceptSchedule, subscribeGallery, notify } from '@/lib/scheduleState';
 import { ApiError, toApiError } from './errors';
-import { deadlineSignal } from './http';
+import { deadlineSignal, waitForShared } from './http';
 import {
   choose,
   relayDefaults,
+  retryAt,
   settle,
   emptyPool,
   routeOperation,
@@ -19,20 +21,24 @@ import {
 type Attempt = { node: string; result: string; ms: number; retry_seconds?: number };
 type Report = { id: string; op: Operation; attempts: Attempt[] };
 type Block = { until: number; reason: number };
-import { schedule, acceptSchedule, subscribeGallery, notify } from '@/lib/scheduleState';
+
 export { subscribeGallery, acceptSchedule };
 export const gallerySchedule = () => schedule;
 let lastChoice = '';
 export const lastGalleryChoice = () => lastChoice;
+const STATE_FRESH_MS = 5000;
 let fresh = 0;
 let reading: Promise<void> | undefined;
 let block: Block = { until: 0, reason: 0 };
+let sharedUntil = 0;
 let pool = emptyPool();
+let memoryOnly = false;
 let activeRevision = -1;
 subscribeGallery(() => {
   if (activeRevision !== (schedule?.revision ?? -1)) {
     activeRevision = schedule?.revision ?? -1;
     pool = emptyPool();
+    memoryOnly = false;
     lastChoice = '';
     fresh = 0;
   }
@@ -47,8 +53,9 @@ function read<T>(key: string, fallback: T): T {
 function save(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    /* Session-only fallback. */
+    return false;
   }
 }
 export function galleryBlock() {
@@ -77,25 +84,46 @@ function assertAvailable() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false)
     throw new ApiError('network', { retryable: false });
 }
-export async function guardGallery() {
+async function readState() {
+  const deadline = deadlineSignal(undefined, 2000);
+  try {
+    const response = await fetch('/api/v1/routing-state', {
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: deadline.signal,
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new ApiError('http', { status: response.status });
+    }
+    const state = await response.json();
+    if (!Number.isFinite(state?.now) || !Number.isFinite(state.until) || !Number.isFinite(state.shared_until ?? 0))
+      throw new ApiError('invalid');
+    acceptSchedule(state);
+    if (state.until > state.now) hold(Date.now() + state.until - state.now, state.reason);
+    if (state.shared_until > state.now)
+      sharedUntil = Math.max(sharedUntil, Date.now() + state.shared_until - state.now);
+    fresh = Date.now() + STATE_FRESH_MS;
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new ApiError('invalid', { cause: error });
+    throw toApiError(error, deadline.timedOut());
+  } finally {
+    deadline.dispose();
+  }
+}
+export async function guardGallery(guardedRelay = false) {
   assertAvailable();
   if (typeof window === 'undefined' || (!schedule && window.__picponyRoutePolicy?.api) || Date.now() < fresh) return;
-  reading ??= fetch('/api/v1/routing-state', {
-    cache: 'no-store',
-    credentials: 'omit',
-    signal: AbortSignal.timeout(2000),
-  })
-    .then(async (r) => {
-      if (!r.ok) throw new ApiError('http', { status: r.status });
-      const state = await r.json();
-      if (!Number.isFinite(state.now) || !Number.isFinite(state.until)) throw new ApiError('invalid');
-      acceptSchedule(state);
-      if (state.until > state.now) hold(Date.now() + state.until - state.now, state.reason);
-      fresh = Date.now() + 5000;
-    })
-    .finally(() => {
-      reading = undefined;
-    });
+  // The base relay checks source and shared holds before EVERY upstream request. A just-adopted
+  // legacy plan needs no duplicate round trip, but cannot authorize direct or custom requests.
+  if (guardedRelay && !reading && schedule && (!schedule.plan || schedule.plan.mode === 'legacy')) {
+    const age = Date.now() - scheduleReceivedAt;
+    if (age >= 0 && age < STATE_FRESH_MS) return;
+  }
+  reading ??= readState().finally(() => {
+    reading = undefined;
+  });
   await reading;
   assertAvailable();
 }
@@ -172,7 +200,7 @@ function relayOutcome(res: Response) {
           return 'relay_pause';
         case 'CLIENT_COOLDOWN':
           return 'relay_client';
-        case 'RELAY_PAUSED':
+        default:
           return 'relay_unknown';
       }
   }
@@ -186,8 +214,17 @@ function relayWaiting() {
   return relayUntil > 0;
 }
 export function guardRelay() {
-  if (relayWaiting())
-    throw new ApiError('http', { status: 503, retryable: false, message: 'PicPony API 正在等待中转恢复' });
+  // A server egress hold stops a selected relay, but cannot bind a browser using its own address.
+  const shared = Date.now() < sharedUntil;
+  if (shared || relayWaiting())
+    throw new ApiError('http', {
+      status: shared ? 429 : 503,
+      retryable: false,
+      message: 'PicPony API 正在等待中转恢复',
+    });
+}
+function retrySeconds(now: number, value: string | null) {
+  return Math.max(0, Math.ceil((retryAt(now, value) - now) / 1000));
 }
 export function restricted(
   res: Response,
@@ -211,46 +248,58 @@ export function restricted(
             ? 503
             : res.status;
   const retry = res.headers.get('retry-after');
-  const wait = retry && /^\d+$/.test(retry) ? Math.min(86400, Number(retry)) : 0;
+  const now = Date.now();
+  const wait = retrySeconds(now, retry);
   if (outcome === 'relay_busy' || outcome === 'relay_timeout') {
     relayWaiting();
-    relayUntil = Math.max(relayUntil, Date.now() + 1000 * Math.max(wait, relayDefaults[outcome], delay));
+    relayUntil = Math.max(relayUntil, now + 1000 * Math.max(wait, relayDefaults[outcome], delay));
     save(LS_KEYS.relayWait, relayUntil);
     return false;
   }
   const last: Attempt | undefined = attempts.at(-1);
   if (outcome && last) last.result = outcome;
+  const stop = owned ? res.headers.get('x-picpony-gallery-stop') : null;
+  if (status === 429 && stop === 'shared') {
+    sharedUntil = Math.max(sharedUntil, now + wait * 1000);
+    return true;
+  }
   if (
-    (status === 429 || status === 503) &&
-    owned &&
-    res.headers.get('x-picpony-gallery-stop') === 'existing' &&
-    retry &&
-    /^\d+$/.test(retry)
+    ((status === 429 || status === 503) && stop === 'existing') ||
+    outcome === 'relay_wait' ||
+    outcome === 'relay_pause'
   ) {
     const reason = outcome === 'relay_wait' ? 500 : outcome === 'relay_pause' ? 501 : status;
-    hold(Date.now() + Number(retry) * 1000, reason);
+    hold(now + wait * 1000, reason);
     if ((outcome === 'relay_wait' || outcome === 'relay_pause') && rev !== undefined) report(op, attempts, rev, true);
     return true;
   }
-  if (![500, 501, 429].includes(status) && !(status === 503 && retry)) return false;
-  if (last && wait && (outcome || [500, 501, 429].includes(status))) last.retry_seconds = wait;
-  const until = untilTime(Date.now(), status, delay, retry);
+  if (![500, 501, 429].includes(status) && !(status === 503 && (retry || outcome === 'relay_unknown'))) return false;
+  if (last && !outcome && status === 503) last.result = 'service_pause';
+  if (last && wait) last.retry_seconds = Math.min(86400, wait);
+  const until = untilTime(now, status, delay, retry);
   hold(until, status);
   if (rev !== undefined) report(op, attempts, rev, true);
   return true;
 }
-async function change<T>(rev: number, fn: (s: Pool) => T) {
+async function change<T>(rev: number, fn: (s: Pool) => T, signal?: AbortSignal) {
   const run = () => {
+    if (schedule?.revision !== rev) return null;
+    // A read-only store would overwrite this document’s cooldown with its last writable snapshot.
+    if (memoryOnly) return fn(pool);
     const previous = read<{ rev: number; pool: Pool } | null>(LS_KEYS.galleryPool, null);
     if (previous?.rev === rev && previous.pool?.health && previous.pool?.scores) pool = previous.pool;
     else if (previous) pool = emptyPool();
     const out = fn(pool);
-    if (!previous || previous.rev <= rev) save(LS_KEYS.galleryPool, { rev, pool });
+    if (!previous || previous.rev <= rev) memoryOnly = !save(LS_KEYS.galleryPool, { rev, pool });
     return out;
   };
-  return typeof navigator !== 'undefined' && navigator.locks
-    ? navigator.locks.request('picpony-gallery-pool', run)
-    : run();
+  try {
+    if (!memoryOnly && typeof navigator !== 'undefined' && navigator.locks)
+      return await navigator.locks.request('picpony-gallery-pool', { signal }, run);
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+  }
+  return run();
 }
 function destination(url: string, n: RouteNode) {
   if (n.kind === 'direct') return url;
@@ -263,8 +312,8 @@ function destination(url: string, n: RouteNode) {
   if (origin.protocol !== 'https:' || origin.origin !== n.url) throw new ApiError('invalid');
   return origin.origin + source.pathname + source.search;
 }
-export function scheduled(url: string, init: RequestInit, privateRead: boolean) {
-  const op = routeOperation(url, init, privateRead);
+export function scheduled(url: string, init: RequestInit) {
+  const op = routeOperation(url, init);
   const snap = schedule;
   if (!op || !snap?.plan || snap.plan.mode === 'legacy' || typeof window === 'undefined') return null;
   const { plan, revision: rev } = snap;
@@ -278,7 +327,7 @@ export function scheduled(url: string, init: RequestInit, privateRead: boolean) 
 }
 const flights = new Map<string, { promise: Promise<Response>; users: number; controller: AbortController }>();
 function shared(url: string, init: RequestInit, op: Operation, plan: NonNullable<Schedule['plan']>, rev: number) {
-  const key = JSON.stringify([url, init.method, rev, init.cache]);
+  const key = JSON.stringify([url, (init.method ?? 'GET').toUpperCase(), rev, init.cache ?? 'default']);
   let job = flights.get(key);
   if (!job) {
     const controller = new AbortController();
@@ -327,31 +376,39 @@ async function run(url: string, init: RequestInit, op: Operation, plan: NonNulla
   const used = new Set<string>(),
     attempts: Attempt[] = [];
   const end = Date.now() + plan.budget;
+  const budget = deadlineSignal(init.signal, plan.budget);
   let last: unknown = new ApiError('network', { message: '暂无可用图库线路，请稍后再试' });
   let reported = false;
   try {
     while (used.size < plan.attempts && Date.now() < end) {
-      await guardGallery();
-      init.signal?.throwIfAborted();
+      await waitForShared(guardGallery, budget.signal);
+      budget.signal.throwIfAborted();
       if (schedule?.revision !== rev) break;
-      const node = await change(rev, (s) => {
-        const skip = new Set(used);
-        if (relayWaiting()) for (const n of plan.nodes) if (n.kind === 'relay') skip.add(n.id);
-        return choose(plan, s, op, skip, Date.now());
-      });
+      const node = await change(
+        rev,
+        (s) => {
+          if (Date.now() >= end) throw new ApiError('timeout');
+          assertAvailable();
+          const skip = new Set(used);
+          if (relayWaiting()) for (const n of plan.nodes) if (n.kind === 'relay') skip.add(n.id);
+          return choose(plan, s, op, skip, Date.now());
+        },
+        budget.signal,
+      );
       if (!node) {
         lastChoice = '暂无可用线路';
         notify();
         break;
       }
       assertAvailable();
-      init.signal?.throwIfAborted();
+      budget.signal.throwIfAborted();
       if (schedule?.revision !== rev || end <= Date.now()) break;
+      if (node.kind === 'relay') guardRelay();
       used.add(node.id);
       lastChoice = '本次线路：' + node.name;
       notify();
       const started = Date.now();
-      const deadline = deadlineSignal(init.signal, Math.min(node.timeout, end - started));
+      const deadline = deadlineSignal(budget.signal, Math.min(node.timeout, end - started));
       let result = 'unknown';
       let retry = false;
       let minimum = 0;
@@ -373,7 +430,7 @@ async function run(url: string, init: RequestInit, op: Operation, plan: NonNulla
           const reason = signal === 'relay_500' ? 500 : signal === 'relay_501' ? 501 : res.status;
           let delay = reason === 500 || reason === 501 ? seconds(plan, node, String(reason) as '500' | '501') : 0;
           if (signal === 'relay_busy' || signal === 'relay_timeout') {
-            minimum = Math.min(86400, Number(res.headers.get('retry-after')) || 0);
+            minimum = retrySeconds(Date.now(), res.headers.get('retry-after'));
             delay = node.rules[signal] ?? relayDefaults[signal];
           }
           reported = restricted(res, {
@@ -386,7 +443,8 @@ async function run(url: string, init: RequestInit, op: Operation, plan: NonNulla
           void res.body?.cancel().catch(() => {});
           retry = !reported && [502, 503, 504].includes(res.status);
           if (!retry && !reported) result = 'refused';
-          throw new ApiError('http', { status: res.status, retryable: retry });
+          // Automatic transfers are narrower than the retry action offered to the user.
+          throw new ApiError('http', { status: res.status, retryable: reported ? false : undefined });
         }
         if (init.method?.toUpperCase() === 'HEAD') {
           result = 'ok';
@@ -419,7 +477,7 @@ async function run(url: string, init: RequestInit, op: Operation, plan: NonNulla
         return new Response(raw, { headers: { 'content-type': 'application/json' } });
       } catch (error) {
         if (init.signal?.aborted) throw error;
-        last = toApiError(error, deadline.timedOut());
+        last = toApiError(error, deadline.timedOut() || budget.timedOut());
         if (last instanceof ApiError && last.kind === 'timeout') {
           retry = true;
           result = 'timeout';
@@ -432,14 +490,22 @@ async function run(url: string, init: RequestInit, op: Operation, plan: NonNulla
         if (!retry) throw last;
       } finally {
         deadline.dispose();
-        if (!init.signal?.aborted && !reported) {
-          attempts.push({ node: node.id, result, ms: Math.max(0, Math.min(60000, Date.now() - started)) });
-          await change(rev, (s) => settle(plan, s, node, op, result, Date.now(), minimum));
-        }
+        const finished = Date.now();
+        const observed = !init.signal?.aborted && !reported;
+        if (observed) attempts.push({ node: node.id, result, ms: Math.max(0, Math.min(60000, finished - started)) });
+        // Cancellations and holds release a trial lease without counting as node faults. Web Locks are FIFO:
+        // queue accounting before the next selection, but never hold up a response for it.
+        void change(rev, (s) =>
+          settle(plan, s, node, op, observed ? result : 'unknown', finished, minimum, started),
+        ).catch(() => {});
       }
     }
     throw last;
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    throw toApiError(error, budget.timedOut());
   } finally {
+    budget.dispose();
     if (!reported && !init.signal?.aborted) report(op, attempts, rev);
   }
 }

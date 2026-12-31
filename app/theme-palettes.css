@@ -90,6 +90,7 @@ html[data-palette='applejack'] {
   --md-sys-color-primary: #fecf95;
   --md-sys-color-on-primary: #462b00;
   --md-sys-color-on-primary-variant: #5e3b00;
+  --md-sys-color-app-bar-loading: #ffe4c5;
   --md-sys-color-primary-container: #ffddb6;
   --md-sys-color-on-primary-container: #2a1800;
   --md-sys-color-inverse-primary: #ffb958;
@@ -130,6 +131,7 @@ html.dark[data-palette='applejack'] {
   --md-sys-color-primary: #f2b96d;
   --md-sys-color-on-primary: #462b00;
   --md-sys-color-on-primary-variant: #5e3b00;
+  --md-sys-color-app-bar-loading: #ffcb88;
   --md-sys-color-primary-container: #643f00;
   --md-sys-color-on-primary-container: #ffddb6;
   --md-sys-color-inverse-primary: #845400;
@@ -195,6 +197,7 @@ html[data-palette='fluttershy'] {
   --md-sys-color-primary: #fee79d;
   --md-sys-color-on-primary: #3b2f00;
   --md-sys-color-on-primary-variant: #504100;
+  --md-sys-color-app-bar-loading: #ecd68e;
   --md-sys-color-primary-container: #ffe177;
   --md-sys-color-on-primary-container: #231b00;
   --md-sys-color-inverse-primary: #e6c440;
@@ -235,6 +238,7 @@ html.dark[data-palette='fluttershy'] {
   --md-sys-color-primary: #eed37a;
   --md-sys-color-on-primary: #3b2f00;
   --md-sys-color-on-primary-variant: #504100;
+  --md-sys-color-app-bar-loading: #ffe48d;
   --md-sys-color-primary-container: #554500;
   --md-sys-color-on-primary-container: #ffe177;
   --md-sys-color-inverse-primary: #715d00;
@@ -300,6 +304,7 @@ html[data-palette='lyra'] {
   --md-sys-color-primary: #9feccf;
   --md-sys-color-on-primary: #00382a;
   --md-sys-color-on-primary-variant: #004c3a;
+  --md-sys-color-app-bar-loading: #b0fde0;
   --md-sys-color-primary-container: #79f9cf;
   --md-sys-color-on-primary-container: #002117;
   --md-sys-color-inverse-primary: #5adcb4;
@@ -340,6 +345,7 @@ html.dark[data-palette='lyra'] {
   --md-sys-color-primary: #8cd8bc;
   --md-sys-color-on-primary: #00382a;
   --md-sys-color-on-primary-variant: #004c3a;
+  --md-sys-color-app-bar-loading: #9de9cc;
   --md-sys-color-primary-container: #00513e;
   --md-sys-color-on-primary-container: #79f9cf;
   --md-sys-color-inverse-primary: #006c53;
@@ -405,6 +411,7 @@ html[data-palette='chrysalis'] {
   --md-sys-color-primary: #386c67;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #bde8e2;
+  --md-sys-color-app-bar-loading: #285d59;
   --md-sys-color-primary-container: #7bf6eb;
   --md-sys-color-on-primary-container: #00201e;
   --md-sys-color-inverse-primary: #5cdacf;
@@ -445,6 +452,7 @@ html.dark[data-palette='chrysalis'] {
   --md-sys-color-primary: #2e5a56;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #bde8e2;
+  --md-sys-color-app-bar-loading: #1f4c48;
   --md-sys-color-primary-container: #00504b;
   --md-sys-color-on-primary-container: #7bf6eb;
   --md-sys-color-inverse-primary: #006a64;
@@ -510,6 +518,7 @@ html[data-palette='rainbow'] {
   --md-sys-color-primary: #96dbfb;
   --md-sys-color-on-primary: #003546;
   --md-sys-color-on-primary-variant: #00485e;
+  --md-sys-color-app-bar-loading: #bde9ff;
   --md-sys-color-primary-container: #bde9ff;
   --md-sys-color-on-primary-container: #001f2a;
   --md-sys-color-inverse-primary: #67d3ff;
@@ -550,6 +559,7 @@ html.dark[data-palette='rainbow'] {
   --md-sys-color-primary: #82c7e6;
   --md-sys-color-on-primary: #003546;
   --md-sys-color-on-primary-variant: #00485e;
+  --md-sys-color-app-bar-loading: #93d8f7;
   --md-sys-color-primary-container: #004d64;
   --md-sys-color-on-primary-container: #bde9ff;
   --md-sys-color-inverse-primary: #006684;
@@ -615,6 +625,7 @@ html[data-palette='luna'] {
   --md-sys-color-primary: #3d489a;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #dbddff;
+  --md-sys-color-app-bar-loading: #2e398b;
   --md-sys-color-primary-container: #dfe0ff;
   --md-sys-color-on-primary-container: #000b62;
   --md-sys-color-inverse-primary: #bcc2ff;
@@ -655,6 +666,7 @@ html.dark[data-palette='luna'] {
   --md-sys-color-primary: #2c3788;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #dbddff;
+  --md-sys-color-app-bar-loading: #1d287a;
   --md-sys-color-primary-container: #2c3aa3;
   --md-sys-color-on-primary-container: #dfe0ff;
   --md-sys-color-inverse-primary: #4654bc;
@@ -720,6 +732,7 @@ html[data-palette='rarity'] {
   --md-sys-color-primary: #5e4fa4;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #e3dbff;
+  --md-sys-color-app-bar-loading: #504095;
   --md-sys-color-primary-container: #e6deff;
   --md-sys-color-on-primary-container: #1c0062;
   --md-sys-color-inverse-primary: #cabeff;
@@ -760,6 +773,7 @@ html.dark[data-palette='rarity'] {
   --md-sys-color-primary: #4d3e92;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #e3dbff;
+  --md-sys-color-app-bar-loading: #3f2f83;
   --md-sys-color-primary-container: #48339f;
   --md-sys-color-on-primary-container: #e6deff;
   --md-sys-color-inverse-primary: #614db8;
@@ -825,6 +839,7 @@ html[data-palette='twilight'] {
   --md-sys-color-primary: #e9bcf9;
   --md-sys-color-on-primary: #500670;
   --md-sys-color-on-primary-variant: #642183;
+  --md-sys-color-app-bar-loading: #f4d1ff;
   --md-sys-color-primary-container: #f7d8ff;
   --md-sys-color-on-primary-container: #310048;
   --md-sys-color-inverse-primary: #eab3ff;
@@ -865,6 +880,7 @@ html.dark[data-palette='twilight'] {
   --md-sys-color-primary: #d5a9e5;
   --md-sys-color-on-primary: #500670;
   --md-sys-color-on-primary-variant: #642183;
+  --md-sys-color-app-bar-loading: #e6b9f6;
   --md-sys-color-primary-container: #692788;
   --md-sys-color-on-primary-container: #f7d8ff;
   --md-sys-color-inverse-primary: #8341a2;
@@ -930,6 +946,7 @@ html[data-palette='pinkie'] {
   --md-sys-color-primary: #fdb9d5;
   --md-sys-color-on-primary: #63013e;
   --md-sys-color-on-primary-variant: #7a1a51;
+  --md-sys-color-app-bar-loading: #ffd1e2;
   --md-sys-color-primary-container: #ffd8e6;
   --md-sys-color-on-primary-container: #3d0025;
   --md-sys-color-inverse-primary: #ffafd1;
@@ -970,6 +987,7 @@ html.dark[data-palette='pinkie'] {
   --md-sys-color-primary: #efa2c3;
   --md-sys-color-on-primary: #63013e;
   --md-sys-color-on-primary-variant: #7a1a51;
+  --md-sys-color-app-bar-loading: #ffb3d3;
   --md-sys-color-primary-container: #801f55;
   --md-sys-color-on-primary-container: #ffd8e6;
   --md-sys-color-inverse-primary: #9e386e;
@@ -1035,6 +1053,7 @@ html[data-palette='christmas'] {
   --md-sys-color-primary: #2c5c3b;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #c7e8cb;
+  --md-sys-color-app-bar-loading: #1d4e2e;
   --md-sys-color-primary-container: #b1f2be;
   --md-sys-color-on-primary-container: #00210d;
   --md-sys-color-inverse-primary: #95d5a4;
@@ -1075,6 +1094,7 @@ html.dark[data-palette='christmas'] {
   --md-sys-color-primary: #224a2f;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #c7e8cb;
+  --md-sys-color-app-bar-loading: #133c22;
   --md-sys-color-primary-container: #11512c;
   --md-sys-color-on-primary-container: #b1f2be;
   --md-sys-color-inverse-primary: #2d6a42;
@@ -1170,6 +1190,7 @@ html[data-palette='newyear'] {
   --md-sys-color-primary: #9c4234;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #ffd7d0;
+  --md-sys-color-app-bar-loading: #893427;
   --md-sys-color-primary-container: #ffdad4;
   --md-sys-color-on-primary-container: #400100;
   --md-sys-color-inverse-primary: #ffb4a7;
@@ -1210,6 +1231,7 @@ html.dark[data-palette='newyear'] {
   --md-sys-color-primary: #863226;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #ffd7d0;
+  --md-sys-color-app-bar-loading: #74251a;
   --md-sys-color-primary-container: #842417;
   --md-sys-color-on-primary-container: #ffdad4;
   --md-sys-color-inverse-primary: #a43b2c;
@@ -1311,6 +1333,7 @@ html[data-palette='sky'][data-sky-phase='midnight'] {
   --md-sys-color-primary: #263f46;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #c0e6f2;
+  --md-sys-color-app-bar-loading: #183238;
   --md-sys-color-primary-container: #1a4d59;
   --md-sys-color-on-primary-container: #baeaf9;
   --md-sys-color-inverse-primary: #356571;
@@ -1381,6 +1404,7 @@ html[data-palette='sky'][data-sky-phase='predawn'] {
   --md-sys-color-primary: #5b455f;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #f5d6f7;
+  --md-sys-color-app-bar-loading: #4c3751;
   --md-sys-color-primary-container: #5a3c61;
   --md-sys-color-on-primary-container: #fbd7ff;
   --md-sys-color-inverse-primary: #73537a;
@@ -1451,6 +1475,7 @@ html[data-palette='sky'][data-sky-phase='dawn'] {
   --md-sys-color-primary: #fdccdd;
   --md-sys-color-on-primary: #4f2136;
   --md-sys-color-on-primary-variant: #643248;
+  --md-sys-color-app-bar-loading: #ffe3eb;
   --md-sys-color-primary-container: #ffd9e5;
   --md-sys-color-on-primary-container: #350b20;
   --md-sys-color-inverse-primary: #f8b3cd;
@@ -1517,6 +1542,7 @@ html[data-palette='sky'][data-sky-phase='morning'] {
   --md-sys-color-primary: #c5e4e8;
   --md-sys-color-on-primary: #00363b;
   --md-sys-color-on-primary-variant: #024a50;
+  --md-sys-color-app-bar-loading: #b4d3d7;
   --md-sys-color-primary-container: #b3ecf4;
   --md-sys-color-on-primary-container: #001f23;
   --md-sys-color-inverse-primary: #97d0d7;
@@ -1583,6 +1609,7 @@ html[data-palette='sky'][data-sky-phase='afternoon'] {
   --md-sys-color-primary: #c2d6f2;
   --md-sys-color-on-primary: #083255;
   --md-sys-color-on-primary-variant: #214468;
+  --md-sys-color-app-bar-loading: #d6e7ff;
   --md-sys-color-primary-container: #d1e4ff;
   --md-sys-color-on-primary-container: #001d36;
   --md-sys-color-inverse-primary: #a8c9f4;
@@ -1649,6 +1676,7 @@ html[data-palette='sky'][data-sky-phase='sunset'] {
   --md-sys-color-primary: #fcccb3;
   --md-sys-color-on-primary: #502406;
   --md-sys-color-on-primary-variant: #663516;
+  --md-sys-color-app-bar-loading: #ffe1d2;
   --md-sys-color-primary-container: #ffdbc9;
   --md-sys-color-on-primary-container: #331200;
   --md-sys-color-inverse-primary: #ffb68e;
@@ -1713,6 +1741,7 @@ html[data-palette='sky'][data-sky-phase='twilight'] {
   --md-sys-color-primary: #51577d;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #daddff;
+  --md-sys-color-app-bar-loading: #43496e;
   --md-sys-color-primary-container: #3c4470;
   --md-sys-color-on-primary-container: #dee0ff;
   --md-sys-color-inverse-primary: #545b89;
@@ -1783,6 +1812,7 @@ html[data-palette='sky'][data-sky-phase='starlight'] {
   --md-sys-color-primary: #364f67;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-on-primary-variant: #cae2fd;
+  --md-sys-color-app-bar-loading: #284158;
   --md-sys-color-primary-container: #264968;
   --md-sys-color-on-primary-container: #cee5ff;
   --md-sys-color-inverse-primary: #3f6181;

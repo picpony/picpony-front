@@ -506,6 +506,53 @@ def cycle(page, target, animated=True):
         assert all(f['seamRadii'] in (start_radii, end_radii) for f in frames), frames
 
 
+def verify_shop_cart(browser, base, handler):
+    context = context_for(browser, base, handler, width=1280)
+    try:
+        page = ready(context, base + '/shop')
+        page.get_by_role('button', name='加入购物车', exact=True).first.click()
+        # Both columns are fluid: the panel stays at the right gutter and the floating bar
+        # stays centered. Measure the painted cart, including the first frame and reversals.
+        for width, cart in (
+            (1280, page.get_by_role('complementary', name='购物车')),
+            (910, page.locator('main [data-selection-travel]')),
+        ):
+            page.set_viewport_size({'width': width, 'height': 900})
+            expect(cart).to_be_visible()
+            cart.evaluate(
+                """el => {
+                  const host = document.querySelector('[data-image-detail-host]');
+                  const docked = el.matches('aside');
+                  window.cartOffsets = [];
+                  const sample = () => {
+                    const box = el.getBoundingClientRect(), slot = host.getBoundingClientRect();
+                    window.cartOffsets.push(docked ? slot.right - box.right :
+                      (slot.left + slot.right - box.left - box.right) / 2);
+                    window.cartFrame = requestAnimationFrame(sample);
+                  };
+                  sample();
+                }"""
+            )
+            for mode in ('icons', 'hidden', 'expanded'):
+                cycle(page, mode)
+            page.locator(CONTROL).evaluate(
+                """async button => {
+                  for (let i = 0; i < 3; i++) {
+                    button.click();
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                  }
+                }"""
+            )
+            assert_mode(page, 'expanded')
+            offsets = page.evaluate('() => { cancelAnimationFrame(window.cartFrame); return window.cartOffsets; }')
+            assert max(offsets) - min(offsets) < 1, (width, offsets)
+            assert cart.evaluate(
+                """el => getComputedStyle(el.closest('[data-sidebar-sticky]')).transform === 'none'"""
+            )
+    finally:
+        context.close()
+
+
 def main():
     base, fixtures_url, rest = parse_runner_args()
     output = output_dir('sidebar-regression')
@@ -688,6 +735,8 @@ def main():
                     context.close()
             print('PASS: invalid preference fallback, phone cycle, icon loading and custom motion isolation', flush=True)
             verify_sidebar_content_filter(browser, base, fixtures_url)
+            verify_shop_cart(browser, base, handler)
+            print('PASS: docked and floating cart alignment through sidebar cycles and interruptions', flush=True)
 
             if '--performance' in rest:
                 context = context_for(browser, base, handler, signed_in=False)

@@ -10,8 +10,9 @@
   pointer-events: none;
   overflow: hidden;
   contain: strict;
+  --pause-duration: calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient));
   transition:
-    opacity var(--duration-spring-fast-effects) var(--ease-spring-effects),
+    opacity var(--pause-duration) var(--ease-spring-effects),
     visibility 0s;
 }
 
@@ -21,8 +22,8 @@
   opacity: 0;
   visibility: hidden;
   transition:
-    opacity var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    visibility 0s var(--duration-spring-fast-effects);
+    opacity var(--pause-duration) var(--ease-spring-effects),
+    visibility 0s var(--pause-duration);
 }
 
 /* `color-scheme: light` is load-bearing. A frame whose document's colour scheme differs from the

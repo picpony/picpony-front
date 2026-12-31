@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { MdCheckCircle, MdChevronRight } from 'react-icons/md';
 import Button from '@/components/Button';
@@ -20,7 +20,7 @@ import { settingsHref } from '@/app/settings/tabs';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { claimTask, type TaskCategory, type TaskDocument } from '@/lib/api/tasks';
 import { readToken, updateUserInfo, useNow, useSession } from '@/lib/hooks';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { formatExactCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
@@ -175,7 +175,7 @@ function LevelCard({
   return (
     /* `Card`, not a hand-rolled container (R5-034), and the level meter is 多色's accent moment:
        `tertiary` on its own container, the profile's meter. */
-    <Card variant="filled" padding="lg" className="mb-6" aria-busy={loading || undefined}>
+    <Card variant="filled" padding="lg" className="mb-section" aria-busy={loading || undefined}>
       {/* Two figures on one line at every width: the level reads from the card's leading edge and
           the balance from its trailing edge. The balance is itself the way to its ledger — a
           native wallet's pattern — so there is no separate 明细 button whose own padding left the
@@ -268,24 +268,33 @@ function LevelMeter({ level, progress }: { level: number | null; progress: numbe
   }
   /* The figures the rollover lands on, read when it ends rather than when it began. */
   const latest = useRef({ level, progress });
-  useEffect(() => {
+  const fill = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
     latest.current = { level, progress };
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!shown.rolling) return;
     let frame = 0;
-    /* The fill's own spring — `PROGRESS_SPRING`, the meter's (ζ1 k50, ~1.2s) — at the current
-       speed: the reset waits for the bar to be full. It waited a slow-effects fade (300ms), which
-       emptied the bar at ~62% of its fill, so a level-up never showed a full bar. */
-    const timer = window.setTimeout(() => {
+    let pending = true;
+    const reset = () => {
+      if (!pending) return;
+      pending = false;
+      window.clearTimeout(timer);
       setShown((current) => ({ ...current, progress: 0, epoch: current.epoch + 1 }));
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() =>
           setShown((current) => ({ ...latest.current, epoch: current.epoch, rolling: false })),
         );
       });
-    }, scaledMs(COMPONENT_SPRING_MS.progress));
+    };
+    // A disabled, interrupted or already full meter has no remaining travel.
+    const timer = window.setTimeout(reset, COMPONENT_SPRING_MS.progress * MOTION_SPEED_SCALE.slow);
+    const transition = fill.current
+      ?.getAnimations()
+      .find((a) => 'transitionProperty' in a && a.transitionProperty === 'transform');
+    void (transition?.finished ?? Promise.resolve()).then(reset, reset);
     return () => {
+      pending = false;
       window.clearTimeout(timer);
       cancelAnimationFrame(frame);
     };
@@ -294,6 +303,7 @@ function LevelMeter({ level, progress }: { level: number | null; progress: numbe
   return (
     <ProgressBar
       key={shown.epoch}
+      fillRef={fill}
       value={shown.progress}
       tone="tertiary"
       label={level != null ? `等级 ${level} 经验进度` : '等级经验进度'}
@@ -478,9 +488,8 @@ export default function TasksPage() {
       {header}
       <LevelCard document={doc} session={session} loading={loading} />
       <Tabs
-        className="mb-6"
+        className="mb-section"
         label="任务分类"
-        tone="warning"
         value={activeTab}
         onChange={setActiveTab}
         tabs={CATEGORIES.map((category) => ({ value: category.id, label: category.label }))}

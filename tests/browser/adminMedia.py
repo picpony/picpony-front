@@ -67,8 +67,8 @@ def exercise(browser, base, upstream, width, scheme, motion):
     out = output_dir("admin-media")
     button = lambda name: page.get_by_role("button", name=name, exact=True)
     radio = lambda name: page.get_by_role("radio", name=name, exact=True)
-    settings = page.get_by_role("region", name="香港中转流量")
-    taiwan = page.get_by_role("region", name="台湾中转流量")
+    local_meter = page.get_by_role("region", name="香港中转流量")
+    remote_meter = page.get_by_role("region", name="台湾中转流量")
     force = page.get_by_role("switch", name="强制使用媒体加速线路", exact=True)
 
     def save(*expected):
@@ -86,20 +86,20 @@ def exercise(browser, base, upstream, width, scheme, motion):
 
     try:
         page.goto(base + "/admin?tab=routes", wait_until="networkidle")
-        expect(settings).to_contain_text("剩余 88 GB")
-        if os.environ.get("NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN"):
-            expect(taiwan).to_be_visible()
-        configured = taiwan.count() == 1
+        expect(local_meter).to_contain_text("剩余 88 GB")
+        if os.environ.get("NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN"):
+            expect(remote_meter).to_be_visible()
+        configured = remote_meter.count() == 1
         if configured:
-            expect(taiwan).to_contain_text("剩余 15 GB")
-            expect(taiwan.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "25")
-            expect(taiwan).to_contain_text("07/01")
-            expect(settings).to_contain_text("06/01")
+            expect(remote_meter).to_contain_text("剩余 15 GB")
+            expect(remote_meter.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "25")
+            expect(remote_meter).to_contain_text("07/01")
+            expect(local_meter).to_contain_text("06/01")
         control["usedBytes"] += 340_000_000
         button("刷新用量").click()
-        expect(settings).to_contain_text("12.34 GB")
-        expect(settings).to_contain_text("剩余 87.66 GB")
-        expect(settings.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "12")
+        expect(local_meter).to_contain_text("12.34 GB")
+        expect(local_meter).to_contain_text("剩余 87.66 GB")
+        expect(local_meter.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "12")
         expect(force).not_to_be_checked()
         expect(radio("香港中转")).to_have_count(0)
         assert len(reads) == 2 and not writes
@@ -114,89 +114,89 @@ def exercise(browser, base, upstream, width, scheme, motion):
         expect(radio("台湾中转")).to_have_count(int(configured))
         page.locator("label").filter(has=radio("香港中转")).click()
         expect(radio("香港中转")).to_be_checked()
-        adjust_hk = settings.get_by_role("button", name="调整流量")
-        adjust_hk.click()
-        limit = settings.get_by_role("textbox", name="每月额度（GB）")
-        used = settings.get_by_role("textbox", name="校准本月已用（GB）")
-        expect(limit).to_have_value("100")
-        limit.fill("30")
-        settings.get_by_role("button", name="取消调整").click()
-        expect(limit).to_have_count(0)
-        adjust_hk.click()
-        expect(limit).to_have_value("100")
-        limit.fill("-12")
+        adjust_local = local_meter.get_by_role("button", name="调整流量")
+        adjust_local.click()
+        local_limit = local_meter.get_by_role("textbox", name="每月额度（GB）")
+        local_used = local_meter.get_by_role("textbox", name="校准本月已用（GB）")
+        expect(local_limit).to_have_value("100")
+        local_limit.fill("30")
+        local_meter.get_by_role("button", name="取消调整").click()
+        expect(local_limit).to_have_count(0)
+        adjust_local.click()
+        expect(local_limit).to_have_value("100")
+        local_limit.fill("-12")
         button("保存线路设置").click()
-        expect(settings).to_contain_text("请输入 0 至 1000")
+        expect(local_meter).to_contain_text("请输入 0 至 1000")
         assert not writes
-        limit.fill("80.25")
-        used.fill("12.5")
+        local_limit.fill("80.25")
+        local_used.fill("12.5")
         if configured:
-            adjust_tw = taiwan.get_by_role("button", name="调整流量")
-            adjust_tw.click()
-            tw_limit = taiwan.get_by_role("textbox", name="每月额度（GB）")
-            tw_used = taiwan.get_by_role("textbox", name="校准本月已用（GB）")
-            expect(tw_limit).to_have_value("20")
-            expect(tw_used).to_have_value("")
-            expect(limit).to_have_value("80.25")
+            adjust_remote = remote_meter.get_by_role("button", name="调整流量")
+            adjust_remote.click()
+            remote_limit = remote_meter.get_by_role("textbox", name="每月额度（GB）")
+            remote_used = remote_meter.get_by_role("textbox", name="校准本月已用（GB）")
+            expect(remote_limit).to_have_value("20")
+            expect(remote_used).to_have_value("")
+            expect(local_limit).to_have_value("80.25")
         button("保存线路设置").scroll_into_view_if_needed()
         page.evaluate("document.fonts.ready")
         page.get_by_role("form", name="线路设置").screenshot(path=out / f"admin-{width}.png", animations="disabled")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         patch = save("全站使用香港中转", "香港中转每月额度改为 80.25 GB", "将香港中转本月已用从 12.34 GB 校准为 12.5 GB")
-        expect(settings).to_contain_text("12.5 GB")
-        expect(settings).to_contain_text("剩余 67.75 GB")
+        expect(local_meter).to_contain_text("12.5 GB")
+        expect(local_meter).to_contain_text("剩余 67.75 GB")
         expect(radio("香港中转")).to_be_checked()
         assert patch["usage"] == {"from": 12_340_000_000, "to": 12_500_000_000} and "taiwan" not in patch
         if configured:
             page.locator("label").filter(has=radio("台湾中转")).click()
-            adjust_tw.click()
-            tw_limit.fill("6.25")
-            tw_used.fill("-1")
+            adjust_remote.click()
+            remote_limit.fill("6.25")
+            remote_used.fill("-1")
             button("保存线路设置").click()
-            expect(taiwan).to_contain_text("请输入 0 至 1000")
-            expect(settings).not_to_contain_text("请输入 0 至 1000")
+            expect(remote_meter).to_contain_text("请输入 0 至 1000")
+            expect(local_meter).not_to_contain_text("请输入 0 至 1000")
             assert len(writes) == 1
-            tw_used.fill("6.5")
+            remote_used.fill("6.5")
             patch = save("全站使用台湾中转", "台湾中转每月额度改为 6.25 GB", "将台湾中转本月已用从 5 GB 校准为 6.5 GB",
-                         "台湾中转额度已用完，将直连原站")
+                         "台湾中转额度已用完，将直连 Derpibooru")
             assert patch["method"] == "taiwan" and "usage" not in patch and "limitBytes" not in patch
             assert patch["taiwan"] == {"untilMs": 1814371200000, "version": 9, "limitBytes": 6_250_000_000,
                                        "usage": {"from": 5_000_000_000, "to": 6_500_000_000}}
-            expect(taiwan).to_contain_text("额度已用完")
-            expect(taiwan.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "100")
+            expect(remote_meter).to_contain_text("额度已用完")
+            expect(remote_meter.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "100")
             expect(radio("台湾中转")).to_be_checked()
-            expect(settings).to_contain_text("剩余 67.75 GB")
+            expect(local_meter).to_contain_text("剩余 67.75 GB")
 
             # A committed pin and unconfirmed remote write require two reads, never a second PUT.
             page.locator("label").filter(has=radio("香港中转")).click()
-            adjust_tw.click()
-            tw_limit.fill("8")
+            adjust_remote.click()
+            remote_limit.fill("8")
             partial = True
             with page.expect_response("**/api/v1/routing-policy"):
                 patch = save("全站使用香港中转", "台湾中转每月额度改为 8 GB")
             partial = False
             assert len(policy_reads) == 1 and patch["taiwan"]["limitBytes"] == 8_000_000_000
             expect(radio("香港中转")).to_be_checked()
-            expect(taiwan).to_contain_text("额度已用完")
+            expect(remote_meter).to_contain_text("额度已用完")
             page.locator("label").filter(has=radio("台湾中转")).click()
 
             # A missing remote snapshot must not reset an unrelated edit or block the pin.
-            adjust_hk.click()
-            limit.fill("90")
+            adjust_local.click()
+            local_limit.fill("90")
             control["taiwan"] = None
             button("刷新用量").click()
-            expect(taiwan).to_contain_text("暂时无法读取台湾中转流量")
-            expect(taiwan.get_by_role("progressbar")).to_have_count(0)
-            expect(adjust_tw).to_have_count(0)
-            expect(limit).to_have_value("90")
+            expect(remote_meter).to_contain_text("暂时无法读取台湾中转流量")
+            expect(remote_meter.get_by_role("progressbar")).to_have_count(0)
+            expect(adjust_remote).to_have_count(0)
+            expect(local_limit).to_have_value("90")
             patch = save("全站使用台湾中转", "香港中转每月额度改为 90 GB", "暂时无法读取台湾中转流量")
             assert patch["method"] == "taiwan" and patch["limitBytes"] == 90_000_000_000 and "taiwan" not in patch
-            expect(settings).to_contain_text("剩余 77.5 GB")
+            expect(local_meter).to_contain_text("剩余 77.5 GB")
         page.locator("label").filter(has=radio("Cloudflare")).click()
-        adjust_hk.click()
-        limit.fill("0")
+        adjust_local.click()
+        local_limit.fill("0")
         patch = save("暂停香港中转")
-        expect(settings).to_contain_text("已暂停")
+        expect(local_meter).to_contain_text("已暂停")
         assert patch["method"] == "worker" and "usage" not in patch and "taiwan" not in patch
         force.click()
         expect(radio("香港中转")).to_have_count(0)
@@ -219,7 +219,7 @@ def exercise(browser, base, upstream, width, scheme, motion):
         section = page.get_by_role("button", name="重新检测", exact=True).locator("xpath=ancestor::section[1]")
         section.screenshot(path=out / f"settings-{width}.png", animations="disabled")
         assert not errors, errors
-        print(f"PASS {width} {motion} · Taiwan={configured}, quota, correction, pin, zero, release, settings", flush=True)
+        print(f"PASS {width} {motion} · remote relay={configured}, quota, correction, pin, zero, release, settings", flush=True)
     except Exception:
         page.screenshot(path=out / f"failure-{width}.png")
         print("Page errors:", errors, flush=True)

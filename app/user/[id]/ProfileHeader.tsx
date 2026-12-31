@@ -39,8 +39,8 @@ import { getAssetUrl } from '@/lib/utils';
 import { ICON } from '@/lib/icons';
 import type { ProfileUser } from '@/lib/types/user';
 
-/** The banner's box, with a picture — 4:1 on sm+ (matching the cropper) and 3:1 on phones so wide art stays framed. */
-const BANNER_BOX = 'aspect-[3/1] sm:aspect-[4/1] max-h-80 rounded-2xl sm:rounded-3xl';
+/** The banner's box, with a picture — 4:1 normally (matching the cropper) and 3:1 in compact columns so wide art stays framed. */
+const BANNER_BOX = 'aspect-[4/1] max-h-80 rounded-3xl compact:aspect-[3/1] compact:rounded-2xl';
 
 /**
  * The banner. With a picture it is the page's largest paint — /user/1's LCP element — so it loads
@@ -66,7 +66,7 @@ function Banner({ profile }: { profile: ProfileUser | undefined }) {
       <div
         data-sidebar-banner=""
         aria-hidden="true"
-        className="h-24 w-full rounded-2xl bg-primary-container sm:h-32 sm:rounded-3xl"
+        className="h-32 w-full rounded-3xl bg-primary-container compact:h-24 compact:rounded-2xl"
       />
     );
   return (
@@ -201,8 +201,8 @@ export default function ProfileHeader({
   return (
     <div>
       <Banner profile={profile} />
-      <div className="relative pt-12 sm:pt-16">
-        <div className="absolute -top-12 left-4 sm:-top-16 sm:left-6">
+      <div className="relative pt-16 compact:pt-12">
+        <div className="absolute -top-16 left-6 compact:-top-12 compact:left-4">
           {profile ? (
             /* The page's other large paint: eager, at high priority (R1-028). */
             <Avatar
@@ -213,12 +213,12 @@ export default function ProfileHeader({
               className="border-4 border-surface"
             />
           ) : (
-            <Skeleton className="size-24 rounded-full border-4 border-surface sm:size-32" />
+            <Skeleton className="size-32 rounded-full border-4 border-surface compact:size-24" />
           )}
         </div>
         {/* The band beside the avatar: an action appearing with the session lands in space
-            that was already there (48dp band, 40dp control; 64dp from `sm`). */}
-        <div className="absolute right-0 top-1 flex gap-2 sm:top-3">
+            that was already there (48dp compact band, 64dp otherwise, both centring a 40dp control). */}
+        <div className="absolute right-0 top-3 flex gap-2 compact:top-1">
           {profile && own && (
             <ButtonLink href={settingsHref('account')} variant="tonal" icon={<MdEdit />}>
               编辑资料
@@ -231,17 +231,17 @@ export default function ProfileHeader({
           )}
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:mt-4">
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 compact:mt-2">
           <h1
             className={
               profile
-                ? 'text-headline-s sm:text-headline-m min-w-0 max-w-full wrap-anywhere text-on-surface'
+                ? 'text-headline-m compact:text-headline-s min-w-0 max-w-full wrap-anywhere text-on-surface'
                 : 'sr-only'
             }
           >
             {profile ? profile.username : '个人资料'}
           </h1>
-          {!profile && <Skeleton className="h-8 w-40 sm:h-9 sm:w-48" />}
+          {!profile && <Skeleton className="h-9 w-48 compact:h-8 compact:w-40" />}
           {profile && (
             <>
               {/* Ordinary users carry no role mark (R7-015): "this person is a person" is not an
@@ -320,7 +320,7 @@ export default function ProfileHeader({
         )}
 
         {profile && held.length > 0 && now !== null && (
-          <div className="mt-6">
+          <div className="mt-section">
             <BadgeWall
               badges={held}
               equipped={new Set(worn.map((badge) => badge.badge_name))}
@@ -331,7 +331,7 @@ export default function ProfileHeader({
         )}
 
         {profile && derpiProfileHref(profile) && (
-          <div className="mt-6">
+          <div className="mt-section">
             <DerpiAccountCard profile={profile} own={own} />
           </div>
         )}

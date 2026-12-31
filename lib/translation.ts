@@ -86,7 +86,6 @@ export type ImageTranslationPhase =
   | 'idle'
   /** Asking the service to take it. */
   | 'requesting'
-  | 'queued'
   | 'translating'
   /** Fetching the finished picture, so it can be shown decoded. */
   | 'loading'
@@ -97,8 +96,6 @@ export type ImageTranslationPhase =
 
 export interface ImageTranslation {
   phase: ImageTranslationPhase;
-  /** Jobs ahead in the queue while `queued`. */
-  queueAhead: number;
   /** The translated picture once `ready`. */
   url: string | null;
   /** Whether the translated picture is the one on screen. */
@@ -114,7 +111,6 @@ export interface ImageTranslation {
 interface ImageTranslationState {
   key: string;
   phase: ImageTranslationPhase;
-  queueAhead: number;
   url: string | null;
   shown: boolean;
   message: string | null;
@@ -122,7 +118,7 @@ interface ImageTranslationState {
 
 function idle(key: string): ImageTranslationState {
   const url = imageCache.get(key) ?? null;
-  return { key, phase: url ? 'ready' : 'idle', queueAhead: 0, url, shown: false, message: null };
+  return { key, phase: url ? 'ready' : 'idle', url, shown: false, message: null };
 }
 
 /** Resolves once the picture is decoded; rejects if it cannot be drawn. */
@@ -181,7 +177,7 @@ function waitVisible(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * The job itself: queue, poll, fetch the result decoded. Module scope rather than inside the
+ * The job itself: submit, poll, fetch the result decoded. Module scope rather than inside the
  * hook, so the hook stays one the React Compiler can lower.
  */
 async function translatePicture(
@@ -190,11 +186,11 @@ async function translatePicture(
   patch: (next: Partial<ImageTranslationState>) => void,
   onWaitedFinish: () => void,
 ): Promise<void> {
-  patch({ phase: 'requesting', message: null, queueAhead: 0 });
+  patch({ phase: 'requesting', message: null });
   let waited = false;
   try {
     let status = await requestImageTranslation(sourceUrl, signal);
-    for (let polls = 0; ; polls += 1) {
+    for (let polls = 0; !signal.aborted; polls += 1) {
       if (status.state === 'completed' && status.translatedUrl) {
         const url = status.translatedUrl;
         patch({ phase: 'loading' });
@@ -204,6 +200,7 @@ async function translatePicture(
           if (!signal.aborted) patch({ phase: 'failed', message: '译图加载失败，请稍后再试' });
           return;
         }
+        if (signal.aborted) return;
         imageCache.set(sourceUrl, url);
         patch({ phase: 'ready', url, shown: true });
         if (waited) onWaitedFinish();
@@ -218,11 +215,11 @@ async function translatePicture(
         return;
       }
       patch({
-        phase: status.state === 'translating' ? 'translating' : 'queued',
-        queueAhead: status.queueAhead,
+        phase: 'translating',
       });
       waited = true;
       await waitVisible(POLL_INTERVAL_MS, signal);
+      if (signal.aborted) return;
       status = await pollImageTranslation(sourceUrl, signal);
     }
   } catch (error) {
@@ -231,7 +228,7 @@ async function translatePicture(
 }
 
 /**
- * The one-click image translation for one picture: queue it with the translation service, poll
+ * The one-click image translation for one picture: submit it to the translation service, poll
  * the job, fetch the result decoded, and switch between it and the original. Keyed by the
  * picture's raw URL; a step to another picture abandons the polling (the job carries on at the
  * service, and asking again later answers at once when it has finished).
@@ -295,7 +292,6 @@ export function useImageTranslation(
 
   return {
     phase: current.phase,
-    queueAhead: current.queueAhead,
     url: current.url,
     shown: current.phase === 'ready' && current.shown,
     message: current.message,

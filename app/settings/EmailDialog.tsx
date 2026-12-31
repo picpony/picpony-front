@@ -207,7 +207,7 @@ export default function EmailDialog({
         )
       }
     >
-      <div key={step} className={cn(stepChanged && 'animate-page-transition')}>
+      <div key={step} className={cn(stepChanged && 'animate-overlay-swap')}>
         {step === 'change' ? (
           <form id="email-change-form" onSubmit={submitChange} noValidate className="space-y-4">
             <Input

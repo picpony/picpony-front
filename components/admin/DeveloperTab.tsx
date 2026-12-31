@@ -203,7 +203,7 @@ export default function DeveloperTab({ token, viewerId, role }: AdminPanelProps)
       render: (user) => (
         <span className="text-on-surface-variant">
           {[
-            user.upstream_identity?.name || '未核验',
+            user.upstream_identity?.name || '暂无原站账号信息',
             user.key_hint ? `API Key 已绑定（${user.key_hint}）` : 'API Key 未绑定',
           ].join(' · ')}
         </span>

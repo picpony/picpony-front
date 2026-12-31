@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { installBrowserEnv, readRepoFile } from '../helpers/env.mjs';
+import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('detail.test');
 
@@ -111,13 +112,13 @@ test("a translation is the backend's words, and a failure is its sentence rather
   await assert.rejects(translate.translateText('   '), /没有可翻译的内容/);
 });
 
-test("the image translation job reads the queue, the finished picture and the service's own failure", async () => {
+test("the image translation job reads Lens progress, the finished picture and the service's own failure", async () => {
   const answers = [
-    { status: 'pending', translated_url: null, error_message: null, queue_ahead: 3, task_id: 9 },
+    { status: 'translating', translated_url: null, error_message: null },
     { status: 'translating', translated_url: null, error_message: null, queue_ahead: 0 },
     {
       status: 'completed',
-      translated_url: '/api/v1/translation/files/abc.png',
+      translated_url: '/api/v1/translation/files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg',
       error_message: null,
       queue_ahead: 0,
     },
@@ -131,18 +132,20 @@ test("the image translation job reads the queue, the finished picture and the se
   });
   const source = 'https://derpicdn.net/img/view/2026/1/1/1.png';
   assert.deepEqual(await translate.requestImageTranslation(source), {
-    state: 'pending',
+    state: 'translating',
     translatedUrl: null,
-    queueAhead: 3,
   });
   assert.equal((await translate.pollImageTranslation(source)).state, 'translating');
   const done = await translate.pollImageTranslation(source);
   assert.equal(done.state, 'completed');
-  assert.equal(done.translatedUrl, '/api/v1/translation/files/abc.png', 'served through the same-origin proxy');
+  assert.equal(
+    done.translatedUrl,
+    '/api/v1/translation/files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg',
+    'served through the same-origin proxy',
+  );
   assert.deepEqual(await translate.pollImageTranslation(source), {
     state: 'failed',
     translatedUrl: null,
-    queueAhead: 0,
     message: '图片过大',
   });
   assert.equal(
@@ -170,7 +173,7 @@ test("the image translation job reads the queue, the finished picture and the se
       {
         error: {
           code: 'IMAGE_TRANSLATION_PROVIDER_UNAVAILABLE',
-          message: 'Lens 图片翻译线路尚未迁移',
+          message: 'Lens 服务密钥未配置或不可读取',
         },
       },
       { status: 503 },
@@ -189,6 +192,47 @@ test("the image translation job reads the queue, the finished picture and the se
     }),
   );
   assert.equal(await translate.readTranslateEnabled(), false);
+});
+
+test('each reveal of the same decoded translation keeps the original through the new fade', async () => {
+  const hooks = createReactHarness();
+  const { default: DetailImage } = loadTsModule('components/DetailImage.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      '@/lib/imageLoader': { createInitialAttempt: (url) => ({ url }) },
+      '@/lib/utils': { cn: (...values) => values.join(' ') },
+      './detail/useDetailMediaHeroBridge': { useDetailMediaHeroBridge: () => ({ finalReadyRef: { current: false } }) },
+    },
+  });
+  const render = (showTranslation) => {
+    const tree = hooks.render(() =>
+      DetailImage({
+        imageId: 1,
+        finalSrc: 'original',
+        previewSrc: 'preview',
+        translationSrc: 'translated',
+        showTranslation,
+      }),
+    );
+    const layer = (src) => findElement(tree, (node) => node.props?.src === src).props;
+    return { translated: layer('translated'), original: layer('original'), preview: layer('preview') };
+  };
+  const decoded = { isConnected: true, complete: true, naturalWidth: 100, decode: () => Promise.resolve() };
+  render(true).translated.onLoad({ currentTarget: decoded });
+  await hooks.effects();
+  for (let i = 0; i < 2; ++i) {
+    const fading = render(true);
+    assert.equal(fading.translated.style.opacity, 1);
+    assert.equal(fading.original.style, undefined);
+    assert.equal(fading.preview.style, undefined);
+    fading.translated.onTransitionEnd({ propertyName: 'opacity' });
+    assert.equal(render(true).original.style.opacity, 0);
+    const restored = render(false);
+    assert.equal(restored.translated.style.opacity, 0);
+    assert.equal(restored.original.style, undefined);
+  }
+  hooks.dispose();
 });
 
 test('a download is named by the picture', () => {

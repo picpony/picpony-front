@@ -427,8 +427,8 @@ export async function runOpening(
 
     /* **Flight-first deferred route mount.** The press already prefetched the `/pic/[id]` RSC
        payload off-DOM (`lib/useHero.ts`) and claimed the provisional Back barrier (`startOpening`),
-       while `watchImageHeroFlightUpgrade` sharpens the flyer directly from the `warmDetailFinal`
-       probe. Holding `router.push` until `opening.flight` lands — and past any brief active
+       while `watchImageHeroFlightUpgrade` sharpens the flyer from the detail image.
+       Holding `router.push` until `opening.flight` lands — and past any brief active
        scroll burst on the Stage, bounded by `HERO_LANDED_ROUTE_DEFER_MAX_MS` — keeps `<PicDetail>`
        mount, style/layout, and dual-overlay RenderPasses completely off the flight frames. */
     let deferElapsed = 0;
@@ -505,7 +505,7 @@ export function launchFlight(
       () => releaseArmedBackground(session),
     );
   session.visual.add(flight.release);
-  /* The card's bitmap is sized for a card: repaint the flyer from the press's final probe (or
+  /* The card's bitmap is sized for a card: repaint the flyer from the flight's detail probe (or
      routed final `<img>` fallback) the moment it decodes, mid-flight. It checks
      `canvas.isConnected` before every repaint, so disposal order does not matter.
      See `lib/hero/upgrade.ts`. */

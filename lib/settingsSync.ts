@@ -73,6 +73,8 @@ import { isAborted, isApiError } from './api/errors';
 import { syncLinePrefs } from './route';
 import { parseSortField } from './searchQuery';
 import { defaultSearchSort } from './searchState';
+import { groupIds, quickTags } from './searchShortcuts';
+import { parseStoredShortcut, quickTagLayout, type QuickTagLayout } from './quickTagFolders';
 import { queueSettingsUpdate } from './settingsUpdates';
 import {
   CUSTOM_PALETTE,
@@ -578,6 +580,44 @@ const defaultFaveFolderSetting: SyncedSetting<DefaultFolder> = {
   equals: (a, b) => a.id === b.id && a.name === b.name,
 };
 
+function storedLayout(value: QuickTagLayout) {
+  return value.folders.length || value.placement === 'above' || value.groupOffsets || value.categories
+    ? JSON.stringify(value)
+    : null;
+}
+
+/** Unlike the public-folder set, the order of a shortcut list is part of its value. */
+function accountList<T extends string | number>(
+  id: 'tagGroupOrder' | 'searchGroupIds' | 'searchQuickTags',
+  parse: (value: unknown) => T[],
+): SyncedSetting<T[]> {
+  return {
+    id,
+    cloudKeys: [id],
+    scope: 'account',
+    fallback: [],
+    read: () => parse(parseStoredShortcut(readStored(LS_KEYS[id]))),
+    write: (value) => writeStored(LS_KEYS[id], value.length ? JSON.stringify(value) : null),
+    fromCloud: (settings) => parse(settings[id]),
+    toCloud: (value) => ({ [id]: value }),
+    equals: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]),
+  };
+}
+
+const searchQuickLayoutSetting: SyncedSetting<QuickTagLayout> = {
+  id: 'searchQuickLayout',
+  cloudKeys: ['searchQuickLayout'],
+  scope: 'account',
+  fallback: quickTagLayout(null),
+  // Compare the stored references independently so deleting a tag also queues its layout cleanup.
+  read: () => quickTagLayout(parseStoredShortcut(readStored(LS_KEYS.searchQuickLayout))),
+  write: (value) => writeStored(LS_KEYS.searchQuickLayout, storedLayout(value)),
+  fromCloud: (settings) =>
+    quickTagLayout(settings.searchQuickLayout, quickTags(settings.searchQuickTags), groupIds(settings.searchGroupIds)),
+  toCloud: (value) => ({ searchQuickLayout: value }),
+  equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+};
+
 function folderIdsOf(value: unknown): number[] | null | undefined {
   if (value === null) return null;
   if (!Array.isArray(value)) return undefined;
@@ -680,6 +720,9 @@ const detailMobileStepButtonsSetting: SyncedSetting<boolean> = {
   equals: same,
 };
 
+// Existing cloud preferences and pending writes use this identifier.
+export const API_RELAY_SETTING = 'useHongKongRelay';
+
 /**
  * Every synced setting, including the mascot's device preferences and entrance motion
  * (which uses the entrance-motion store and cookie).
@@ -693,6 +736,10 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   storedBoolean('showTagCounts', LS_KEYS.showTagCounts, false),
   storedBoolean('showChineseTags', LS_KEYS.showChineseTags, true),
   storedBoolean('semanticSearch', LS_KEYS.semanticSearch, true),
+  accountList('tagGroupOrder', groupIds),
+  accountList('searchGroupIds', groupIds),
+  accountList('searchQuickTags', quickTags),
+  searchQuickLayoutSetting,
   detailLayoutSetting,
   storedBoolean('detailMobilePullDismiss', LS_KEYS.detailMobilePullDismiss, true),
   storedBoolean('detailMobileSwipeStep', LS_KEYS.detailMobileSwipeStep, true),
@@ -707,7 +754,7 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   storedChoice('defaultSearchSort', LS_KEYS.searchSort, 'created_at', (raw) =>
     typeof raw === 'string' && raw ? defaultSearchSort(raw) : undefined,
   ),
-  storedBoolean('useHongKongRelay', LS_KEYS.useHongKongRelay, true, { effects: ['lines'] }),
+  storedBoolean(API_RELAY_SETTING, LS_KEYS.useApiRelay, true, { effects: ['lines'] }),
   paletteSetting,
   paletteHuesSetting,
   festiveEffectsSetting,
@@ -739,13 +786,17 @@ export interface SyncedValues {
   showTagCounts: boolean;
   showChineseTags: boolean;
   semanticSearch: boolean;
+  tagGroupOrder: number[];
+  searchGroupIds: number[];
+  searchQuickTags: string[];
+  searchQuickLayout: QuickTagLayout;
   detailLayout: DetailLayout;
   detailMobilePullDismiss: boolean;
   detailMobileSwipeStep: boolean;
   detailMobileStepButtons: boolean;
   defaultHomeSort: string;
   defaultSearchSort: string;
-  useHongKongRelay: boolean;
+  [API_RELAY_SETTING]: boolean;
   palette: PaletteChoice;
   paletteHues: PaletteHues;
   festiveEffects: boolean;
@@ -1115,6 +1166,7 @@ export function adoptCloudSettings(token: string, user: AccountRecord, startedAt
   if (!('settings' in user)) return;
   const settings = parseSettingsObject(user.settings);
   const revision = typeof user.settings_revision === 'number' ? user.settings_revision : 0;
+  const firstRead = base?.token !== token;
   base = { token, settings, revision, startedAt, at: startedAt < baseStaleBefore ? 0 : Date.now() };
   paletteVersion += 1;
   const effects = new Set<SettingEffect>();
@@ -1132,7 +1184,7 @@ export function adoptCloudSettings(token: string, user: AccountRecord, startedAt
     changed = true;
     effects.add('browsing');
   }
-  if (changed) publish(effects);
+  if (firstRead || changed) publish(effects);
   if (pending.size) schedule(0);
 }
 
@@ -1149,8 +1201,66 @@ function markChanged(id: string) {
   schedule(WRITE_DELAY_MS);
 }
 
+/** Read the current value at event time, e.g. after a deletion has been acknowledged. */
+export function readSyncedSetting<K extends SyncedId>(id: K): SyncedValues[K] {
+  return entryOf(id).read();
+}
+
+type ShortcutSetting = 'searchQuickTags' | 'searchGroupIds' | 'searchQuickLayout' | 'tagGroupOrder';
+
+/** Undo completed storage writes on a quota error. Publish and queue only a complete edit. */
+export function writeShortcutStorage(entries: [string, string | null][]): boolean {
+  const undo: [string, string | null][] = [];
+  try {
+    for (const [key, value] of entries) {
+      const previous = localStorage.getItem(key);
+      if (previous === value) continue;
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      undo.push([key, previous]);
+    }
+    return true;
+  } catch {
+    for (const [key, value] of undo.reverse()) writeStored(key, value);
+    return false;
+  }
+}
+
+/** A change from /tag-groups must also remove stale folder references and offsets. */
+export function changeShortcutSettings(patch: Partial<Pick<SyncedValues, ShortcutSetting>>): boolean {
+  if (patch.searchGroupIds && !patch.searchQuickLayout) {
+    const layout = searchQuickLayoutSetting.read();
+    if (layout.groupOffsets || layout.folders.some((folder) => folder.groupIds?.length)) {
+      const before = new Set(readSyncedSetting('searchGroupIds'));
+      const tags = patch.searchQuickTags ?? readSyncedSetting('searchQuickTags');
+      if (layout.groupOffsets) {
+        for (const pin of patch.searchGroupIds) if (!before.has(pin)) layout.groupOffsets[pin] = tags.length;
+      }
+      patch = { ...patch, searchQuickLayout: quickTagLayout(layout, tags, patch.searchGroupIds) };
+    }
+  }
+  const dirty: ShortcutSetting[] = [];
+  const entries: [string, string | null][] = [];
+  for (const id of Object.keys(patch) as ShortcutSetting[]) {
+    const value = patch[id];
+    if (value === undefined || entryOf(id).equals(value, readSyncedSetting(id))) continue;
+    dirty.push(id);
+    const encoded = Array.isArray(value) ? (value.length ? JSON.stringify(value) : null) : storedLayout(value);
+    entries.push([LS_KEYS[id], encoded]);
+  }
+  if (!dirty.length) return true;
+  if (!writeShortcutStorage(entries)) return false;
+  for (const id of dirty) markChanged(id);
+  publish([]);
+  return true;
+}
+
 /** Change a synced setting on this device and queue it for the account. */
 export function changeSyncedSetting<K extends SyncedId>(id: K, value: SyncedValues[K]) {
+  if (id === 'searchGroupIds') {
+    changeShortcutSettings({ searchGroupIds: groupIds(value) });
+    return;
+  }
   const entry = entryOf(id);
   if (entry.equals(value, entry.read())) return;
   entry.write(value);
@@ -1339,6 +1449,15 @@ function subscribeValues(listener: () => void) {
     window.removeEventListener('settings_updated', listener);
     window.removeEventListener('storage', listener);
   };
+}
+
+/** Hydration only identifies the session. Wait for /me before replacing account lists. */
+export function useAccountSettingsReady(token: string | null) {
+  return useSyncExternalStore(
+    subscribeValues,
+    () => !token || base?.token === token,
+    () => false,
+  );
 }
 
 /**

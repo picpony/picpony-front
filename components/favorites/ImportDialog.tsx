@@ -19,7 +19,7 @@ import { ProgressBody, StopButton, type ProgressState } from './ProgressDialog';
  * pictures are not favourited yet; the run itself is the caller's.
  *
  * **One dialog, two faces** (M1-010): 导入 turns the question into the run's meter in place — the
- * run's face fading in over the question's on the pane swap's keyframe, as `AuthModal` swaps its
+ * run's face fading in over the question on the overlay clock, as `AuthModal` swaps its
  * steps. It used to be two dialogs crossing on separate clocks, two scrims stacked darker than one
  * and the leaving one reading 本页有 0 张…. Both faces share one grid cell, so the dialog keeps the
  * question's height for the run and never moves on the screen. While the run is up it is not
@@ -57,8 +57,11 @@ export default function ImportDialog({
   const [shownCount, setShownCount] = useState(count);
   if (open && count !== shownCount) setShownCount(count);
   const [run, setRun] = useState(progress);
-  if (progress && progress !== run) setRun(progress);
-  /* The run's face once it has started, until the dialog has gone. */
+  // A reopen can reverse Modal’s exit before onExited. Only the leaving face may keep an old run.
+  if (open && progress !== run) {
+    setRun(progress);
+    if (!progress) setChosen(null);
+  }
   const running = run !== null;
   const fallback = folders.some((folder) => folder.id === defaultFolderId)
     ? String(defaultFolderId)
@@ -82,7 +85,7 @@ export default function ImportDialog({
       maxWidth="sm"
       footer={
         running ? (
-          <StopButton key="stop" state={run} onStop={onStop} autoFocus className="animate-page-transition" />
+          <StopButton key="stop" state={run} onStop={onStop} autoFocus className="animate-overlay-swap" />
         ) : (
           <>
             <Button key="cancel" variant="text" onClick={onClose}>
@@ -102,6 +105,7 @@ export default function ImportDialog({
     >
       <div className="grid">
         <div
+          data-motion-spring="overlay"
           inert={running}
           aria-hidden={running || undefined}
           className={cn('col-start-1 row-start-1 transition-opacity spring-fast-effects', running && 'opacity-0')}
@@ -128,7 +132,7 @@ export default function ImportDialog({
           )}
         </div>
         {run && (
-          <div key="run" className="col-start-1 row-start-1 self-center animate-page-transition">
+          <div key="run" className="col-start-1 row-start-1 self-center animate-overlay-swap">
             <ProgressBody state={run} />
           </div>
         )}

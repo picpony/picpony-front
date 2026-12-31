@@ -6,7 +6,7 @@ import {
   type MediaTraffic,
   type MediaTrafficPatch,
 } from '@/lib/mediaControl';
-import { isMediaMethod, TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
+import { isMediaMethod, REMOTE_RELAY_ORIGIN, REMOTE_RELAY_METHOD } from '@/lib/mediaRoute';
 
 export type Row = Record<string, unknown>;
 export type Values = Record<string, string | boolean | string[]>;
@@ -218,14 +218,13 @@ export const galleryRouteFields: FieldSpec[] = [
     label: '第三方候选地址',
     kind: 'textarea',
     optional: true,
-    helper: '每行一个完整的 HTTPS 站点地址',
+    helper: '每行一个 HTTPS 站点根地址，最多 10 个',
   },
   {
     key: 'third_party_pass_api_key',
-    label: '向第三方线路透传用户的 API Key',
+    label: '允许旧版客户端向第三方传递 API Key',
     kind: 'boolean',
-    helper:
-      '默认关闭。关闭时，原站个人收藏和过滤器导入走 PicPony 中转；开启后，第三方服务可收到用户密钥。仅使用可信地址。',
+    helper: '仅向首选地址转发客户端自行提供的密钥，自动换站后关闭。不影响本站绑定的密钥。',
   },
 ];
 export const apiRouteFields: FieldSpec[] = [
@@ -259,6 +258,51 @@ export const quotaFields: FieldSpec[] = [
   { key: 'daily_points', label: '每日赠送点数', kind: 'number', min: 0, max: 100000 },
   { key: 'points_per_coin', label: '每金币兑换点数', kind: 'number', min: 1, max: 10000 },
 ];
+export const lensFields: FieldSpec[] = [
+  {
+    key: 'translate_enabled',
+    kind: 'boolean',
+    label: '启用图片翻译',
+    helper: '在图片详情中显示一键翻译。关闭后不再提供译图。',
+  },
+  {
+    key: 'timeout_ms',
+    kind: 'number',
+    min: 5000,
+    max: 60000,
+    label: '翻译超时（毫秒）',
+    helper: '建议 40000，包含图片识别和转码时间',
+  },
+  {
+    key: 'cache_mib',
+    kind: 'number',
+    min: 16,
+    max: 2048,
+    label: '译图缓存（MiB）',
+    helper: '调低容量会清理最近最少使用的译图',
+  },
+  {
+    key: 'api_key',
+    kind: 'password',
+    max: 512,
+    optional: true,
+    label: 'Lens 服务密钥',
+    helper: '填写独立服务的内部密钥，留空保留已保存的密钥',
+  },
+  { key: 'clear_key', kind: 'boolean', label: '清除 Lens 密钥' },
+];
+export function lensPayload(values: Values): Row {
+  const body = fieldsPayload(lensFields, values);
+  const key = text(body.api_key);
+  if (key && !/^[\x21-\x7e]{16,512}$/.test(key)) throw new FormProblem({ api_key: '请填写 16–512 位不含空格的密钥' });
+  if (body.clear_key && (key || body.translate_enabled))
+    throw new FormProblem({ form: '清除密钥前请关闭图片翻译并清空新密钥' });
+  const revision = Number(values.revision);
+  if (typeof values.revision !== 'string' || !values.revision.trim() || !Number.isSafeInteger(revision) || revision < 0)
+    throw new FormProblem({ form: '请刷新后重新核对设置' });
+  return { ...body, expected_revision: revision };
+}
+
 /** 文本翻译 (Azure Translator), `text_translation::Save`. The key is write-only: the read shows its mask. */
 export const textTranslationFields: FieldSpec[] = [
   { key: 'enabled', label: '启用文本翻译', kind: 'boolean', helper: '启用前须已保存密钥' },
@@ -1173,16 +1217,16 @@ export function storagePayload(values: Values): StorageConfigDraft {
 /** Form inputs use the same decimal GB as the monthly ledger, never binary GiB. */
 export const MEDIA_GB = 1_000_000_000;
 
-export type TrafficMethod = 'relay' | 'taiwan';
+export type TrafficMethod = 'relay' | typeof REMOTE_RELAY_METHOD;
 
-/** The editor is keyed to Hong Kong. Tie Taiwan's edits to its own month and version so a
+/** The local ledger keys the editor. Bind remote edits to their own month and version so a
  * refresh of that ledger never resets the other fields or rebases an old adjustment. */
 export function trafficFields(method: TrafficMethod, meter: MediaTraffic) {
   if (method === 'relay') return { adjust: 'adjust_traffic', limit: 'limit_gb', used: 'used_gb', token: true };
   return {
-    adjust: 'taiwan_adjust_traffic',
-    limit: 'taiwan_limit_gb',
-    used: 'taiwan_used_gb',
+    adjust: 'remote_adjust_traffic',
+    limit: 'remote_limit_gb',
+    used: 'remote_used_gb',
     token: `${meter.version}:${meter.untilMs}`,
   };
 }
@@ -1214,9 +1258,9 @@ export function mediaControlPatch(media: MediaControl, values: Values): MediaCon
     method: method === 'user' ? null : method,
     ...adjustment('relay', media),
   };
-  if (TAIWAN_MEDIA_ORIGIN && media.taiwan) {
-    const taiwan = adjustment('taiwan', media.taiwan);
-    if (taiwan.limitBytes !== undefined || taiwan.usage) patch.taiwan = taiwan;
+  if (REMOTE_RELAY_ORIGIN && media.taiwan) {
+    const remote = adjustment(REMOTE_RELAY_METHOD, media.taiwan);
+    if (remote.limitBytes !== undefined || remote.usage) patch.taiwan = remote;
   }
   if (Object.keys(errors).length) throw new FormProblem(errors);
   return patch;
@@ -1229,12 +1273,15 @@ export function routePayload(values: Values): Row {
     .filter(Boolean);
   if (
     (body.policy === 'third_party' && !urls.length) ||
-    urls.some((u) => !webUrl(u, true) || !u.startsWith('https://'))
+    urls.some((u) => !webUrl(u, true) || !u.startsWith('https://') || /[?#]/.test(u))
   )
     throw new FormProblem({
       third_party_urls: '请填写有效的 HTTPS 第三方站点地址，不含路径、账号或查询参数',
     });
-  body.third_party_urls = [...new Set(urls)].join('\n');
+  // The confirmation must list exactly the origins the relay policy can keep, in order.
+  const origins = new Set(urls.map((url) => new URL(url).origin));
+  if (origins.size > 10) throw new FormProblem({ third_party_urls: '最多可设置 10 个第三方站点地址' });
+  body.third_party_urls = [...origins].join('\n');
   if (body.policy !== 'third_party') body.third_party_pass_api_key = false;
   return body;
 }

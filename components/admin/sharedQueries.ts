@@ -49,12 +49,3 @@ export const siteStatusQuery: Resource<string, SiteStatus> = defineAdminQuery<Si
     return { maintenanceMode: data.maintenance_mode, maintenanceMessage: data.maintenance_message };
   },
 );
-
-/**
- * Image translation as the console sees it (`GET /admin/translation`): 其他功能's switch and 数据维护's
- * queue counts, one read.
- */
-export const translationQuery: Resource<string, adminApi.AdminTranslation> = defineAdminQuery(
-  'translation',
-  adminApi.adminGetTranslation,
-);

@@ -1,4 +1,13 @@
-import type { Schedule, Plan, RouteNode } from './routePlan';
+import {
+  defaults,
+  modes,
+  operations,
+  relayDefaults,
+  type Schedule,
+  type Plan,
+  type RouteNode,
+  type Rules,
+} from './routePlan';
 export type Count = {
   node: string;
   operation: string;
@@ -34,6 +43,7 @@ const labels: Record<string, string> = {
   relay_wait: '原站冷却中',
   relay_pause: '验证恢复中',
   relay_unknown: '中转暂停（未分类）',
+  service_pause: '服务暂停',
 };
 export const outcomeLabel = (result: string) => (Object.hasOwn(labels, result) ? labels[result] : result);
 export const rate = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(1) + '%' : '—');
@@ -43,6 +53,8 @@ export function describe(rows: Count[]) {
     first = sum((r) => !r.prev),
     ok = sum((r) => r.outcome === 'ok'),
     won = sum((r) => !r.prev && r.outcome === 'ok'),
+    // Only operations that reached another node count; every such chain has one last attempt.
+    transfers = sum((r) => !!r.prev && r.final),
     rescued = ok - won;
   function percentile(ratio: number) {
     let weight = 0;
@@ -64,7 +76,7 @@ export function describe(rows: Count[]) {
     health: rate(ok, ok + faults),
     final: rate(ok, first),
     firstHit: rate(won, first),
-    rescuedRate: rate(rescued, first - won),
+    rescuedRate: rate(rescued, transfers),
     amplification: first ? (attempts / first).toFixed(2) : '—',
     p50: percentile(0.5),
     p95: percentile(0.95),
@@ -74,11 +86,50 @@ export function describe(rows: Count[]) {
 export function editNode(plan: Plan, id: string, patch: Partial<RouteNode>): Plan {
   return { ...plan, nodes: plan.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) };
 }
+
+/** Match the scheduler’s public DNS roots, not the base line’s more permissive URL list. */
+function publicOrigin(value: string) {
+  try {
+    const { protocol, origin, hostname } = new URL(value);
+    return (
+      protocol === 'https:' &&
+      origin === value &&
+      value.length <= 260 &&
+      hostname.includes('.') &&
+      !/^\d+\.\d+\.\d+\.\d+$/.test(hostname) &&
+      !/\.(local|internal|localhost|lan|home\.arpa)$/.test(hostname) &&
+      hostname.split('.').every((part) => /^[a-z0-9-]{1,63}$/.test(part))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function checkPlan(p: Plan) {
+  if (
+    !Object.hasOwn(modes, p.mode) ||
+    typeof p.shadow !== 'boolean' ||
+    p.groups.length !== 3 ||
+    p.nodes.length > 12 ||
+    p.nodes.filter((n) => n.kind === 'custom').length > 10
+  )
+    return '请检查调度模式、分组和线路数量';
   if (p.mode === 'primary' && p.nodes.filter((n) => n.enabled && n.group === 0).length !== 1)
     return '主备模式需要且只能启用一条主线路';
   const seen = new Set<string>();
+  const ids = new Set<string>();
   const ok = (v: number, min: number, max: number) => Number.isInteger(v) && v >= min && v <= max;
+  const ruleError = (rules: Rules, relay = false) => {
+    for (const [key, value] of Object.entries(rules)) {
+      if (!ok(value, 1, 86400)) return '冷却时间应为 1 至 86400 秒的整数';
+      if (Object.hasOwn(relayDefaults, key)) {
+        if (!relay) return '中转专用规则只能用于内置中转线路';
+        if (value < 3) return '中转专用冷却时间至少为 3 秒';
+      } else if (!Object.hasOwn(defaults, key)) return '冷却规则无效';
+      if ((key === '500' || key === '501') && value < defaults[key]) return '500 至少保护 1200 秒，501 至少保护 60 秒';
+    }
+    return '';
+  };
   if (
     !ok(p.budget, 1000, 25000) ||
     !ok(p.recovery, 0, 1800) ||
@@ -87,35 +138,40 @@ export function checkPlan(p: Plan) {
     !ok(p.min_clients, 20, 10000)
   )
     return '请检查调度次数、预算、恢复时间和扩散阈值';
-  if (p.mode === 'fixed' && p.nodes.find((n) => n.enabled)?.ops.length !== 3) return '固定首条线路需要支持全部三种接口';
+  if (p.mode === 'fixed' && p.nodes.find((n) => n.enabled)?.ops.length !== operations.length)
+    return '固定首条线路需要支持全部三种接口';
+  for (const rules of [p.rules, ...p.groups]) {
+    const error = ruleError(rules);
+    if (error) return error;
+  }
   for (const n of p.nodes) {
-    if (!n.name.trim() || !n.ops.length || !ok(n.timeout, 500, p.budget) || !ok(n.weight, 1, 100))
-      return '请检查线路名称、支持的接口与超时预算';
-    if (n.kind === 'relay' && ((n.rules.relay_busy ?? 3) < 3 || (n.rules.relay_timeout ?? 3) < 3))
-      return '中转专用冷却时间至少为 3 秒';
-    if (n.kind === 'custom') {
-      try {
-        const u = new URL(n.url);
-        if (u.origin !== n.url || u.protocol !== 'https:' || !u.hostname.includes('.') || /^\d+\.\d+/.test(u.hostname))
-          return '请填写不带路径或参数的 HTTPS 公共域名';
-      } catch {
-        return '请输入完整的 HTTPS 站点地址';
-      }
-    }
+    if (
+      !/^[a-zA-Z0-9_-]{1,40}$/.test(n.id) ||
+      ['legacy', 'constructor', 'prototype', '__proto__'].includes(n.id) ||
+      ids.has(n.id)
+    )
+      return '线路标识无效或重复';
+    ids.add(n.id);
+    if (
+      !n.name.trim() ||
+      Array.from(n.name).length > 40 ||
+      !ok(n.group, 0, 2) ||
+      !ok(n.timeout, 500, p.budget) ||
+      !ok(n.weight, 1, 100)
+    )
+      return '请检查线路名称、分组、权重与超时预算';
+    if (!n.ops.length || new Set(n.ops).size !== n.ops.length || !n.ops.every((op) => operations.includes(op)))
+      return '请为每条线路选择支持的接口，不能重复';
+    const error = ruleError(n.rules, n.kind === 'relay');
+    if (error) return error;
+    if (n.kind !== 'custom' && (n.url !== '' || (n.kind !== 'direct' && n.kind !== 'relay')))
+      return '内置线路不能指定地址';
+    if (n.kind === 'custom' && !publicOrigin(n.url)) return '请填写不带账号、路径或参数的 HTTPS 公共域名';
     const key = n.url || n.kind;
     if (seen.has(key)) return '线路地址不能重复';
     seen.add(key);
   }
-  if (
-    p.mode !== 'legacy' &&
-    ['search', 'image', 'tags'].some((op) => !p.nodes.some((n) => n.enabled && n.ops.some((o) => o === op)))
-  )
+  if (p.mode !== 'legacy' && operations.some((op) => !p.nodes.some((n) => n.enabled && n.ops.includes(op))))
     return '请为每种接口至少启用一条线路';
-  for (const r of [p.rules, ...p.groups, ...p.nodes.map((n) => n.rules)])
-    if ((r['500'] ?? 1200) < 1200 || (r['501'] ?? 60) < 60) return '500 至少保护 1200 秒，501 至少保护 60 秒';
-  if (
-    [p.rules, ...p.groups, ...p.nodes.map((n) => n.rules)].some((r) => Object.values(r).some((v) => !ok(v, 1, 86400)))
-  )
-    return '冷却时间应为 1 至 86400 秒的整数';
   return '';
 }

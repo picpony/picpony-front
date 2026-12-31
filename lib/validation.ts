@@ -105,13 +105,7 @@ export function validatePasswordConfirmation(password: string, confirmation: str
   return null;
 }
 
-/** Only presence: see the module note on login passwords. */
-/**
- * A Derpibooru API key: 20 characters of `[A-Za-z0-9_-]`, exactly what Philomena mints and what
- * the upload hop (`app/api/upload/submit/route.ts`'s `KEY_OK`) accepts. One rule for the user's own
- * 账户 dialog (review P5-F2) and the administrator's user editor (review P6-F4), so a key either
- * can save is one publishing takes.
- */
+/** Philomena keys accepted by the account dialog and administrator editor. */
 export const API_KEY_PATTERN = /^[A-Za-z0-9_-]{20}$/;
 export const API_KEY_MESSAGE = 'API Key 须为 20 位字母、数字、- 或 _';
 

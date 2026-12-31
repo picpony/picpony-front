@@ -1,7 +1,7 @@
 import { ApiError, apiErrorMessage, toApiError } from '@/lib/api/errors';
 import { deadlineSignal } from '@/lib/api/http';
 import { MEDIA_METHODS } from '@/lib/mediaControl';
-import { mediaOrigin } from '@/lib/mediaRoute';
+import { mediaOrigin, REMOTE_RELAY_METHOD } from '@/lib/mediaRoute';
 
 // Same public original as the 5 MB probe in scripts/probes/probeDerpiEdge.mjs.
 const SAMPLE = '/img/view/2014/8/18/702641.png';
@@ -60,7 +60,7 @@ async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number)
   if (res.status !== 200 || !res.body || !/^image\/png(?:;|$)/i.test(res.headers.get('content-type') ?? '')) {
     void res.body?.cancel().catch(() => {});
     if (
-      (line === 'relay' || line === 'taiwan') &&
+      (line === 'relay' || line === REMOTE_RELAY_METHOD) &&
       res.status === 429 &&
       res.headers.get('X-Media-Quota') === 'exhausted'
     ) {
@@ -125,7 +125,7 @@ export async function testMediaSpeed(
   signal: AbortSignal,
   onProgress: (progress: MediaSpeedProgress) => void,
 ): Promise<MediaSpeedResult | null> {
-  const byLine: Record<Line, Sample[] | string> = { direct: [], worker: [], relay: [], taiwan: [] };
+  const byLine: Record<Line, Sample[] | string> = { direct: [], worker: [], relay: [], [REMOTE_RELAY_METHOD]: [] };
   for (const [index, line] of probeOrder().entries()) {
     if (signal.aborted) return null;
     const samples = byLine[line];

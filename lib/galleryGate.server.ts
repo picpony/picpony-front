@@ -1,28 +1,38 @@
 import { upstreamOrigin } from '@/lib/upstream.server';
 import { sandboxJsonError } from '@/lib/routeResponse.server';
-import { clientAddress } from '@/lib/rateLimit.server';
+import { clientAddressHeaders } from '@/lib/proxyHeaders';
 import { untilTime } from '@/lib/routePlan';
 
 // Check the trusted API, not the gallery. Neither headers nor a URL supplied by the caller select the host.
 export async function beforeGallery(headers?: Headers): Promise<Response | null> {
-  const ip = headers ? clientAddress(headers) : 'local';
+  const forwarded = new Headers();
+  if (headers) {
+    const { realIp, forwardedFor } = clientAddressHeaders(headers);
+    if (realIp) forwarded.set('x-real-ip', realIp);
+    if (forwardedFor) forwarded.set('x-forwarded-for', forwardedFor);
+  }
   try {
     const res = await fetch(upstreamOrigin() + '/api/v1/routing-state', {
       cache: 'no-store',
       redirect: 'error',
-      headers: ip === 'local' ? {} : { 'x-real-ip': ip },
+      headers: forwarded,
       signal: AbortSignal.timeout(2000),
     });
     if (res.ok) {
       const s = await res.json();
-      if (Number.isFinite(s.until) && Number.isFinite(s.now)) {
-        const until = Math.max(s.until, s.shared_until ?? 0);
+      if (Number.isFinite(s.until) && Number.isFinite(s.now) && Number.isFinite(s.shared_until ?? 0)) {
+        // An address/global hold blocks all lines. A longer egress hold must not
+        // extend it for direct or third-party reads.
+        const shared = s.until <= s.now;
+        const until = shared ? (s.shared_until ?? 0) : s.until;
         if (until <= s.now) return null;
         return sandboxJsonError(429, 'GALLERY_PAUSED', '图库服务暂时受限', {
           'Retry-After': String(Math.ceil((until - s.now) / 1000)),
-          'X-PicPony-Gallery-Stop': 'existing',
+          'X-PicPony-Gallery-Stop': shared ? 'shared' : 'existing',
         });
       }
+    } else {
+      void res.body?.cancel().catch(() => {});
     }
   } catch {
     /* Do not send a request while protection cannot be established. */

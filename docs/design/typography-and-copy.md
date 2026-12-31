@@ -15,6 +15,8 @@ Each role owns its weight, size, tracking and line height. Render exactly one ro
 
 Headings use their role's normal weight unless the call site explicitly chooses its emphasized form. Semantic heading level does not set the visual role.
 
+Use `headline-s` for page titles, full-route status titles and dialog headings. Profile names alone step to `headline-m` outside [compact columns](layout.md#page-rhythm). Use `title-l` for panel and in-page status titles, `title-m-emphasized` for sections, `title-s` for grouped-list captions, `label-m` for field and metadata captions, and `body-m` for supporting prose. A 4 dp step binds a caption to its value. Never use a boundary ink for small text.
+
 ### Font stack
 
 Geist supplies Latin glyphs; `--font-han` supplies Han glyphs in both sans and monospace stacks.
@@ -72,6 +74,8 @@ each bind the asset (backend `media::Target`). `lib/markdown.ts` converts betwee
 the document and loads in its own chunk.
 
 Import through `dynamic()` with `EditorPlaceholder` from `RichTextEditorShell`. The public handle is `focus()`; `size` selects the post/reply/compact editing area.
+
+Uploading is not complete until the image has been inserted. Keep submit gated through preview preparation; a change of editor, account or picture must not let the old insertion complete in the new draft.
 
 The editor and placeholder share the filled field’s four 8 dp corners, toolbar and
 minimum height. Editing uses `body-l` at both sizes; `.rich-text-content` supplies the same

@@ -172,6 +172,7 @@ export default function TagGroupEditor({ isOpen, initial, saving, onSave, onClos
           categories={picked.categories}
           max={MAX_TAGS_PER_TAG_GROUP}
           onRemove={remove}
+          fallbackFocus={() => tagField.current?.focus()}
           empty="暂无标签"
           disabled={saving}
         />

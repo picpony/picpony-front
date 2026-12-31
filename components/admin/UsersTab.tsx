@@ -305,7 +305,7 @@ export default function UsersTab({ token, role, viewerId }: AdminPanelProps) {
                 />
                 <IconButton
                   size="sm"
-                  variant="danger-text"
+                  variant="danger-quiet"
                   icon={<MdDeleteOutline />}
                   aria-label={`抹除用户 ${user.username}`}
                   loading={running?.id === user.id && running.action === 'delete'}

@@ -50,7 +50,18 @@ function makeTimerHarness() {
   const globals = {
     AbortSignal: FakeAbortSignal,
     setTimeout: (fn, ms) => {
-      const timer = { fn, ms, cleared: false };
+      const timer = {
+        fn,
+        ms,
+        cleared: false,
+        refreshes: 0,
+        refresh() {
+          this.refreshes++;
+        },
+        unref() {
+          return this;
+        },
+      };
       timers.push(timer);
       return timer;
     },
@@ -136,6 +147,165 @@ test('P1-F1: a bodyless request keeps the 30s budget', async () => {
   await proxy.exports.GET(request('https://app.invalid/api/v1/me'), context('me'));
   assert.deepEqual(proxy.budgets, [30_000]);
   assert.equal(proxy.timers.length, 0);
+});
+
+test('the private publish JSON has time for the origin to fetch the staged work', async () => {
+  const proxy = loadProxy(async () => Response.json({ image: { id: 2 } }));
+  const response = await proxy.exports.POST(
+    request('https://app.invalid/api/v1/me/derpi/images', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expected_credential_revision: 2 }),
+    }),
+    context('me', 'derpi', 'images'),
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(proxy.budgets, [105_000]);
+});
+
+test('only the saved translation test POST gets the longer Lens budget', async () => {
+  const proxy = loadProxy(async () => Response.json({ ok: true }));
+  for (const path of ['test', 'health']) {
+    const url = 'https://app.invalid/api/v1/admin/translation/' + path;
+    await proxy.exports.POST(
+      request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }),
+      context('admin', 'translation', path),
+    );
+  }
+  assert.deepEqual(proxy.budgets, [75_000, 30_000]);
+});
+
+test('only POST /translations gets the 40s text translation budget', async () => {
+  const proxy = loadProxy(async () => Response.json({}));
+  for (const [method, path] of [
+    ['POST', 'translations'],
+    ['GET', 'translations'],
+    ['POST', 'translation/requests'],
+  ]) {
+    const body = method === 'POST' ? '{}' : undefined;
+    await proxy.exports[method](
+      request('https://app.invalid/api/v1/' + path, { method, body, headers: { 'content-type': 'application/json' } }),
+      context(...path.split('/')),
+    );
+  }
+  assert.deepEqual(proxy.budgets, [40_000, 30_000, 30_000]);
+});
+
+function getExport(proxy, path = 'translated', signal) {
+  return proxy.exports.GET(
+    request('https://app.invalid/api/v1/editor/dictionary/exports/' + path, { signal }),
+    context('editor', 'dictionary', 'exports', ...path.split('/')),
+  );
+}
+
+test('only export downloads replace the 30s handshake with an idle timer refreshed by bytes', async () => {
+  for (const path of ['translated', 'job-1/download']) {
+    let source;
+    const body = new ReadableStream({
+      start(controller) {
+        source = controller;
+      },
+    });
+    const proxy = loadProxy(async () => {
+      assert.deepEqual(
+        proxy.live().map((timer) => timer.ms),
+        [30_000],
+      );
+      return new Response(body, { headers: { 'content-type': 'application/x-ndjson' } });
+    });
+    const response = await getExport(proxy, path);
+    assert.deepEqual(proxy.budgets, [], 'no total deadline for the file');
+    assert.deepEqual(
+      proxy.live().map((timer) => timer.ms),
+      [60_000],
+    );
+    const [idle] = proxy.live();
+    const reading = response.text();
+    for (const chunk of ['one\n', 'two\n']) {
+      source.enqueue(new TextEncoder().encode(chunk));
+      await flush();
+    }
+    assert.equal(idle.refreshes, 2);
+    source.close();
+    assert.equal(await reading, 'one\ntwo\n');
+    assert.equal(proxy.live().length, 0);
+    assert.equal(body.locked, false);
+  }
+  const ordinary = loadProxy(async () => Response.json({}));
+  await getExport(ordinary, 'job-1');
+  await getExport(ordinary, 'job-1/download/extra');
+  assert.deepEqual(ordinary.budgets, [30_000, 30_000]);
+});
+
+test('a stalled export handshake returns 502 and releases the timer; SSE keeps no body timer', async () => {
+  const proxy = loadProxy(
+    (_url, { signal }) =>
+      new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }),
+  );
+  const pending = getExport(proxy);
+  await flush();
+  proxy.live()[0].fn();
+  assert.equal((await pending).status, 502);
+  assert.equal(proxy.live().length, 0);
+
+  const sse = loadProxy(async () => {
+    assert.deepEqual(
+      sse.live().map((timer) => timer.ms),
+      [30_000],
+    );
+    return new Response('data: done\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const response = await sse.exports.GET(
+    request('https://app.invalid/api/v1/events', { headers: { accept: 'text/event-stream' } }),
+    context('events'),
+  );
+  assert.deepEqual(sse.budgets, []);
+  assert.equal(sse.live().length, 0);
+  assert.equal(await response.text(), 'data: done\n\n');
+});
+
+test('export stalls, disconnects and read errors never complete a partial file or leak timers', async () => {
+  for (const reason of ['stall', 'disconnect', 'cancel', 'error']) {
+    let source, cancelled, signal;
+    const body = new ReadableStream({
+      start(controller) {
+        source = controller;
+        source.enqueue(Uint8Array.of(1));
+      },
+      cancel(error) {
+        cancelled = error;
+      },
+    });
+    const proxy = loadProxy(async (_url, init) => {
+      signal = init.signal;
+      return new Response(body);
+    });
+    const client = new AbortController();
+    const response = await getExport(proxy, 'translated', client.signal);
+    const reader = response.body.getReader();
+    assert.deepEqual((await reader.read()).value, Uint8Array.of(1));
+    if (reason === 'error') {
+      source.error(new Error('upstream read failed'));
+      await flush();
+      assert.equal(proxy.live().length, 0, 'an upstream error releases the timer before the next pull');
+      await assert.rejects(reader.read(), /upstream read failed/);
+    } else if (reason === 'cancel') {
+      const pending = reader.read();
+      await reader.cancel();
+      assert.equal((await pending).done, true);
+    } else {
+      const pending = reader.read();
+      if (reason === 'stall') proxy.live()[0].fn();
+      else client.abort();
+      await assert.rejects(pending, { name: reason === 'stall' ? 'TimeoutError' : 'AbortError' });
+    }
+    assert.equal(signal.aborted, true);
+    if (reason !== 'error') assert.equal(cancelled, signal.reason);
+    assert.equal(proxy.live().length, 0);
+    assert.equal(body.locked, false);
+  }
 });
 
 test('P1-F1: a body is bounded by its pace, then the answer by 30s, never by one 30s total', async () => {

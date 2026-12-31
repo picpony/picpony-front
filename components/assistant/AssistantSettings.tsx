@@ -367,18 +367,17 @@ function QuotaRow({ quota }: { quota: AssistantQuota }) {
     >
       <dl className="space-y-3 text-body-s">
         {quota.daily_points > 0 ? (
-          <div>
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="text-on-surface-variant">今日赠送 · 北京时间零点重置</dt>
-              <dd className="shrink-0 tabular-nums text-on-surface">
-                {formatExactCount(quota.daily_remaining)} / {formatExactCount(quota.daily_points)}
-              </dd>
-            </div>
-            <ProgressBar
-              className="mt-2"
-              value={gift}
-              label={`今日赠送额度剩余 ${quota.daily_remaining} / ${quota.daily_points} 点`}
-            />
+          <div className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-2">
+            <dt className="text-on-surface-variant">今日赠送 · 北京时间零点重置</dt>
+            <dd className="tabular-nums text-on-surface">
+              {formatExactCount(quota.daily_remaining)} / {formatExactCount(quota.daily_points)}
+            </dd>
+            <dd className="col-span-2">
+              <ProgressBar
+                value={gift}
+                label={`今日赠送额度剩余 ${quota.daily_remaining} / ${quota.daily_points} 点`}
+              />
+            </dd>
           </div>
         ) : (
           <div className="flex items-baseline justify-between gap-3">

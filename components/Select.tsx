@@ -83,7 +83,7 @@ export default function Select<T extends string = string>({
   'aria-label': ariaLabel,
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [cursor, setCursor] = useState({ index: -1, keyboard: false });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<PopoverHandle>(null);
   const listboxId = useId();
@@ -109,7 +109,7 @@ export default function Select<T extends string = string>({
       ? shortName
       : (selected?.label ?? placeholder);
   const firstEnabled = options.findIndex((option) => !option.disabled);
-  const cursorIndex = options[activeIndex] && !options[activeIndex].disabled ? activeIndex : firstEnabled;
+  const cursorIndex = options[cursor.index] && !options[cursor.index].disabled ? cursor.index : firstEnabled;
 
   // A route-policy update can disable a setting while its menu is open. Close
   // declaratively after commit; commit() also checks disabled for the tiny gap.
@@ -117,9 +117,10 @@ export default function Select<T extends string = string>({
     if (disabled && open) queueMicrotask(() => setOpen(false));
   }, [disabled, open]);
 
-  const openMenu = () => {
+  const openMenu = (keyboard: boolean) => {
     if (disabled) return;
-    setActiveIndex(selectedIndex >= 0 && !options[selectedIndex].disabled ? selectedIndex : firstEnabled);
+    const index = selectedIndex >= 0 && !options[selectedIndex].disabled ? selectedIndex : firstEnabled;
+    setCursor({ index, keyboard });
     setOpen(true);
   };
 
@@ -155,18 +156,18 @@ export default function Select<T extends string = string>({
     const step = (delta: number) => {
       event.preventDefault();
       if (!open) {
-        openMenu();
+        openMenu(true);
         return;
       }
-      setActiveIndex(() => {
-        const total = options.length;
-        let next = cursorIndex;
-        for (let i = 0; i < total; i++) {
-          next = (next + delta + total) % total;
-          if (!options[next].disabled) return next;
+      const total = options.length;
+      let next = cursorIndex;
+      for (let i = 0; i < total; i++) {
+        next = (next + delta + total) % total;
+        if (!options[next].disabled) {
+          setCursor({ index: next, keyboard: true });
+          return;
         }
-        return cursorIndex;
-      });
+      }
     };
 
     switch (event.key) {
@@ -179,14 +180,16 @@ export default function Select<T extends string = string>({
       case 'Home':
       case 'End':
         event.preventDefault();
-        if (open)
-          setActiveIndex(event.key === 'Home' ? firstEnabled : options.findLastIndex((option) => !option.disabled));
+        if (open) {
+          const index = event.key === 'Home' ? firstEnabled : options.findLastIndex((option) => !option.disabled);
+          setCursor({ index, keyboard: true });
+        }
         break;
       case 'Enter':
       case ' ':
         event.preventDefault();
         if (open && options[cursorIndex]) commit(options[cursorIndex]);
-        else openMenu();
+        else openMenu(true);
         break;
       case 'Escape':
         if (open) {
@@ -223,11 +226,7 @@ export default function Select<T extends string = string>({
           aria-label={compactField ? [option.label, option.supporting].filter(Boolean).join(' ') : undefined}
           aria-selected={isSelected}
           aria-disabled={option.disabled}
-          /* Resizing or scrolling the list under a stationary pointer can fire
-             pointerenter. Only actual movement should replace the keyboard cursor. */
-          onPointerMove={(event) => {
-            if (!isCursor && !option.disabled && event.pointerType !== 'touch') setActiveIndex(index);
-          }}
+          /* Hover is CSS-only. A pointer commits on click, never by moving the keyboard target. */
           onClick={() => commit(option)}
           /* Align option text with its field. Selection and the active cursor
              are independent: the cursor can leave the checked row. */
@@ -240,11 +239,9 @@ export default function Select<T extends string = string>({
               : cn(
                   'cursor-pointer ripple-secondary',
                   isSelected ? 'bg-secondary-container text-on-secondary-container forced-selected' : 'text-on-surface',
-                  /* The keyboard cursor. `state-layer` paints nothing until a pointer
-                     arrives, so arrowing through this list used to show no cursor at
-                     all — the scroll moved and the row was announced, and nothing on
-                     screen said which one it was. */
-                  isCursor ? 'state-layer-active' : 'state-layer',
+                  /* A selection is not a hover or a keyboard focus. Opening by tap must
+                     not darken the checked row with a permanent second layer. */
+                  isCursor && cursor.keyboard ? 'state-layer-active' : 'state-layer',
                 ),
           )}
         >
@@ -307,13 +304,14 @@ export default function Select<T extends string = string>({
     </span>
   );
 
-  // Keep the arrow on the same overlay tier and speed as the anchored menu.
+  // CSS supplies the resting pose. The attached list drives the turn from its own reveal.
   const arrow = (
     <MdExpandMore
       data-motion-spring="overlay"
+      data-list-chevron=""
       size={labelled && !compactField ? ICON.standard : ICON.control}
       aria-hidden="true"
-      className={`shrink-0 text-on-surface-variant transition-[rotate,color] ${open ? 'menu-enter rotate-180' : 'menu-exit rotate-0'}`}
+      className={`shrink-0 text-on-surface-variant transition-colors spring-fast-effects ${open ? 'rotate-180' : 'rotate-0'}`}
     />
   );
 
@@ -334,7 +332,9 @@ export default function Select<T extends string = string>({
        reader was listening to, so arrowing through the list moved the scroll,
        painted the cursor and announced nothing. */
     'aria-activedescendant': open && cursorIndex >= 0 ? `${listboxId}-${cursorIndex}` : undefined,
-    onClick: () => (open ? close() : openMenu()),
+    // The ripple follows the press. Let the browser cancel a drag or scroll
+    // before toggling the list, and keep click-only activation available.
+    onClick: (event: React.MouseEvent<HTMLButtonElement>) => (open ? close() : openMenu(event.detail === 0)),
     onKeyDown: handleKeyDown,
   };
 

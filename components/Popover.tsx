@@ -15,8 +15,8 @@ import { createPortal } from 'react-dom';
 import { cn, clamp } from '@/lib/utils';
 import { motionTier, scaledMs } from '@/lib/appearance';
 import { HANDOFF_MS } from '@/lib/motionTokens';
-import { COMPONENT_SPRING_MS, SPRING_MS } from '@/lib/spring';
-import { listReveal, listTracks } from '@/lib/optionListMotion';
+import { SPRING_MS } from '@/lib/spring';
+import { LIST_SPRING, listReveal, listTracks } from '@/lib/optionListMotion';
 import { springTiming } from '@/lib/springTiming';
 import { observeAnchorReflow } from '@/lib/anchorReflow';
 import { readKeyboardViewport, subscribeKeyboardViewport } from '@/lib/keyboardInset';
@@ -133,7 +133,7 @@ export function suggestionRow({
 }: { variant?: 'menu' | 'search'; lines?: 1 | 2 } = {}): SuggestionRow {
   if (variant === 'search') return { className: `${ROW_BASE} min-h-14 rounded-xs px-3`, height: 56 };
   if (lines === 2) return { className: `${ROW_BASE} min-h-14 rounded-xs px-1 sm:px-2`, height: 56 };
-  return { className: `${ROW_BASE} min-h-10 pointer-coarse:min-h-12 rounded-xs px-1 sm:px-2`, height: undefined };
+  return { className: `${ROW_BASE} min-h-10 rounded-xs px-1 sm:px-2`, height: undefined };
 }
 
 export interface PopoverHandle {
@@ -213,14 +213,13 @@ export default function Popover({
   const nativeAnchor = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
-  const shadowRef = useRef<HTMLDivElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   /* Kept in the tree past `open` so the exit has something to play on. The
      shared hook rather than a hand-rolled flag; `Modal` and `Sheet` hold
      themselves open the same way. */
-  const rendering = useExitAnimation(open, variant === 'menu' ? SPRING_MS.fastEffects : SPRING_MS.defaultEffects);
+  const rendering = useExitAnimation(open, variant === 'menu' ? SPRING_MS.fastEffects : SPRING_MS[LIST_SPRING[0]]);
   const placedPanel = useRef<HTMLDivElement | null>(null);
   const revealPose = useRef<{ progress: number; velocity: number } | null>(null);
   /* Only replacement search results resize the content; the initial reveal
@@ -280,13 +279,16 @@ export default function Popover({
   const measure = useCallback(
     (rect: DOMRect, bounds = viewportBounds(variant === 'menu' ? null : anchorRef.current)) => {
       // Until the width commits, use the row estimate. Afterwards account for
-      // wrapped labels, supporting lines and the larger touch target. Never
+      // wrapping, supporting lines and touch-sized command rows. Never
       // measure the animated height of a changing search suggestion list.
       const panel = panelRef.current;
       const content = contentRef.current;
       const scroll = scrollRef.current;
       const measuredHeight =
-        variant === 'field' && panel && content && scroll && Math.abs(panel.offsetWidth - rect.width) < 1
+        panel &&
+        content &&
+        scroll &&
+        (variant === 'menu' || (variant === 'field' && Math.abs(panel.offsetWidth - rect.width) < 1))
           ? content.offsetHeight + panel.offsetHeight - scroll.offsetHeight
           : undefined;
       const estimate = Math.min(measuredHeight ?? estimatedHeight ?? maxHeight, maxHeight);
@@ -309,7 +311,7 @@ export default function Popover({
       const up = keepAbove || (estimate > spaceBelow && spaceAbove > spaceBelow);
       const available = clamp(up ? spaceAbove : spaceBelow, 0, maxHeight);
       const fitted =
-        content && measuredHeight
+        variant === 'field' && content && measuredHeight
           ? measuredHeight > available
             ? fitOptions(content, measuredHeight - content.offsetHeight, available)
             : maxHeight
@@ -322,6 +324,7 @@ export default function Popover({
         // Native anchors resolve after animation callbacks, before paint. A
         // rect read in the scroll event would still see the previous snapshot.
         const pinned = attached && nativeAnchor.current;
+        if (attached) panel.style.setProperty('--list-trigger-height', `${rect.height}px`);
         panel.style.left = pinned ? 'anchor(left)' : `${left}px`;
         panel.style.top = up ? 'auto' : pinned ? 'anchor(bottom)' : `${rect.bottom + gap}px`;
         panel.style.bottom = !up ? 'auto' : pinned ? 'anchor(top)' : `${window.innerHeight - rect.top + gap}px`;
@@ -358,7 +361,10 @@ export default function Popover({
   }, [open, variant, measure, placement.width]);
 
   const listSide = placement.attached ? (placement.up ? 'above' : 'below') : undefined;
-  /* Mirror the trigger’s cap on the detached surface. */
+  // A keyboard resize can change a list from one row to six without flipping it.
+  // Rebase the percentage tracks on the new height so the crest stays within 8dp.
+  const listLimit = listSide ? placement.available : undefined;
+  /* Carry the trigger shape into the portal through the exit. */
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
     const panel = panelRef.current;
@@ -366,7 +372,11 @@ export default function Popover({
     if (anchor.dataset.shape === 'pill') {
       panel.setAttribute('data-list-cap', anchor.dataset.size === 'sm' ? 'compact' : 'regular');
     }
-    return () => panel.removeAttribute('data-list-cap');
+    panel.toggleAttribute('data-list-paired', !!anchor.closest('.m3-field-pair'));
+    return () => {
+      panel.removeAttribute('data-list-cap');
+      panel.removeAttribute('data-list-paired');
+    };
   }, [anchorRef, listSide, rendering]);
 
   useLayoutEffect(() => {
@@ -396,20 +406,19 @@ export default function Popover({
     // Wait for the measured width and side to commit before seeding either kind of
     // menu. Starting with a previous placement would immediately restart the entrance.
     if (placement.width !== geometry.rect.width || placement.up !== geometry.up) return;
+    if (listLimit !== undefined && listLimit !== geometry.available) return;
     if (matchAnchorWidth && placement.width <= 0) return;
 
     const tier = motionTier('overlay');
     const morph = variant === 'menu' && tier === 'standard';
     const surface = surfaceRef.current;
-    const shadow = shadowRef.current;
     const mask = windowRef.current;
     const slot = mask?.querySelector<HTMLDivElement>(':scope > .os-slot-popover');
-    const reveal = surface && shadow && mask && slot && listSide && tier === 'standard';
+    const reveal = surface && mask && slot && listSide && tier === 'standard';
     // Read the resting corner before animating only the edge facing the list.
     const controls = anchor.matches('button')
       ? [anchor]
       : Array.from(anchor.querySelectorAll<HTMLElement>(':scope > fieldset, :scope > button'));
-    const paired = !!anchor.closest('.m3-field-pair');
     const radius = anchor.dataset.shape === 'pill' ? geometry.rect.height / 2 : 8;
     const panelHeight = reveal ? panel.offsetHeight : 0;
     const rowInset = reveal ? Math.max(0, (panelHeight - slot.clientHeight) / 2) : 0;
@@ -435,16 +444,13 @@ export default function Popover({
     const pose = revealPose.current;
     const fromScale = firstPlacement && open ? 0 : (pose?.progress ?? 1);
     const toScale = open || !reveal ? 1 : 0;
-    // Fade content separately; keep the moving surface opaque over page text.
-    const fadeTarget = reveal ? slot : panel;
-    const fromOpacity = firstPlacement && open ? '0' : getComputedStyle(fadeTarget).opacity;
+    const fromOpacity = firstPlacement && open ? '0' : panelStyle.opacity;
     const fromContentOpacity = firstPlacement && open && morph ? '0' : getComputedStyle(content).opacity;
     const transform = open ? 'none' : collapsed;
     const opacity = open ? '1' : '0';
     panel.style.transform = transform;
     panel.style.opacity = opacity;
-    if (slot) slot.style.opacity = reveal ? opacity : '1';
-    if (surface && shadow) surface.style.transform = shadow.style.transform = 'none';
+    if (surface) surface.style.transform = 'none';
     if (mask && slot) mask.style.transform = slot.style.transform = 'none';
     content.style.opacity = morph && !open ? '0' : '1';
 
@@ -457,44 +463,63 @@ export default function Popover({
       (!reveal || fromScale === toScale)
     )
       return;
-    const timing = springTiming('fastSpatial', 'overlay');
-    const fade = springTiming(reveal && !open ? 'defaultEffects' : 'fastEffects', 'overlay');
-    const running = [fadeTarget.animate([{ opacity: fromOpacity }, { opacity }], { ...fade, fill: 'both' })];
+    const running: Animation[] = [];
     let readPose: (() => { progress: number; velocity: number }) | undefined;
     if (reveal && fromScale !== toScale) {
-      const duration = open ? scaledMs(COMPONENT_SPRING_MS.optionList, 'overlay') : fade.duration;
+      const duration = scaledMs(SPRING_MS[LIST_SPRING[toScale]], 'overlay');
       const motion = listReveal(fromScale, toScale, pose?.velocity ?? 0, panelHeight, duration);
       const tracks = listTracks(motion, placement.up, rowInset);
-      const play = (node: HTMLElement, track: typeof tracks.surface) => {
+      const play = (node: Element, track: typeof tracks.surface) => {
         const animation = node.animate(track.keyframes, { duration, easing: track.easing, fill: 'both' });
         running.push(animation);
         return animation;
       };
       const backing = play(surface, tracks.surface);
-      play(shadow, tracks.surface);
       play(mask, tracks.mask);
       play(slot, tracks.rows);
+      play(slot, tracks.follow);
+      play(slot, tracks.ink);
       play(panel, tracks.visibility);
-      const joint = tracks.joint(radius, paired);
+      const arrow = anchor.querySelector<SVGElement>('[data-list-chevron]');
+      if (arrow) play(arrow, tracks.arrow);
+      const joint = tracks.joint(radius, panel.hasAttribute('data-list-paired'));
       for (const control of controls) play(control, joint);
+      // A choice waits for a confirmed click. Show the first moving sample on
+      // its first paint instead of spending a frame fully hidden. A reversal
+      // must start at the live pose; editable suggestions already follow input.
+      if (firstPlacement && open && controls.some((control) => control.matches('button[role=combobox]'))) {
+        const leadMs = Math.min(1000 / 60, duration * 0.05);
+        for (const animation of running) animation.currentTime = leadMs;
+      }
       readPose = () => {
         if (backing.currentTime == null) return { progress: toScale, velocity: 0 };
         const ms = clamp(Number(backing.currentTime), 0, duration);
         return { progress: motion.at(ms / duration), velocity: motion.velocity(ms) };
       };
+    } else if (!reveal) {
+      running.push(
+        panel.animate([{ opacity: fromOpacity }, { opacity }], {
+          ...springTiming('fastEffects', 'overlay'),
+          fill: 'both',
+        }),
+      );
     }
     if (fromTransform !== transform) {
-      running.push(panel.animate([{ transform: fromTransform }, { transform }], { ...timing, fill: 'both' }));
+      running.push(
+        panel.animate([{ transform: fromTransform }, { transform }], {
+          ...springTiming('fastSpatial', 'overlay'),
+          fill: 'both',
+        }),
+      );
     }
     if (morph) {
-      const effects = springTiming('fastEffects', 'overlay');
       // Only hidden content waits for the surface to expand — the hand-off, by which the
       // unfolding spring is most of the way there. A reversal with visible text picks up its
       // opacity immediately from the current frame.
       const delay = open && Number(fromContentOpacity) < 0.05 ? scaledMs(HANDOFF_MS, 'overlay') : 0;
       running.push(
         content.animate([{ opacity: fromContentOpacity }, { opacity: content.style.opacity }], {
-          ...effects,
+          ...springTiming('fastEffects', 'overlay'),
           delay,
           fill: 'both',
         }),
@@ -516,7 +541,7 @@ export default function Popover({
       for (const animation of running) {
         // List transforms and corners are rebuilt from one live spring pose.
         // Never commit their transient values to the trigger or a new list.
-        if (animation.playState !== 'idle' && (morph || animation === running[0])) {
+        if (animation.playState !== 'idle' && !reveal) {
           try {
             animation.commitStyles();
           } catch {
@@ -526,7 +551,18 @@ export default function Popover({
         animation.cancel();
       }
     };
-  }, [open, mounted, rendering, placement.up, placement.width, listSide, anchorRef, variant, matchAnchorWidth]);
+  }, [
+    open,
+    mounted,
+    rendering,
+    placement.up,
+    placement.width,
+    listSide,
+    listLimit,
+    anchorRef,
+    variant,
+    matchAnchorWidth,
+  ]);
 
   /* Search results can change while open. Let replacement rows follow their
      content height on the layout spring; never double-animate the entrance. */
@@ -719,26 +755,25 @@ export default function Popover({
           // It must pass behind chrome, unlike a list owned by a dialog.
           placement.inPage && !layer.depth ? 'z-page-list' : 'z-popover',
           inset && 'p-2',
-          variant === 'menu' ? 'overflow-clip rounded-lg bg-surface-container shadow-e2 forced-boundary' : 'rounded-md',
+          variant === 'menu'
+            ? 'overflow-clip rounded-lg bg-surface-container shadow-e2 forced-boundary'
+            : 'm3-option-list rounded-md',
           className,
         )}
       >
         {variant !== 'menu' && (
-          <>
-            <div data-list-feather="" aria-hidden="true" className="pointer-events-none absolute -z-10">
-              <div ref={shadowRef} data-list-shadow="" className="absolute" />
-            </div>
-            <div data-list-paint="" aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
-              <div
-                ref={surfaceRef}
-                data-list-surface=""
-                className="absolute inset-0 bg-surface-container forced-boundary"
-              />
-            </div>
-          </>
+          <div data-list-paint="" aria-hidden="true" className="pointer-events-none absolute -z-10">
+            <div ref={surfaceRef} data-list-surface="" className="absolute forced-boundary" />
+          </div>
         )}
-        <div ref={windowRef} data-list-window="" className={variant === 'menu' ? 'contents' : 'flex min-h-0 flex-col'}>
-          {/* `popover-scrollbar` with `ScrollArea` floats over content with zero gutter,
+        {/* The outer clip holds the seam still; only the inner window follows the free edge. */}
+        <div data-list-frame="" className={variant === 'menu' ? 'contents' : 'flex min-h-0 flex-col'}>
+          <div
+            ref={windowRef}
+            data-list-window=""
+            className={variant === 'menu' ? 'contents' : 'flex min-h-0 flex-col'}
+          >
+            {/* `popover-scrollbar` with `ScrollArea` floats over content with zero gutter,
           keeping short menus flush to the right edge and avoiding width shifts on growth.
 
           `overflow-y: auto` unconditionally, never a conditional hidden — the
@@ -752,25 +787,26 @@ export default function Popover({
           The viewport clips at the same corners as the options. Keeping the
           viewport relative makes it the offset parent, so `revealRow` can
           place the cursor from layout offsets rather than from a transformed rect. */}
-          <ScrollArea
-            axis="y"
-            autoHide={variant === 'menu' ? 'auto' : 'never'}
-            className={cn(
-              'os-slot-popover flex min-h-0 flex-col',
-              inset && (variant === 'menu' ? 'rounded-sm' : 'rounded-xs'),
-            )}
-            slotProps={{ 'data-os-inset': inset ? variant : undefined }}
-            viewportRef={scrollRef}
-            viewportProps={{ 'data-popover-scroller': '' }}
-            viewportClassName={cn(
-              'popover-scrollbar relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain',
-              inset && (variant === 'menu' ? 'rounded-sm' : 'rounded-xs'),
-            )}
-          >
-            <div ref={contentRef} role="presentation" className={inset ? 'flex flex-col gap-0.5' : undefined}>
-              {variant === 'menu' ? children : <ListRows open={open}>{children}</ListRows>}
-            </div>
-          </ScrollArea>
+            <ScrollArea
+              axis="y"
+              autoHide={variant === 'menu' ? 'auto' : 'never'}
+              className={cn(
+                'os-slot-popover flex min-h-0 flex-col',
+                inset && (variant === 'menu' ? 'rounded-sm' : 'rounded-xs'),
+              )}
+              slotProps={{ 'data-os-inset': inset ? variant : undefined }}
+              viewportRef={scrollRef}
+              viewportProps={{ 'data-popover-scroller': '' }}
+              viewportClassName={cn(
+                'popover-scrollbar relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain',
+                inset && (variant === 'menu' ? 'rounded-sm' : 'rounded-xs'),
+              )}
+            >
+              <div ref={contentRef} role="presentation" className={inset ? 'flex flex-col gap-0.5' : undefined}>
+                {variant === 'menu' ? children : <ListRows open={open}>{children}</ListRows>}
+              </div>
+            </ScrollArea>
+          </div>
         </div>
       </div>
     </OverlayLayerContext.Provider>,

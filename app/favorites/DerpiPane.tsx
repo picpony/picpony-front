@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MdCloudUpload, MdKey, MdStarBorder } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
-import { derpiFaves, faveFolders } from '@/lib/resources';
+import { derpiFaves, faveFolders, isCurrentDerpiCredential, useDerpiListKey } from '@/lib/resources';
 import { useScreenPage } from '@/lib/screenState';
 import { createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
@@ -13,6 +14,7 @@ import { freshIndex, importFavourites } from '@/lib/favoritesActions';
 import { resolveDefaultFolder, settled } from '@/lib/favorites';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { readToken, useSession } from '@/lib/hooks';
+import { apiKeyPrompt, derpiCredential } from '@/lib/derpiCredential';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import Button from '@/components/Button';
@@ -28,12 +30,7 @@ import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import { WithheldNotice, useDeviceRules } from '@/components/favorites/FaveGrid';
 import ImportDialog from '@/components/favorites/ImportDialog';
-import {
-  completeProgress,
-  progressLanding,
-  runSummary,
-  type ProgressState,
-} from '@/components/favorites/ProgressDialog';
+import { runSummary, useProgressRun } from '@/components/favorites/ProgressDialog';
 import { settingsHref } from '@/app/settings/tabs';
 
 /** Derpibooru's own page size: one search a page. */
@@ -51,7 +48,7 @@ function importSentence(
 }
 
 /**
- * Derpibooru — the account's favourites on Derpibooru itself (`my:faves`, read with its API key),
+ * Derpibooru — the account's favourites on Derpibooru itself (`my:faves`, read by PicPony),
  * through the device's content settings like every list here (C11, R5-024): the page says how many
  * it withheld. A missing key is its own state, pointing at the binding in 账户.
  *
@@ -61,16 +58,12 @@ function importSentence(
  */
 export default function DerpiPane({ token, active }: { token: string; active: boolean }) {
   const { user, ready } = useSession();
-  const apiKey = ready
-    ? typeof user?.derpiApiKey === 'string' && user.derpiApiKey
-      ? user.derpiApiKey
-      : null
-    : undefined;
-  const { page, setPage, turnPage } = useScreenPage('favorites:derpi', token);
-  const read = useResource(derpiFaves, apiKey ? { apiKey, page } : SKIP, {
-    keepPrevious: apiKey ?? '',
-  });
+  const owner = ready && user?.token === token ? user : null;
+  const credential = useMemo(() => derpiCredential(owner), [owner]);
   const rules = useDeviceRules();
+  const listKey = useDerpiListKey('fave-derpi', credential, rules.fp);
+  const { page, setPage, turnPage } = useScreenPage('favorites:derpi', JSON.stringify([token, credential?.revision]));
+  const read = useResource(derpiFaves, credential ? { ...credential, page } : SKIP, { keepPrevious: listKey });
 
   const data = read.data;
   const shown = useMemo(
@@ -91,12 +84,11 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
   const [pane, setPane] = useState<HTMLDivElement | null>(null);
   const [rows, setRows] = useState<HTMLDivElement | null>(null);
   const failureRef = useRef<HTMLDivElement>(null);
-  const listKey = `fave-derpi:${token}:${rules.fp}`;
 
   const readPage = useCallback(
     async (target: number) => {
-      if (!apiKey) return [];
-      const result = await derpiFaves.read({ apiKey, page: target });
+      if (!credential) return [];
+      const result = await derpiFaves.read({ ...credential, page: target });
       return rules
         .withhold(
           result.images,
@@ -104,20 +96,20 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
         )
         .images.map((image) => image.id);
     },
-    [apiKey, rules],
+    [credential, rules],
   );
   const reveal = useListReveal(readPage, page, setPage, () => pane);
   const images = shown?.images;
   const sequence = useMemo(
     () =>
-      apiKey && images && images.length > 0
+      credential && images && images.length > 0
         ? createPagedSequence({
             key: listKey,
             page: dataPage,
             current: { ids: images.map((image) => image.id), previews: images, totalPages },
             pageSize: PER_PAGE,
             fetchPage: async (target) => {
-              const result = await derpiFaves.read({ apiKey, page: target });
+              const result = await derpiFaves.read({ ...credential, page: target });
               const kept = rules.withhold(
                 result.images,
                 result.images.map((image) => image.id),
@@ -131,30 +123,45 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
             reveal,
           })
         : undefined,
-    [apiKey, images, dataPage, totalPages, listKey, rules, reveal],
+    [credential, images, dataPage, totalPages, listKey, rules, reveal],
   );
 
   /* ---- 导入本页到云端 ---- */
-  const folderRead = useResource(faveFolders, active ? { token } : SKIP);
+  const folderRead = useResource(faveFolders, active && credential ? { token } : SKIP);
   const folders = folderRead.data?.folders ?? [];
   const stored = useSyncedSetting('defaultFaveFolder');
-  const [importIds, setImportIds] = useState<number[] | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [progress, setProgress] = useState<ProgressState | null>(null);
-  const run = useRef<AbortController | null>(null);
-  useEffect(
+  const { progress, begin, step, stop, end } = useProgressRun();
+  const pathname = usePathname();
+  const scope =
+    active && pathname === '/favorites' && credential && !read.isPrevious && images?.length
+      ? JSON.stringify([listKey, page, images.map((image) => image.id)])
+      : null;
+  // A retained pane can leave and return to the very same page before freshIndex answers.
+  // Invalidate the check and its confirmation by identity, never a write already in progress.
+  const [pending, setPending] = useState<{ scope: string; ids: number[] | null } | null>(null);
+  const importRef = useRef<typeof pending>(null);
+  const setImport = (next: typeof pending) => {
+    importRef.current = next;
+    setPending(next);
+  };
+  useLayoutEffect(
     () => () => {
-      run.current?.abort();
+      importRef.current = null;
     },
-    [],
+    [scope],
   );
+  if (pending && pending.scope !== scope && !progress) setPending(null);
+  const importIds = pending?.ids ?? null;
 
   const startImport = async () => {
-    if (!images || checking || progress) return;
-    setChecking(true);
+    if (!scope || !images || importRef.current || progress || !credential || !isCurrentDerpiCredential(credential))
+      return;
+    const request = { scope, ids: null };
+    setImport(request);
     const outcome = await settled(freshIndex(token));
-    setChecking(false);
-    if (readToken() !== token) return;
+    if (importRef.current !== request) return;
+    setImport(null);
+    if (!isCurrentDerpiCredential(credential)) return;
     if (!outcome.ok) {
       showToast(apiErrorMessage(outcome.error, '收藏加载失败'), 'error');
       return;
@@ -162,53 +169,42 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
     const known = new Set(outcome.value.ids);
     const missing = images.map((image) => image.id).filter((id) => !known.has(id));
     if (missing.length === 0) showToast('本页的图片都已收藏到云端', 'info');
-    else setImportIds(missing);
+    else setImport({ scope, ids: missing });
   };
 
   /* The confirm turns into the run in place (`ImportDialog`, M1-010); the dialog closes once the
      run is over — after its meter has landed, when it went to the end (M1-007). */
   const runImport = async (folderId: number) => {
-    const ids = importIds ?? [];
-    if (ids.length === 0 || run.current) {
-      setImportIds(null);
-      return;
-    }
-    const controller = new AbortController();
-    run.current = controller;
-    setProgress({ title: '正在导入到云端收藏', detail: '正在导入', done: 0, total: ids.length });
+    if (!importIds || importRef.current !== pending || !credential || !isCurrentDerpiCredential(credential)) return;
+    const controller = begin('正在导入到云端收藏', '正在导入', importIds.length);
+    if (!controller) return;
     const outcome = await settled(
-      importFavourites(token, ids, folderId, {
-        signal: controller.signal,
-        onProgress: (done, total) => setProgress((current) => (current ? { ...current, done, total } : current)),
-      }),
+      importFavourites(token, importIds, folderId, { signal: controller.signal, onProgress: step }),
     );
-    if (outcome.ok && !controller.signal.aborted) {
-      setProgress(completeProgress(runSummary('已导入', outcome.value.imported.length, outcome.value.failed.length)));
-      await progressLanding();
-    }
-    run.current = null;
-    setImportIds(null);
-    setProgress(null);
+    const stopped = controller.signal.aborted;
+    await end(
+      controller,
+      outcome.ok ? runSummary('已导入', outcome.value.imported.length, outcome.value.failed.length) : null,
+    );
+    setImport(null);
     if (readToken() !== token) return;
     if (!outcome.ok) {
       showToast(apiErrorMessage(outcome.error, '导入失败'), 'error');
       return;
     }
-    showToast(...importSentence(outcome.value, controller.signal.aborted));
+    showToast(...importSentence(outcome.value, stopped));
   };
 
   const defaultFolderId = folders.length > 0 ? resolveDefaultFolder(folders, stored).id : stored.id;
 
-  if (apiKey === undefined) {
-    return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载账号信息…" />;
-  }
-  if (apiKey === null) {
+  if (!credential) {
+    const prompt = apiKeyPrompt(owner?.upstream_credential_status, '绑定后可查看你在 Derpibooru 的收藏');
+    if (!prompt) return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载账号信息…" />;
     return (
       <EmptyState
         size="pane"
         icon={<MdKey size={ICON.display} />}
-        title="需要绑定 API Key"
-        description="绑定后可查看你在 Derpibooru 的收藏"
+        {...prompt}
         action={
           <ButtonLink href={settingsHref('account')} variant="tonal">
             前往设置
@@ -246,7 +242,13 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
       <div className="mb-4 flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-body-m text-on-surface-variant tabular-nums">共 {formatCount(data.total)} 张</p>
         {shown.images.length > 0 && (
-          <Button variant="tonal" icon={<MdCloudUpload />} loading={checking} onClick={() => void startImport()}>
+          <Button
+            variant="tonal"
+            icon={<MdCloudUpload />}
+            disabled={!scope}
+            loading={pending?.ids === null}
+            onClick={() => void startImport()}
+          >
             导入本页到云端
           </Button>
         )}
@@ -271,6 +273,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
       ) : (
         <div
           ref={setRows}
+          inert={turning || undefined}
           className={`transition-opacity spring-default-effects ${turning ? 'paging-dim' : 'opacity-100'}`}
         >
           <MasonryGrid images={shown.images} entrance={false} sequence={sequence} listKey={listKey} />
@@ -281,9 +284,8 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
           currentPage={page}
           totalPages={totalPages}
           onPageChange={turnPage}
-          onPrefetchPage={(next) => derpiFaves.prefetch({ apiKey, page: next })}
+          onPrefetchPage={(next) => derpiFaves.prefetch({ ...credential, page: next })}
           disabled={turning}
-          className="mt-8"
         />
       )}
       <FailedTurnHold failed={failedTurn} rows={rows} failure={failureRef} />
@@ -296,11 +298,8 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
         onRetry={isRetryable(folderRead.error) ? folderRead.refresh : undefined}
         defaultFolderId={defaultFolderId}
         progress={progress}
-        onStop={() => {
-          run.current?.abort();
-          setProgress((current) => (current ? { ...current, stopping: true } : current));
-        }}
-        onClose={() => setImportIds(null)}
+        onStop={stop}
+        onClose={() => setImport(null)}
         onConfirm={(folderId) => void runImport(folderId)}
       />
     </div>

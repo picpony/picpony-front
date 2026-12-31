@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { MdFilterAlt, MdKey } from 'react-icons/md';
 import Button from '@/components/Button';
 import ButtonLink from '@/components/ButtonLink';
@@ -11,16 +11,12 @@ import Modal from '@/components/Modal';
 import StatusView from '@/components/StatusView';
 import { settingsHref } from '@/app/settings/tabs';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
-import {
-  getDerpiFilterTags,
-  MAX_GROUP_NAME,
-  MAX_TAGS_PER_LIST,
-  type DerpiFilterSummary,
-  type ImportedFilter,
-} from '@/lib/api/blockGroups';
+import { MAX_GROUP_NAME, MAX_TAGS_PER_LIST, type DerpiFilterSummary, type ImportedFilter } from '@/lib/api/blockGroups';
 import { ICON } from '@/lib/icons';
+import { apiKeyPrompt, derpiCredential } from '@/lib/derpiCredential';
+import { useSession } from '@/lib/hooks';
 import { SKIP, useResource } from '@/lib/resource';
-import { derpiFilters } from '@/lib/resources';
+import { derpiFilters, derpiFilterTags, isCurrentDerpiCredential } from '@/lib/resources';
 import { settle } from '@/lib/settle';
 
 /** What an import makes of a filter: its two lists, capped at a group's own bound, and the name. */
@@ -49,7 +45,6 @@ export function importOf(filter: ImportedFilter): FilterImport {
 interface DerpiFilterImportProps {
   isOpen: boolean;
   onClose: () => void;
-  apiKey: string | null;
   /** Whether a new group fits under the limit. */
   canCreate: boolean;
   /** Saves the import as a new group; resolves once it is on the list (throws on a refusal). */
@@ -66,41 +61,60 @@ function FilterRows() {
  * names, plus the plain tags its expressions name). A filter that is only expressions and
  * wildcards has nothing a block group can hold, and says so rather than making an empty group.
  */
-export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, onImport }: DerpiFilterImportProps) {
-  const read = useResource(derpiFilters, isOpen && apiKey ? { apiKey } : SKIP);
-  const [importing, setImporting] = useState<number | null>(null);
-  const [problem, setProblem] = useState<{ id: number; message: string } | null>(null);
+export default function DerpiFilterImport({ isOpen, onClose, canCreate, onImport }: DerpiFilterImportProps) {
+  const { user } = useSession();
+  const credential = derpiCredential(user);
+  const prompt = apiKeyPrompt(user?.upstream_credential_status, '需在设置中绑定 Derpibooru API Key，以读取你的过滤器');
+  const read = useResource(derpiFilters, isOpen && credential ? credential : SKIP);
+  const scope = isOpen && credential ? JSON.stringify([credential.token, credential.revision]) : null;
+  const [attempt, setAttempt] = useState<{ scope: string; id: number; message?: string } | null>(null);
+  if (attempt && attempt.scope !== scope) setAttempt(null);
+  const importing = attempt && !attempt.message ? attempt.id : null;
+  const pending = useRef<typeof attempt>(null);
+  useLayoutEffect(
+    () => () => {
+      pending.current = null;
+    },
+    [scope],
+  );
 
   const run = async (filter: DerpiFilterSummary) => {
-    if (!apiKey || importing !== null || !canCreate) return;
-    setImporting(filter.id);
-    setProblem(null);
-    const read = await settle(getDerpiFilterTags(apiKey, filter.id));
-    if (!read.ok) {
-      setProblem({ id: filter.id, message: apiErrorMessage(read.error, '导入失败') });
+    if (!scope || !credential || pending.current || !canCreate || !isCurrentDerpiCredential(credential)) return;
+    const request = { scope, id: filter.id };
+    pending.current = request;
+    setAttempt(request);
+    // A second import must use the current filter, not a retained answer undergoing revalidation.
+    const detail = await settle(derpiFilterTags.read({ ...credential, id: filter.id }, { force: true }));
+    if (pending.current !== request) return;
+    if (!isCurrentDerpiCredential(credential)) {
+      pending.current = null;
+      setAttempt(null);
+      return;
+    }
+    let message: string | undefined;
+    if (!detail.ok) {
+      message = apiErrorMessage(detail.error, '导入失败');
     } else {
-      const result = importOf(read.value);
+      const result = importOf(detail.value);
       if (result.hidden.length === 0 && result.spoilered.length === 0) {
-        setProblem({
-          id: filter.id,
-          message: '此过滤器仅包含搜索表达式或通配符，没有可导入的标签',
-        });
+        message = '此过滤器仅包含搜索表达式或通配符，没有可导入的标签';
       } else {
         const imported = await settle(onImport(result));
-        if (!imported.ok) setProblem({ id: filter.id, message: apiErrorMessage(imported.error, '导入失败') });
+        if (!imported.ok) message = apiErrorMessage(imported.error, '导入失败');
       }
     }
-    setImporting(null);
+    if (pending.current !== request) return;
+    pending.current = null;
+    setAttempt(message ? { ...request, message } : null);
   };
 
   let body;
-  if (!apiKey) {
+  if (prompt) {
     body = (
       <StatusView
         size="pane"
         icon={<MdKey size={ICON.display} />}
-        title="需要绑定 API Key"
-        description="需在设置中绑定 Derpibooru API Key，以读取你的过滤器"
+        {...prompt}
         action={
           <ButtonLink href={settingsHref('account')} onClick={onClose} variant="filled">
             前往设置
@@ -151,9 +165,9 @@ export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, 
                   导入
                 </Button>
               </div>
-              {problem?.id === filter.id && (
+              {attempt?.id === filter.id && attempt.message && (
                 <p className="mt-2 text-body-s text-error" role="alert">
-                  {problem.message}
+                  {attempt.message}
                 </p>
               )}
             </div>

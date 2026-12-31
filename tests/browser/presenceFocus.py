@@ -34,7 +34,15 @@ def run(origin):
                 fresh(tier)
                 # 1. inside a leaving row: the same control of the row now in its place, then of the one before
                 page.focus('#menu-b')
-                assert remove('b') == 'menu-c', (tier, 'after b')
+                result = page.evaluate("""() => {
+                    window.fx.remove('b');
+                    const leaving = document.getElementById('row-b');
+                    const next = document.getElementById('row-c');
+                    const plays = (node, prop) => node?.getAnimations().some(a =>
+                        a.effect.getKeyframes().some(frame => prop in frame)) ?? false;
+                    return [document.activeElement.id, plays(leaving, 'opacity'), plays(next, 'transform')];
+                }""")
+                assert result == ['menu-c', tier != 'off', tier == 'standard'], (tier, result)
                 got = remove('c')
                 assert got == 'menu-a', (
                     tier,
@@ -71,6 +79,61 @@ def run(origin):
                 assert remove('a') == 'menu-b', (tier, 'slot shifted by a disabled control')
                 ok('presence-focus-' + tier)
 
+                # Count disabled actions but not optional links in unrelated columns.
+                result = page.evaluate(
+                    """tier=>{
+                      window.__tier='off';
+                      window.table.rows(['0','1','2','3','4','5','6']);
+                      window.__tier=tier;
+                      window.scrollTo(0,0);
+                      document.getElementById('delete-1').focus({preventScroll:true});
+                      window.table.rows(['5','6']);
+                      const next = document.querySelector('#records [data-presence-key="5"]');
+                      const style = getComputedStyle(next);
+                      return {focus:document.activeElement.id, top:style.marginTop, corner:style.borderTopLeftRadius,
+                        leavers:document.querySelectorAll('#records [data-presence-row]').length,
+                        moving:next.getAnimations().some(a=>a.effect.getKeyframes().some(k=>k.transform))};
+                    }""",
+                    tier,
+                )
+                assert result == {'focus': 'delete-5', 'top': '0px', 'corner': '16px',
+                                  'leavers': 0 if tier == 'off' else 5, 'moving': tier == 'standard'}, (tier, result)
+                page.focus('#delete-6')
+                assert page.evaluate("()=>{window.table.rows(['5']);return document.activeElement.id}") == 'delete-5'
+                assert page.evaluate(
+                    """()=>{
+                      window.table.rows([]);
+                      return document.activeElement.tabIndex===-1 && !!document.activeElement.closest('#records');
+                    }"""
+                )
+                page.wait_for_function("()=>!document.querySelector('#records [data-presence-row]')")
+                ok('data-table-focus-and-motion-' + tier)
+
+            page.evaluate("()=>{window.table.rows(['0','1']);window.table.paging(true)}")
+            assert page.locator('#records .m3-table-container').get_attribute('aria-busy') == 'true'
+            assert page.locator('#records [inert].paging-dim').count() == 1
+            page.focus('#elsewhere')
+            page.evaluate("()=>{window.table.paging(false);window.table.rows(['1'])}")
+            assert page.evaluate(ACTIVE) == 'elsewhere'
+            assert page.locator('#records [inert].paging-dim').count() == 0
+            ok('data-table-paging')
+
+            # An undo can land after a preference change, while a standard fade still owns the row.
+            restored = page.evaluate(
+                """()=>{
+                  window.table.rows(['0','1']);
+                  window.__tier='standard';
+                  window.table.rows(['1']);
+                  window.__tier='off';
+                  window.table.rows(['0','1']);
+                  const control = document.getElementById('delete-0');
+                  control.focus({preventScroll:true});
+                  return document.activeElement===control && !control.closest('[data-presence-row]');
+                }"""
+            )
+            assert restored
+            ok('data-table-interrupted-restore')
+
             # 7. a block leaving with the focus inside hands it to its fallback, on the commit that starts the exit
             page.evaluate("()=>{window.__tier='standard';}")
             page.focus('#in-block')
@@ -102,6 +165,37 @@ def run(origin):
             page.keyboard.press('End')
             assert stops() == [-1, -1, 0], stops()
             ok('tabs-roving-stop')
+
+            # A press only primes a switch: the outgoing tab still owns the foreground until play.
+            phases = page.evaluate(
+                """async()=>{
+                  const main = document.createElement('main');
+                  main.className = 'app-scroller';
+                  main.innerHTML = `<div data-page-plane><div><div data-tab-panel>
+                    <div data-tab-pane data-tab-pane-active><div data-page-loading></div></div>
+                    <div data-tab-pane inert><div data-page-loading></div></div>
+                  </div></div></div><div><footer></footer></div>`;
+                  const panel = main.querySelector('[data-tab-panel]');
+                  const [current, next] = panel.children;
+                  const {bindPageEnd, isPageLoading} = window.pageLoading;
+                  const stop = bindPageEnd(main.querySelector('footer'));
+                  const phases = [isPageLoading()];
+                  const sample = async (prime, leaving) => {
+                    panel.toggleAttribute('data-tab-primed', prime);
+                    current.toggleAttribute('data-tab-pane-leaving', leaving);
+                    next.toggleAttribute('data-tab-pane-entering', leaving);
+                    await Promise.resolve();
+                    phases.push(isPageLoading());
+                  };
+                  await sample(true, true);
+                  await sample(false, false);
+                  await sample(false, true);
+                  stop();
+                  return phases;
+                }"""
+            )
+            assert phases == [True, True, True, False], phases
+            ok('tabs-primed-loading')
 
             # A batch costs a bounded number of layout/style passes, independent of the number removed.
             def metrics():
@@ -175,8 +269,32 @@ def run(origin):
             assert page.locator('#batch-list > li').count() == 32
             ok('presence-batch-interrupt-restore')
 
+            # A quick filter switch can reuse the actual DOM node before its old fade completes.
+            for tier in ('standard', 'reduced'):
+                reused = page.evaluate(
+                    """tier=>{
+                      window.__tier=tier;
+                      const row=document.getElementById('batch-row-0');
+                      window.batch.remove(1);
+                      const leaving=row.inert && row.style.position==='absolute' && row.getAnimations().length>0;
+                      const own=row.animate({outlineOffset:['0px','1px']},1000);
+                      window.batch.replace();
+                      const button=document.getElementById('batch-control-0');
+                      button.focus({preventScroll:true});
+                      const remaining=row.getAnimations();
+                      own.cancel();
+                      return {leaving,same:row===button.parentElement,focus:document.activeElement===button,
+                        position:row.style.position,pointer:row.style.pointerEvents,
+                        grouped:row.classList.contains('m3-row'),onlyOwn:remaining.length===1 && remaining[0]===own};
+                    }""",
+                    tier,
+                )
+                assert reused == {'leaving': True, 'same': True, 'focus': True, 'position': '',
+                                  'pointer': '', 'grouped': True, 'onlyOwn': True}, (tier, reused)
+            ok('presence-reset-interrupted-exit')
+
             # An update in a concealed, retained pane must not lay out its descendants or animate them.
-            page.evaluate('()=>{window.batch.reset();}')
+            page.evaluate("()=>{window.__tier='standard';window.batch.reset();}")
             page.wait_for_timeout(300)
             hidden = page.evaluate(
                 """()=>{

@@ -144,6 +144,62 @@ test('a confirmed clear publishes the empty answer and reports success once', as
   fixture.hooks.dispose();
 });
 
+test('level rollover follows fill completion or cancellation and uses the latest progress', async () => {
+  const hooks = createReactHarness();
+  const frames = [];
+  const timer = new Set();
+  const fill = deferred();
+  let transitions = [{ transitionProperty: 'transform', finished: fill.promise }];
+  const { testComponent: Meter } = loadTsModule('app/tasks/page.tsx', {
+    fallbackProxy: true,
+    expose: 'LevelMeter',
+    globals: {
+      document: {},
+      window: {
+        setTimeout(fn) {
+          timer.add(fn);
+          return fn;
+        },
+        clearTimeout: (fn) => timer.delete(fn),
+      },
+      requestAnimationFrame: (fn) => frames.push(fn),
+      cancelAnimationFrame() {},
+    },
+    overrides: {
+      ...hooks.dependencies,
+      '@/lib/appearance': { motionTier: () => 'standard', MOTION_SPEED_SCALE: { slow: 1.4 } },
+      '@/app/settings/tabs': { settingsHref: (tab) => `/settings?tab=${tab}` },
+      '@/lib/spring': { COMPONENT_SPRING_MS: { progress: 1200 } },
+    },
+  });
+  const render = async (level, progress) => {
+    const props = hooks.render(() => Meter({ level, progress })).props;
+    props.fillRef.current = { getAnimations: () => transitions };
+    await hooks.effects();
+    return props.value;
+  };
+  const rollover = async (level) => {
+    assert.equal(await render(level, 22), 0);
+    frames.shift()();
+    frames.shift()();
+    assert.equal(await render(level, 22), 22);
+    assert.equal(timer.size, 0);
+  };
+  await render(1, 90);
+  await render(2, 5);
+  assert.equal(await render(2, 8), 100);
+  assert.equal(timer.size, 1);
+  assert.equal(frames.length, 0);
+  fill.reject(new Error('motion disabled'));
+  await flush();
+  await rollover(2);
+  transitions = [{ transitionProperty: 'background-color', finished: deferred().promise }];
+  await render(3, 5);
+  assert.equal(await render(3, 20), 100);
+  await rollover(3);
+  hooks.dispose();
+});
+
 test('task claims reject duplicate clicks and show the acknowledged receipt before refresh', async () => {
   const hooks = createReactHarness();
   const reply = deferred();

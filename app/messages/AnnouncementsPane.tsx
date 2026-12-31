@@ -51,6 +51,7 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
     return <EmptyState size="pane" icon={<MdCampaign size={ICON.display} />} title="暂无公告" />;
   }
 
+  const turning = read.isPrevious && read.isLoading;
   return (
     <div data-pagination-anchor aria-busy={read.isLoading || undefined}>
       {read.isPrevious && read.error !== undefined && (
@@ -62,7 +63,10 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
           onRetry={isRetryable(read.error) ? read.refresh : undefined}
         />
       )}
-      <ul>
+      <ul
+        inert={turning || undefined}
+        className={`transition-opacity spring-default-effects ${turning ? 'paging-dim' : 'opacity-100'}`}
+      >
         {data.announcements.map((item) => {
           const stamp = parseBackendTime(item.date);
           return (
@@ -96,8 +100,8 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
           currentPage={page}
           totalPages={data.totalPages}
           onPageChange={turnPage}
+          disabled={turning}
           onPrefetchPage={(next) => announcementHistory.prefetch({ page: next })}
-          className="mt-6"
         />
       )}
     </div>

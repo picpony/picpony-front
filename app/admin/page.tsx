@@ -115,7 +115,8 @@ const SPLIT_MIN_REM = 13 + 1.5 + 42; // rail, gap, @2xl/table
 
 function AdminConsole({ token, role, viewerId }: { token: string; role: Role; viewerId: number }) {
   const offered = adminTabsFor(role);
-  const tabParam = useBackgroundSearchParams().get('tab');
+  const params = useBackgroundSearchParams();
+  const tabParam = params.get('tab');
   const requested = isAdminTab(tabParam) ? tabParam : null;
 
   const [tab, setTab] = useState<AdminTabId>(() => landingAdminTab(requested, role));
@@ -228,8 +229,17 @@ function AdminConsole({ token, role, viewerId }: { token: string; role: Role; vi
           <TabPanes value={shown}>
             {offered.map(({ id, component: Panel }) =>
               visited.has(id) ? (
-                <TabPane key={id} value={id} inertWhenInactive>
-                  <Panel active={shown === id} token={token} role={role} viewerId={viewerId} openTab={select} />
+                <TabPane key={id} value={id}>
+                  <Panel
+                    initialTag={
+                      id === 'glossary' && tabParam === 'glossary' ? params.get('editTag')?.trim() : undefined
+                    }
+                    active={shown === id}
+                    token={token}
+                    role={role}
+                    viewerId={viewerId}
+                    openTab={select}
+                  />
                 </TabPane>
               ) : null,
             )}

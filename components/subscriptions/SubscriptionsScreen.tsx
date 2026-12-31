@@ -195,7 +195,7 @@ export default function SubscriptionsScreen() {
               })}
             </ul>
             <PresenceBlock show={list.length === 0}>
-              <div className={cn(emptyAfterRows && 'animate-page-transition')}>
+              <div className={cn(emptyAfterRows && 'animate-list-swap')}>
                 <EmptyState
                   size="pane"
                   entrance={!emptyAfterRows}

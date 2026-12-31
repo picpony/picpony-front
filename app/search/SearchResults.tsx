@@ -174,9 +174,10 @@ export default function SearchResults({
       <div
         ref={gridRef}
         aria-busy={turning || undefined}
+        inert={turning || undefined}
         className={cn('transition-opacity spring-default-effects', turning ? 'paging-dim' : 'opacity-100')}
       >
-        <MasonryGrid listKey={gridKey} images={data.images} sequence={sequence} />
+        <MasonryGrid listKey={gridKey} page={shownPage} images={data.images} sequence={sequence} />
       </div>
       {totalPages > 1 && (
         <Pagination

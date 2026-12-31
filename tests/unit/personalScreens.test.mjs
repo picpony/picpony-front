@@ -285,7 +285,7 @@ test('invalid upload input sends nothing, and lost success is unconfirmed', asyn
   assert.equal(res.status, 400);
   assert.equal(count, 0);
   const result = await upload.submitDerpiImage({
-    apiKey: 'fixtureKey123',
+    credential: { token: 'owner', revision: 1 },
     url: 'https://example.test/x.png',
     tagInput: 'safe, pony, cute',
   });

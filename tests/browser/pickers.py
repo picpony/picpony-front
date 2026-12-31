@@ -1,9 +1,9 @@
-"""Independent list surfaces, grouped comparisons and focus on the production search page."""
+"""List surfaces, grouped comparisons and focus on production search and settings pages."""
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
-from fixtures import GalleryFixtures, create_context
+from fixtures import USER, GalleryFixtures, create_context
 from runtime import launch_browser, output_dir, parse_runner_args
 
 
@@ -28,9 +28,12 @@ def check_menu(page, field, *, above=None):
         const list = document.getElementById(el.getAttribute("aria-controls"));
         const a = anchor.getBoundingClientRect(), b = list.getBoundingClientRect();
         const surface = list.querySelector("[data-list-surface]");
-        const shadow = list.querySelector("[data-list-shadow]");
-        const feather = getComputedStyle(shadow.parentElement);
-        const ink = getComputedStyle(shadow, "::before");
+        const shell = getComputedStyle(list);
+        const token = role => {
+            const sample = document.createElement("span").style;
+            sample.color = shell.getPropertyValue(`--md-sys-color-${role}`).trim();
+            return sample.color;
+        };
         const frame = getComputedStyle(surface);
         const control = getComputedStyle(anchor.querySelector("fieldset") || anchor);
         const up = b.bottom <= a.top + 1;
@@ -41,8 +44,13 @@ def check_menu(page, field, *, above=None):
         const rounded = ["Left", "Right"].every(edge => {
             const free = edge === "Right" && anchor.closest(".m3-field-pair") ? 4 : cap;
             return radius(control, near, edge) === 4 && radius(control, far, edge) === free &&
-                radius(frame, far, edge) === 4 && radius(frame, near, edge) === (pill ? cap : 12);
+                radius(frame, far, edge) === 0 && radius(frame, near, edge) === (pill ? cap : 12);
         });
+        const bridge = getComputedStyle(list, "::before");
+        const mask = bridge.maskImage || bridge.webkitMaskImage;
+        const backed = bridge.pointerEvents === "none" && parseFloat(bridge.height) === 4 &&
+            bridge.backgroundColor === frame.backgroundColor && mask.split("radial-gradient").length === 3 &&
+            Math.abs(parseFloat(up ? bridge.top : bridge.bottom) - b.height) < 1;
         const options = [...list.querySelectorAll('[role="option"]')];
         const top = getComputedStyle(options[0]), bottom = getComputedStyle(options.at(-1));
         const compact = list.classList.contains("m3-compact-options");
@@ -51,10 +59,9 @@ def check_menu(page, field, *, above=None):
         const view = list.querySelector("[data-popover-scroller]").getBoundingClientRect();
         const gutters = [view.left-b.left, b.right-view.right, view.top-b.top, b.bottom-view.bottom];
         const even = gutters.every(gap => Math.abs(gap-inset) < 0.75);
-        const step = 40;
         const dense = !compact || options.every(row => {
             const label = row.firstElementChild, check = row.querySelector("[data-option-check]");
-            return row.offsetHeight === step && label.scrollWidth <= label.clientWidth + 1 &&
+            return row.offsetHeight === 40 && label.scrollWidth <= label.clientWidth + 1 &&
                 label.getBoundingClientRect().right <= check.getBoundingClientRect().left;
         });
         const corners = options.every((row, i) => {
@@ -68,17 +75,35 @@ def check_menu(page, field, *, above=None):
         const pageTop = anchor.closest("main")?.getBoundingClientRect().top ?? 0;
         const chrome = document.querySelector("[data-app-bar]").closest(".z-app-bar");
         const belowChrome = Number(getComputedStyle(list).zIndex) < Number(getComputedStyle(chrome).zIndex);
-        const castOutward = new DOMMatrixReadOnly(ink.transform === "none" ? undefined : ink.transform).d === (up ? -1 : 1);
+        const cast = getComputedStyle(surface, "::after");
+        const paint = getComputedStyle(surface.parentElement);
+        const tonal = frame.backgroundColor === token("surface-container") &&
+            control.backgroundColor === token("surface-container-highest") && shell.color === token("on-surface");
+        // The two casts meet at the seam, not over the field face. The cap
+        // matches the live anchor, including the short corner of a paired control.
+        const head = getComputedStyle(list, "::after");
+        const shaded = shell.boxShadow === "none" && cast.boxShadow !== "none" && head.boxShadow === cast.boxShadow &&
+            head.opacity === cast.opacity && Number(cast.opacity) > 0 && Number(cast.opacity) < 1 &&
+            head.pointerEvents === "none" && paint.pointerEvents === "none" &&
+            head.clipPath !== "none" && paint.clipPath !== "none" && shell.backgroundImage !== "none" &&
+            head.transform === "none" && cast.transform === "none" && cast.borderRadius === frame.borderRadius &&
+            Math.abs(parseFloat(up ? head.bottom : head.top) + a.height) < 0.5 &&
+            ["Left", "Right"].every(edge => radius(head, far, edge) === radius(control, far, edge) &&
+                radius(head, near, edge) === 0) &&
+            parseFloat(up ? cast.bottom : cast.top) < -8 && parseFloat(up ? cast.top : cast.bottom) === 0;
+        const borderless = [bridge, frame, getComputedStyle(surface, "::before"), head, cast].every(layer =>
+            ["Left", "Right", "Top", "Bottom"].every(side => layer[`border${side}Width`] === "0px"));
+        const checked = list.querySelector("[data-option][aria-selected=true]:not([aria-disabled=true])");
+        const selection = !checked || (getComputedStyle(checked).backgroundColor === token("secondary-container") &&
+            getComputedStyle(checked).color === token("on-secondary-container"));
         return {dx:b.left-a.left, dw:b.width-a.width, above:up, gap:up ? a.top-b.bottom : b.top-a.bottom,
-                belowChrome, castOutward,
-                separate:frame.backgroundColor !== control.backgroundColor && frame.boxShadow === "none" &&
-                    ink.boxShadow !== "none" && (feather.maskImage || feather.webkitMaskImage) !== "none",
+                belowChrome, tonal, shaded, selection, borderless,
                 visible:b.top >= pageTop + 11 && b.bottom <= innerHeight-11,
-                even, gutters, dense, step, heights:options.map(row => row.offsetHeight),
+                even, gutters, dense, heights:options.map(row => row.offsetHeight),
                 corners, first:top.borderRadius, last:bottom.borderRadius,
-                rounded,cap,frame:frame.borderRadius,control:control.borderRadius};
+                rounded,backed,cap,frame:frame.borderRadius,control:control.borderRadius};
     }""")
-    assert all(geometry[k] for k in ("belowChrome", "castOutward", "corners", "even", "dense", "separate", "rounded", "visible")), geometry
+    assert all(geometry[k] for k in ("belowChrome", "tonal", "shaded", "selection", "corners", "even", "dense", "borderless", "rounded", "backed", "visible")), geometry
     assert above is None or above == geometry["above"], geometry
     assert all(abs(geometry[k]) < 1 for k in ("gap", "dx", "dw")), geometry
 
@@ -95,28 +120,45 @@ def check_reversal(field, motion):
         const spring = surface.getAnimations().find(a => a.effect.getKeyframes().some(k => k.transform));
         const mask = list.querySelector("[data-list-window]");
         const run = el => el.getAnimations().find(a => a.effect.getKeyframes().some(k => k.transform));
-        const reveal = run(mask), counter = run(mask.querySelector(".os-slot-popover"));
-        const shadow = list.querySelector("[data-list-shadow]"), shade = run(shadow);
+        const slot = mask.querySelector(".os-slot-popover");
+        const reveal = run(mask), counter = run(slot);
+        const follow = slot.getAnimations().find(a => a.effect.getKeyframes().some(k => k.translate));
+        const chevron = el.querySelector("[data-list-chevron]");
+        const arrow = chevron.getAnimations().find(a => a.effect.getKeyframes().some(k => k.rotate));
+        const fade = slot.getAnimations().find(a => a.effect.getKeyframes().some(k => k.opacity));
         const rect = list.getBoundingClientRect();
         const up = list.dataset.listPosition === "above";
         let crest = 0, flat = true, contact = true, aligned = true;
-        if (spring && reveal && counter && shade) {
-            spring.pause(); reveal.pause(); counter.pause(); shade.pause();
+        if (spring && reveal && counter) {
+            const tracks = [spring, reveal, counter, arrow, fade, follow];
+            for (const track of tracks) track.pause();
             const inset = (rect.height-mask.offsetHeight)/2;
             const duration = spring.effect.getComputedTiming().duration;
             for (const t of [0.12, 0.25, 0.35, 0.4, 0.5, 0.64, 0.75, 1, 0.2]) {
-                spring.currentTime = shade.currentTime = reveal.currentTime = counter.currentTime = duration * t;
+                for (const track of tracks) track.currentTime = duration * t;
                 const face = surface.getBoundingClientRect();
                 const cut = mask.getBoundingClientRect();
-                const shadeRect = shadow.getBoundingClientRect();
-                aligned &&= getComputedStyle(surface).opacity === "1" && Math.abs(shadeRect.top-face.top)<0.5;
-                flat &&= Math.abs(shadeRect.height-rect.height)<0.5 && Math.abs(face.height-rect.height)<0.5;
+                aligned &&= getComputedStyle(surface).opacity === "1";
+                flat &&= Math.abs(face.height-rect.height)<0.5;
                 aligned &&= Math.abs((up ? cut.top-face.top : face.bottom-cut.bottom)-inset) < 0.5;
-                aligned &&= Math.abs(rows.getBoundingClientRect().top - rect.top - inset) < 0.5;
-                crest = Math.max(crest, up ? rect.top-face.top : face.bottom-rect.bottom);
+                const progress = (up ? rect.bottom - face.top : face.bottom - rect.top) / rect.height;
+                const travel = rows.getBoundingClientRect().top - rect.top - inset;
+                const ink = parseFloat(getComputedStyle(slot).opacity);
+                const turn = parseFloat(getComputedStyle(chevron).rotate) / 180;
+                // The first row comes into view before the spring crests and moves
+                // less than two pixels beyond rest, independent of the list height.
+                const toward = up ? travel : -travel;
+                aligned &&= toward >= -2 && toward <= 16;
+                if (turn <= 1) aligned &&= Math.abs(turn-progress) < 0.01;
+                if (t === 0.12) aligned &&= toward > 8 && toward < 11 && ink > 0.45 && ink < 0.6;
+                if (t === 0.25) aligned &&= Math.abs(travel) < 1.5 && ink > 0.98;
+                if (t === 0.4) aligned &&= toward < -1 && turn > 1.04 && turn < 1.055 && ink === 1 && progress > 1 && progress < turn;
+                const over = up ? rect.top-face.top : face.bottom-rect.bottom;
+                crest = Math.max(crest, over);
                 const owner = el.getBoundingClientRect();
                 const target = document.elementFromPoint(owner.left + owner.width/2, owner.top + owner.height/2);
-                contact &&= el.contains(target);
+                const head = getComputedStyle(list, "::after");
+                contact &&= el.contains(target) && Math.abs(parseFloat(up ? head.bottom : head.top) + owner.height) < 0.5;
                 contact &&= Math.abs(up ? owner.top - rect.bottom : owner.bottom - rect.top) < 0.5;
                 flat &&= Math.abs(rows.getBoundingClientRect().height - rows.offsetHeight) < 0.5;
             }
@@ -124,28 +166,141 @@ def check_reversal(field, motion):
         el.click(); await frame();
         const held = list.inert && list.isConnected;
         el.click(); await frame();
-        return {flat,contact,aligned,crest,reveal:!!(reveal && counter && shade),held,resumed: !panel().inert && panel()===list};
+        return {flat,contact,aligned,crest, height:rect.height, arrow: !!arrow, reveal:!!(reveal && counter && follow && fade), held,
+                resumed: !panel().inert && panel()===list};
     }""")
-    assert result["flat"] and result["reveal"] == (motion == "standard"), result
+    assert result["flat"] and result["reveal"] == result["arrow"] == (motion == "standard"), result
     if motion == "standard":
-        assert result["contact"] and result["aligned"] and 0.5 < result["crest"] < 3, result
+        assert result["contact"] and result["aligned"], result
+        # Short menus rebound proportionally; the long-list limit is not a minimum.
+        height = result["height"]
+        assert min(0.04 * height, 4) < result["crest"] <= min(0.05 * height, 8) + 0.1, result
         assert result["held"] and result["resumed"], result
     expect(field).to_have_attribute("aria-expanded", "true")
+
+
+def check_thumb_end(page, menu):
+    # At the free end the track stops where the capsule turns. The thumb must
+    # actually reach that stop, with travel left even in a one-row viewport.
+    page.wait_for_function("""list => {
+        const up = list.dataset.listPosition === "above";
+        const box = list.getBoundingClientRect();
+        const track = list.querySelector(".os-scrollbar-vertical .os-scrollbar-track");
+        const rail = track.getBoundingClientRect();
+        const thumb = track.querySelector(".os-scrollbar-handle").getBoundingClientRect();
+        const radius = parseFloat(getComputedStyle(list)[up ? "borderTopRightRadius" : "borderBottomRightRadius"]);
+        const gap = up ? rail.top - box.top : box.bottom - rail.bottom;
+        const remaining = up ? thumb.top - rail.top : rail.bottom - thumb.bottom;
+        return Math.abs(gap - radius) < 1 && Math.abs(remaining) < 1 &&
+            thumb.height > 0 && thumb.height < rail.height && thumb.right < box.right;
+    }""", arg=menu.element_handle())
+
+
+def check_keyboard_resize(sort):
+    # A retracting keyboard exposes five more rows before the spring crests.
+    result = sort.evaluate("""async el => {
+        const frame = () => new Promise(requestAnimationFrame);
+        const main = el.closest("main"), before = main.scrollTop, view = visualViewport;
+        main.scrollTop = 40;
+        await frame(); await frame();
+        Object.defineProperty(view, "height", { value: el.getBoundingClientRect().bottom + 74, configurable: true });
+        view.dispatchEvent(new Event("resize"));
+        await frame();
+        el.click(); await frame();
+        const panel = document.getElementById(el.getAttribute("aria-controls"));
+        const surface = panel.querySelector("[data-list-surface]");
+        const spring = () => surface.getAnimations().find(a => a.effect.getKeyframes().some(k => k.transform));
+        const initial = spring();
+        initial.pause(); initial.currentTime = initial.effect.getComputedTiming().duration * 0.1;
+        const start = panel.offsetHeight, side = panel.dataset.listPosition;
+        delete view.height;
+        view.dispatchEvent(new Event("resize"));
+        for (let i=0; i<12 && panel.offsetHeight === start; i++) await frame();
+        const current = spring();
+        current.pause();
+        let peak = 0;
+        for (let n = 0; n <= 40; n++) {
+            current.currentTime = current.effect.getComputedTiming().duration * n/40;
+            peak = Math.max(peak, surface.getBoundingClientRect().top - panel.getBoundingClientRect().top);
+        }
+        current.finish();
+        const result = {start, end:panel.offsetHeight, below:side === "below" && side === panel.dataset.listPosition, peak};
+        el.click(); main.scrollTop = before;
+        return result;
+    }""")
+    assert result["below"] and result["start"] == 52 and result["end"] == 262 and 0 < result["peak"] <= 8.1, result
 
 
 def check_sort(page, width, out):
     sort = page.get_by_role("combobox", name="排序方式", exact=True)
     advanced = page.get_by_role("button", name="高级筛选", exact=True)
-    assert abs(sort.bounding_box()["y"] - advanced.bounding_box()["y"]) < 1
+    shortcuts = page.get_by_role("button", name="快捷标签", exact=True)
+    # Sorting stays together. The filter/shortcut group may wrap as a unit on phones.
+    sort_box, filter_box, shortcut_box = sort.bounding_box(), advanced.bounding_box(), shortcuts.bounding_box()
+    assert abs(filter_box["y"] - shortcut_box["y"]) < 1, (filter_box, shortcut_box)
+    assert filter_box["x"] + filter_box["width"] <= shortcut_box["x"]
+    assert shortcut_box["x"] + shortcut_box["width"] <= width + 1
+    if width >= 500 or abs(sort_box["y"] - filter_box["y"]) < 1:
+        assert abs(sort_box["y"] - filter_box["y"]) < 1
+    else:
+        gap = filter_box["y"] - sort_box["y"] - sort_box["height"]
+        assert 0 <= gap <= 12, (sort_box, filter_box)
     if width < 500:
+        if page.context.browser.browser_type.name == "chromium":
+            # Touching the trigger must not flash a list before a pan cancels the tap.
+            before = sort.inner_text()
+            box = sort.bounding_box()
+            session = page.context.new_cdp_session(page)
+            try:
+                session.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
+                    {"x": box["x"]+box["width"]/2, "y": box["y"]+box["height"]/2}
+                ]})
+                expect(sort).to_have_attribute("aria-expanded", "false")
+                expect(page.get_by_role("listbox")).to_have_count(0)
+                session.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+                expect(sort).to_have_attribute("aria-expanded", "false")
+                assert sort.inner_text() == before
+            finally:
+                session.detach()
         sort.tap()
     else:
+        # Releasing outside cancels; a completed click opens exactly once.
+        sort.hover()
+        page.mouse.down()
+        try:
+            expect(sort).to_have_attribute("aria-expanded", "false")
+            expect(page.get_by_role("listbox")).to_have_count(0)
+            page.mouse.move(2, 2)
+        finally:
+            page.mouse.up()
+        expect(sort).to_have_attribute("aria-expanded", "false")
         sort.click()
+    expect(sort).to_have_attribute("aria-expanded", "true")
     check_menu(page, sort, above=False)
     menu = page.locator('[role="listbox"]:not([inert])')
     thumb = menu.locator(".os-scrollbar-vertical .os-scrollbar-handle")
     expect(thumb).to_be_visible()
     expect(menu.locator(".os-scrollbar-vertical")).to_have_css("opacity", "1")
+    # Opening by mouse or tap should not pin either a pressed trigger or a keyboard layer.
+    assert menu.locator(".state-layer-active").count() == 0
+    if width >= 640:
+        # Moving away from a hovered choice must not leave an invisible Enter target.
+        initial = sort.get_attribute("aria-activedescendant")
+        menu.get_by_role("option", name="评分高低", exact=True).hover()
+        page.mouse.move(2, 2)
+        expect(sort).to_have_attribute("aria-activedescendant", initial)
+        sort.press("Enter")
+        expect(sort).to_contain_text("上传时间")
+        sort.press("Enter")
+        check_menu(page, sort, above=False)
+        sort.press("ArrowDown")
+        keyboard = sort.get_attribute("aria-activedescendant")
+        menu.get_by_role("option", name="评分高低", exact=True).hover()
+        page.mouse.move(2, 2)
+        expect(menu.locator(".state-layer-active")).to_have_attribute("id", keyboard)
+        sort.press("Home")
+    if width < 500:
+        assert sort.evaluate('el => getComputedStyle(el, "::before").opacity === "0"')
     page.screenshot(path=out / f"sort-{width}.png")
     # Read the first layout for each scroll. CSS anchor offsets resolve after rAF;
     # waiting a second frame would hide a real lag in the measured fallback.
@@ -189,6 +344,9 @@ def check_sort(page, width, out):
     sort.press("End")
     active = sort.get_attribute("aria-activedescendant")
     assert active
+    expect(menu.locator(".state-layer-active")).to_have_attribute("id", active)
+    expect(menu.get_by_role("option", selected=True)).to_have_count(1)
+    check_thumb_end(page, menu)
     # The keyboard can resize and pan the visual viewport without a window resize.
     sort.evaluate("""el => {
         const viewport = visualViewport;
@@ -218,6 +376,7 @@ def check_sort(page, width, out):
         return list.scrollTop === 0;
     }""")
     expect(sort).to_have_attribute("aria-activedescendant", active)
+    check_thumb_end(page, menu)
     page.evaluate("""() => {
         delete visualViewport.height; delete visualViewport.offsetTop;
         visualViewport.dispatchEvent(new Event("resize"));
@@ -227,6 +386,10 @@ def check_sort(page, width, out):
     expect(page.locator("[data-list-side]")).to_have_count(0)
     page.wait_for_function("""el => ["Top", "Bottom"].every(side =>
         parseFloat(getComputedStyle(el)[`border${side}LeftRadius`]) === el.offsetHeight / 2)""", arg=sort.element_handle())
+    if width == 360 and page.context.browser.browser_type.name == "chromium":
+        expect(page.locator("[role=listbox]")).to_have_count(0)
+        check_keyboard_resize(sort)
+        expect(page.locator("[role=listbox]")).to_have_count(0)
 
 
 def check_touch_follow(page, field):
@@ -252,8 +415,12 @@ def check_touch_follow(page, field):
         return el.closest("main").scrollTop > window.followStart + 12 &&
                Math.abs(menu.getBoundingClientRect().top - el.getBoundingClientRect().bottom) < 1;
     }""")
-    page.touchscreen.tap(44, 615)
+    # After a drag the old screen coordinates may hit a result card. Dismiss on the
+    # non-interactive count, outside both the choice list and the share action.
+    before = page.url
+    page.locator('main [role="status"]').filter(has_text="共 ").locator("div").tap()
     expect(field).to_have_attribute("aria-expanded", "false")
+    expect(page).to_have_url(before)
     page.evaluate("document.querySelector('main').scrollTop = window.followStart")
     field.tap()
     check_menu(page, field)
@@ -283,7 +450,12 @@ def exercise(browser, base, upstream, width, scheme, motion):
     try:
         page.goto(base + "/search?q=pony", wait_until="networkidle")
         search = page.get_by_role("combobox", name="搜索图片", exact=True)
-        search.fill("pon")
+        # Edit the existing word through the native caret, including on WebKit.
+        expect(search).to_have_value("pony")
+        search.click()
+        search.press("End")
+        search.press("Backspace")
+        expect(search).to_have_value("pon")
         check_menu(page, search)
         expect(page.get_by_role("listbox", name="搜索建议").get_by_role("option")).to_have_count(1 if width == 390 else 3)
         page.screenshot(path=out / f"suggestions-{width}.png")
@@ -437,7 +609,15 @@ def exercise(browser, base, upstream, width, scheme, motion):
         expect(form.locator(".m3-field")).to_have_count(5)
         assert form.locator(".m3-field-pair [data-field-value], .m3-field[data-choice] [data-field-value]").evaluate_all(
             "els => els.every(el => el.lastElementChild.scrollWidth <= el.clientWidth + 1)")
-        assert form.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        # WebKit supplies Collapse’s 4px focus clearance through a negative margin.
+        # Measure the painted filters, not the wider transparent clipping wrapper.
+        assert form.evaluate("""el => {
+            const filters = el.querySelector(".m3-search-filters");
+            const box = el.getBoundingClientRect(), content = filters.getBoundingClientRect();
+            return content.left >= box.left - 1 && content.right <= box.right + 1 &&
+                   filters.scrollWidth <= filters.clientWidth + 1 &&
+                   el.scrollWidth <= el.clientWidth + (CSS.supports("overflow-clip-margin", "4px") ? 1 : 4);
+        }""")
         expect(page.get_by_role("listbox")).to_have_count(0)
         media.press("Tab")
         page.keyboard.press("Shift+Tab")
@@ -473,8 +653,15 @@ def exercise(browser, base, upstream, width, scheme, motion):
             }""")
             if menu.locator("[data-popover-scroller]").evaluate("el => el.scrollHeight > el.clientHeight"):
                 expect(menu.locator(".os-scrollbar-vertical")).to_have_css("opacity", "1")
+            # Inline labels have no clientWidth. Compare their actual ink with the flex cell,
+            # including when Firefox reports a positive scrollWidth for an inline span.
             assert menu.locator("[data-option-short]:visible, [data-option-detail]:visible").evaluate_all(
-                """nodes => nodes.every(n => n.getBoundingClientRect().height < 23 && n.scrollWidth <= n.clientWidth + 1)""")
+                """nodes => nodes.every(n => {
+                    const range = document.createRange();
+                    range.selectNodeContents(n);
+                    const text = range.getBoundingClientRect(), cell = n.parentElement.getBoundingClientRect();
+                    return text.height > 0 && text.height < 23 && text.left >= cell.left - 1 && text.right <= cell.right + 1;
+                })""")
             menu.get_by_role("option", name=option, exact=True).click()
             expect(choice).to_have_text(value)
         form.get_by_role("button", name="应用并搜索").click()
@@ -555,9 +742,126 @@ def exercise(browser, base, upstream, width, scheme, motion):
         ctx.close()
 
 
+def check_motion_joints(browser, base, upstream):
+    """A matching DOM rect alone misses compositor rounding on the last row of pixels."""
+    from io import BytesIO
+    from PIL import Image, ImageChops
+
+    scale = 1.25
+    ctx = create_context(browser, base, route_handler=GalleryFixtures(base, upstream).proxy, width=1366, height=844,
+                         scheme="dark", motion="standard", device_scale_factor=scale, entrance_motion="off")
+    try:
+        page = ctx.new_page()
+        page.set_default_timeout(10000)
+        page.goto(base + "/settings?tab=personalise", wait_until="networkidle")
+        page.evaluate("document.fonts.ready")
+        for label, above in [("动画效果", False), ("动画速度", True), ("入场动画", False)]:
+            trigger = page.get_by_role("combobox", name=label, exact=True)
+            expect(trigger).to_be_enabled()
+            trigger.evaluate("""async (el, above) => {
+                const frame = () => new Promise(requestAnimationFrame);
+                const main = el.closest('main');
+                main.scrollTop += el.getBoundingClientRect().top - (above ? innerHeight - 112 : 260);
+                await frame(); await frame();
+                el.click();
+                await frame();
+            }""", above)
+            menu = page.get_by_role("listbox", name=label, exact=True)
+            expect(menu).to_have_attribute("data-list-position", "above" if above else "below")
+            moving = trigger.evaluate_handle("""el => {
+                const list = document.getElementById(el.getAttribute('aria-controls'));
+                const runs = [...list.getAnimations({subtree:true}), ...el.getAnimations()].filter(a =>
+                    Number.isFinite(a.effect.getComputedTiming().endTime));
+                runs.forEach(a => a.pause());
+                return runs;
+            }""")
+            box = trigger.bounding_box()
+            edge = box["y"] if above else box["y"] + box["height"]
+            # Align the screenshot to device pixels: otherwise the screenshot crop can jitter too.
+            x = int((box["x"] + box["width"] / 2) // 4) * 4
+            y = round(edge / 4) * 4
+            clip = dict(x=x - 8, y=y - 4, width=16, height=8)
+            first = None
+            # Sample both sides of the joint after the plate is opaque, including its rebound.
+            for ratio in (0.13, 0.20, 0.32, 0.40, 0.48, 0.72, 0.85):
+                moving.evaluate("""(runs, t) => {
+                    for (const a of runs) a.currentTime = a.effect.getComputedTiming().endTime * t;
+                }""", ratio)
+                frame = Image.open(BytesIO(page.screenshot(clip=clip))).convert("RGB")
+                middle = round((edge - clip["y"]) * scale)
+                frame = frame.crop((0, middle - 2, frame.width, middle + 2))
+                if first is None:
+                    first = frame
+                    assert len(frame.getcolors()) >= 2, (label, "missing field or list surface")
+                diff = ImageChops.difference(frame, first).getextrema()
+                assert max(hi for _, hi in diff) <= 2, (label, above, ratio, diff)
+            moving.evaluate("runs => runs.forEach(a => a.finish())")
+            moving.dispose()
+            trigger.evaluate("el => el.click()")
+            expect(page.locator("[data-list-position]")).to_have_count(0)
+        print("PASS: motion settings picker seams stay still during reveal and rebound", flush=True)
+    finally:
+        ctx.close()
+
+
+def check_settings_pickers(browser, base, upstream):
+    # A hue extracted from a picture need not land on a 15-degree rail stop.
+    spec = "#237a94/272"
+    ctx = create_context(browser, base, route_handler=GalleryFixtures(base, upstream).proxy,
+                         storage={"picpony_palette_custom": spec}, cookies={"paletteCustom": spec})
+    try:
+        page = ctx.new_page()
+        page.goto(base + "/settings?tab=personalise", wait_until="networkidle")
+        page.get_by_role("button", name="选择颜色", exact=True).click()
+        dialog = page.get_by_role("dialog", name="自定义颜色", exact=True)
+        rail = dialog.locator('[role="radiogroup"][aria-label="副色相"]')
+        expect(rail.get_by_role("radio")).to_have_count(24)
+        expect(rail.locator('[tabindex="0"]')).to_have_count(1)
+        mode = dialog.get_by_role("radio", name="自选，272°", exact=True)
+        mode.press("Tab")
+        expect(rail.get_by_role("radio", name="副色相 270 度", exact=True)).to_be_focused()
+        expect(rail.locator('[aria-checked="true"]')).to_have_count(0)
+        expect(mode).to_be_checked()
+        dialog.get_by_role("button", name="使用此颜色").click()
+        expect(page.locator("html")).to_have_attribute("data-palette", "custom")
+        expect(page.locator("html")).to_have_attribute("data-palette-accent", "272")
+        page.wait_for_function('!document.documentElement.hasAttribute("data-theme-vt")')
+        page.get_by_role("button", name="选择颜色", exact=True).click()
+        mode.press("Tab")
+        page.keyboard.press("ArrowRight")
+        next_hue = rail.get_by_role("radio", name="副色相 285 度", exact=True)
+        expect(next_hue).to_be_focused()
+        expect(next_hue).to_be_checked()
+        expect(rail.locator('[tabindex="0"]')).to_have_count(1)
+    finally:
+        ctx.close()
+
+    for width in (390, 1366):
+        ctx = create_context(browser, base, route_handler=GalleryFixtures(base, upstream).proxy,
+                             width=width, user=USER, motion_speed="slow")
+        try:
+            page = ctx.new_page()
+            page.goto(base + "/settings", wait_until="networkidle")
+            page.get_by_role("button", name="选择默认收藏夹").click()
+            dialog = page.get_by_role("dialog", name="默认收藏夹")
+            expect(dialog.get_by_role("radio")).to_have_count(2)
+            assert dialog.get_by_role("button", name="取消").evaluate("""async button => {
+                const dialog = button.closest('[role="dialog"]');
+                const rows = [...dialog.querySelectorAll('input[type="radio"]')];
+                button.click();
+                await new Promise(requestAnimationFrame);
+                return dialog.isConnected && !!dialog.closest("[inert]") && rows.length === 2 &&
+                    rows.every(row => dialog.contains(row));
+            }""")
+        finally:
+            ctx.close()
+
+
 if __name__ == "__main__":
     origin, fixtures, _ = parse_runner_args()
     with sync_playwright() as pw, launch_browser(pw) as browser:
+        check_motion_joints(browser, origin, fixtures)
+        check_settings_pickers(browser, origin, fixtures)
         exercise(browser, origin, fixtures, 1366, "light", "standard")
         exercise(browser, origin, fixtures, 640, "dark", "standard")
         exercise(browser, origin, fixtures, 360, "light", "standard")

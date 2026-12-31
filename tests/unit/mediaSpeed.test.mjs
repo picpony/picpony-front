@@ -5,7 +5,7 @@ import { flush, installBrowserEnv } from '../helpers/env.mjs';
 import { loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('mediaSpeed.test');
-process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN = 'off';
+process.env.NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN = 'off';
 const env = installBrowserEnv();
 after(() => env.restore());
 const { compareMediaSpeed, testMediaSpeed, MEDIA_TEST_MB, MEDIA_TEST_ROUNDS } = await import('@/lib/mediaSpeed');
@@ -85,8 +85,8 @@ test('three lines rotate positions, time the full body and never use credentials
 });
 
 test('four lines still take three rounds, with a fresh shuffle per start and stable result rows', async () => {
-  const origin = 'https://taiwan-media.invalid';
-  const taiwan = direct.replace('https://derpicdn.net', origin);
+  const origin = 'https://media-relay.invalid';
+  const remote = direct.replace('https://derpicdn.net', origin);
   const calls = [];
   const progress = [];
   let draw = 0.999;
@@ -98,10 +98,10 @@ test('four lines still take three rounds, with a fresh shuffle per start and sta
     },
     globals: {
       Math: Object.assign(Object.create(Math), { random: () => draw }),
-      process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: origin } },
+      process: { env: { NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: origin } },
       fetch(url) {
         calls.push(url);
-        return exhausted && url === taiwan
+        return exhausted && url === remote
           ? new Response(null, { status: 429, headers: { 'X-Media-Quota': 'exhausted' } })
           : png();
       },
@@ -111,14 +111,14 @@ test('four lines still take three rounds, with a fresh shuffle per start and sta
   assert.equal(speed.MEDIA_TEST_MB, '64.5');
   const run = () => speed.testMediaSpeed(new AbortController().signal, (value) => progress.push(value));
   const result = await run();
-  assert.deepEqual(calls, [direct, edge, relay, taiwan, edge, relay, taiwan, direct, relay, taiwan, direct, edge]);
+  assert.deepEqual(calls, [direct, edge, relay, remote, edge, relay, remote, direct, relay, remote, direct, edge]);
   assert.deepEqual([...new Set(progress.map((p) => p.round))], [1, 2, 3]);
   assert.equal(progress.at(-1).percent, 100);
   assert.ok(result.taiwan.bytesPerSecond > 0);
   calls.length = 0;
   draw = 0;
   const retest = await run();
-  assert.deepEqual(calls.slice(0, 4), [edge, relay, taiwan, direct]);
+  assert.deepEqual(calls.slice(0, 4), [edge, relay, remote, direct]);
   assert.equal(calls.length, 12);
   for (let i = 0; i < 4; i++) assert.equal(new Set([calls[i], calls[i + 4], calls[i + 8]]).size, 3);
   assert.deepEqual(Object.keys(retest), ['direct', 'worker', 'relay', 'taiwan']);
@@ -126,7 +126,7 @@ test('four lines still take three rounds, with a fresh shuffle per start and sta
   exhausted = true;
   const failed = await run();
   assert.equal(failed.taiwan.error, '本月中转流量已用完');
-  assert.equal(calls.filter((url) => url === taiwan).length, 1);
+  assert.equal(calls.filter((url) => url === remote).length, 1);
   assert.equal(calls.length, 10);
   assert.ok(failed.relay.bytesPerSecond > 0);
 });

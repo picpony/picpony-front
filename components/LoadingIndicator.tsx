@@ -273,8 +273,8 @@ interface PageLoadingIndicatorProps extends Omit<HTMLAttributes<HTMLDivElement>,
 const HAS_MIN_H = /(?:^|\s)min-h-\S+/;
 
 const PAGE_LOADING_SIZE: Record<'page' | 'pane' | 'inline', { pad: string; floor: string }> = {
-  page: { pad: 'py-8', floor: 'min-h-status-page' },
-  pane: { pad: 'py-8', floor: 'min-h-status-pane' },
+  page: { pad: 'py-region', floor: 'min-h-status-page' },
+  pane: { pad: 'py-region', floor: 'min-h-status-pane' },
   inline: { pad: 'py-6', floor: '' },
 };
 
@@ -304,7 +304,7 @@ export function PageLoadingIndicator({
       role="status"
       data-page-loading={holdFooter ? '' : undefined}
       className={cn(
-        'flex flex-col items-center justify-center gap-3 px-4 text-center',
+        'flex flex-col items-center justify-center gap-3 px-4 text-center wrap-anywhere',
         pad,
         !HAS_MIN_H.test(className) && floor,
         className,

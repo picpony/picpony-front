@@ -2,10 +2,10 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import dynamic from 'next/dynamic';
-import { MdClose, MdReply, MdSend } from 'react-icons/md';
+import { MdSend } from 'react-icons/md';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
-import IconButton from '@/components/IconButton';
+import ReplyQuote from '@/components/ReplyQuote';
 import SectionHeading from '@/components/SectionHeading';
 import SignInRequired from '@/components/SignInRequired';
 import Skeleton from '@/components/Skeleton';
@@ -19,7 +19,6 @@ import { readToken, useSession } from '@/lib/hooks';
 import { isImeEvent } from '@/lib/ime';
 import { useScreenStateFor } from '@/lib/screenState';
 import { scrollAppToElement } from '@/lib/scrollTo';
-import { ICON } from '@/lib/icons';
 import type { ForumPostDetailResponse } from '@/lib/types/forum';
 
 /* The editor is the heaviest thing on the screen and the last thing on it: its chunk loads after
@@ -145,7 +144,7 @@ export default function ReplyComposer({
       ref={cardRef}
       variant="elevated"
       padding="lg"
-      className="mb-8 scroll-mt-20"
+      className="mb-region scroll-mt-20"
       aria-labelledby={headingId}
       role="region"
       onKeyDown={onKeyDown}
@@ -161,25 +160,16 @@ export default function ReplyComposer({
       ) : !token ? (
         <SignInRequired size="inline" title="登录后即可回复" />
       ) : (
-        <div className="space-y-3">
-          {replyTo && (
-            <div className="flex items-center gap-2 rounded-sm bg-secondary-container py-1 ps-3 pe-1 text-on-secondary-container">
-              <MdReply size={ICON.dense} className="shrink-0" aria-hidden="true" />
-              <p className="min-w-0 flex-1 truncate text-body-m">
-                回复 <span className="text-label-l-emphasized">{replyTo.username}</span>：
-                <span className="text-body-s">{bbcodeToPlainText(replyTo.content, { maxLength: 80 })}</span>
-              </p>
-              <IconButton
-                variant="on-container"
-                size="sm"
-                dismiss
-                className="ripple-secondary"
-                aria-label="取消回复"
-                icon={<MdClose />}
-                onClick={onCancelReply}
-              />
-            </div>
-          )}
+        <div>
+          <ReplyQuote
+            key={threadId}
+            target={replyTo}
+            excerpt={(target) => bbcodeToPlainText(target.content, { maxLength: 80 })}
+            onCancel={(event) => {
+              onCancelReply();
+              if (event.currentTarget.matches(':focus-visible')) editor.current?.focus();
+            }}
+          />
           <RichTextEditor
             value={content}
             onChange={(next) => {
@@ -195,12 +185,18 @@ export default function ReplyComposer({
             onUploadingChange={setUploading}
           />
           {error && (
-            <p id={errorId} role="alert" className="text-body-s text-error">
+            <p id={errorId} role="alert" className="mt-3 text-body-s text-error">
               {error}
             </p>
           )}
-          <div className="flex justify-end">
-            <Button variant="filled" icon={<MdSend />} loading={sending} onClick={() => void submit()}>
+          <div className="mt-3 flex justify-end">
+            <Button
+              variant="filled"
+              icon={<MdSend />}
+              loading={sending || uploading}
+              aria-description={uploading ? '正在上传图片…' : undefined}
+              onClick={() => void submit()}
+            >
               发送回复
             </Button>
           </div>

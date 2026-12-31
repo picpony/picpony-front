@@ -45,7 +45,7 @@ PicPony reads default to a 15-second deadline, overridable by `timeoutMs`. Write
 | `/user/[id]` | Profile header; missing users call `notFound()` |
 | Direct `/pic/[id]` | Publicly visible picture and glossary, or a media-free [access requirement](#picture-detail-access) |
 
-The image overlay performs no server read. It starts from its list row. Personal data, search results and keyed featured-image reads remain client-side. A thread is never read on the server, including for metadata, because its read counts a view; it sets its title with `useDocumentTitle`.
+The image overlay performs no server read. It starts from its list row. Personal data and search results are requested after hydration. All visitors share the public featured-image seed for their content filter. Private Derpibooru lists are keyed by session and credential revision, apply device and site exclusions, and clear the detail sequence on departure or account change. A thread is never read on the server, including for metadata, because its read counts a view; it sets its title with `useDocumentTitle`.
 
 ### Seed and write contracts
 
@@ -63,13 +63,19 @@ Keys are pure and identical on server and client. `lib/feedKeys.ts` supplies sha
 
 ### Picture tags
 
-Keep the translation and category from the same `/dictionary/translations` batch and cache entry. A missing translation does not imply a missing category. The language preference controls labels, not classification. Skip keys already answered by the direct-page seed.
+Keep the translation and category from the same `/dictionary/translations` batch and cache entry. A missing translation does not imply a missing category. The language preference controls labels, not classification. Keep `artist:` and `oc:` prefixes in the key.
 
-Keep the artist and OC sections separate. Rank the full regular list by [tag category](design/colour.md#tag-categories) before applying the visible limit, preserving source order within each category. Fetch counts only for the visible slice. Late colours can paint immediately; a change of order follows the same layout gate as a label change.
+Seed before requesting missing keys. Preserve the original acquisition time: an old direct-page answer must not replace a newer client answer or undo invalidation. Confirm cold negative seeds in the browser. An exact lookup may contradict a cached miss, but its display name must not replace a batch result with different alias rules. Network failures are not negative cache entries.
+
+Use the [glossary policy](backend-api.md#tag-glossary-cache) returned with a cold batch. Check immediately when reusing cached answers. Visible readers share one check every 15 seconds and on focus, visibility or connectivity recovery. A confirmed save takes effect immediately in the current document. Offline, frozen and old clients may take longer. A failed policy read leaves the last known policy or defaults intact.
+
+A new revision or local dictionary edit clears the glossary and notifies other tabs through `LS_KEYS.tagGlossaryChanged`. Drop their in-memory translations, invalidate lookup and suggestion resources, and ignore responses started before that change. Receiving tabs must not rebroadcast. Cache entries carry the invalidation stamp; a stale tab cannot publish them under a newer revision.
+
+Keep the artist and OC sections separate. Rank the full regular list by [tag category](design/colour.md#tag-categories) before applying the visible limit, preserving source order within each category. Fetch counts only for the visible slice. Late colours can paint immediately. After the 1,500 ms layout window, order, label and count changes wait until the list is off screen.
 
 ### Home cache and filtering
 
-The home feed uses a 120-second process memo with an inner `no-store` fetch. [Anonymous gallery reads](../lib/derpi.server.ts) for the feed, featured image and direct picture page share a 2.5-second per-request deadline and one process-local backoff. A 429 or 5xx pauses new upstream reads for 15 seconds by default, honouring `Retry-After` up to 60 seconds. A concurrent response can extend but never shorten the pause.
+The home feed uses a 120-second process memo with an inner `no-store` fetch. [Anonymous gallery reads](../lib/derpi.server.ts) for the feed, featured image and direct picture page share a process-local backoff. Their 2.5-second request budget includes checking [gallery protection](request-lines.md#gallery-scheduler). Reuse only a shared bootstrap deadline less than five seconds old; otherwise coalesce concurrent anonymous status checks without caching the result. Never share an address-specific answer. A `500` or `501` uses the gallery protection deadline. A `429` or other 5xx pauses new upstream reads for at least 15 seconds, respecting a longer `Retry-After`. A late response cannot shorten the pause.
 
 Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerprint. A forum deep link leaves the hidden gallery to its idle read. Seeded rows trim unused upstream fields before entering the memo and keep canonical `derpicdn.net` URLs.
 
@@ -96,6 +102,8 @@ When site status enables semantic search and the user's `semanticSearch` prefere
 Timeout/unavailable results fall back to the typed query with an explanation. Model-result feedback is offered only when the model produced the tags and uses the sign-in captcha flow. The pending/result row's geometry belongs to [Primitives](design/primitives.md#search-toolbar).
 
 Tag suggestions wait for a 240 ms typing pause. Beginning an IME composition cancels any pending lookup; only committed text schedules a new one. Forum list searches wait 350 ms, while submit and clear are immediate.
+
+`SearchShortcuts` mounts on the search start screen and on the first explicit expansion for each committed text or image result. Folding the same result retains the draft and collection. It reads `tagGroups` only when showing account pins or editing a signed-in collection. Resolve pins against the current groups, never a stored copy of their names or tags. `shortcutSelection` follows the editable draft, not the URL. A pick appends missing top-level terms using `tagTerm`. Undo a picked group without removing prior terms or terms still required by another picked group. Neither action submits, triggers suggestions, changes the URL or writes history.
 
 ## Prefetch and scheduling
 
@@ -126,6 +134,8 @@ A same-tick invalidate followed by an authoritative write should send no redunda
 
 `bindResourceRefresh` refreshes visible resources after a minute away or on network reconnection. Every new server reader uses `createServerMemo`; visible Link prefetch can invoke it before navigation. In-flight coalescing remains active even with TTL zero.
 
+While a signed-in visitor is on settings, uploads, favourites, block groups or their own profile, the shell rechecks the session about once per minute while visible and online. A credential conflict expires that session immediately. Only a fresh session can move the view to a new credential revision; never replay a write.
+
 Private favourites and their image sequence are memory-only and cleared on lock, expiry or session change. Presence runs every five seconds only while visible; leaving sends inactive with keepalive. Shared private answers hide on leave and are rechecked on return. Never persist passwords.
 
 Image detail stays in `lib/detail.ts` because publication is gated by `isDetailDataPublishable`. It shares the lane scheduler and preserves errors for `peekImageDetailError`; do not fold it into ordinary resources without retaining the publication gate.
@@ -155,6 +165,10 @@ Each entry declares storage keys, cloud keys, fallback and scope. Account reads 
 - Persist pending changes per account in `LS_KEYS.settingsSyncPending`. Older cloud responses must not overwrite newer local edits.
 - A failed write retains the local setting, reports once and offers a retry action. Retry on reconnect, tab return or the next change, backing off to five minutes.
 - `device` scope survives logout and can fill a missing cloud key. `account` scope resets on logout and never takes its initial value from another account's device state.
+- `tagGroupOrder` orders `/tag-groups` independently. `searchGroupIds` and `searchQuickTags` order the pinned groups and up to 50 individual search tags. The optional `searchQuickLayout.groupOffsets` records the number of tags before each pinned group. Missing offsets keep the legacy groups-first layout. Reordering a subset preserves hidden slots. Remove deleted IDs from both lists after acknowledgement.
+- `searchQuickLayout` also holds panel placement and up to 12 named folders. A folder stores `tags` and optional `groupIds`, restricted to pinned IDs. Each shortcut belongs to at most one folder. Unpinning drops its reference; deleting a folder leaves its shortcuts unfiled. Signed-out shortcuts use separate device keys `LS_KEYS.guestQuickTags` and `LS_KEYS.guestQuickLayout` and are not imported on sign-in.
+- `searchQuickLayout.categories` maps picked tag names to known dictionary category IDs, not theme colours. Keep only current tags and restore their IDs on undo. Keys longer than 128 UTF-8 bytes, control characters and reserved object keys would invalidate the entire settings write. Keep those tags without the optional category. For uncached plain tags, use the shared glossary batch even when Chinese labels are off. Skip ratings, known namespaces and natural-language queries.
+- Wait for the current account’s first preferences snapshot before enabling shortcut edits, pins or reordering. Apply each edit against the latest local snapshot. Restore earlier values on a failed storage write before queuing any cloud fields or reporting success.
 - Scheme, motion tier, speed, custom motion maps and media preferences stay device-only. `lib/mediaSizeStore.ts` mirrors `mediaAcceleration`, `mediaMethod`, `galleryImageSize`, `detailImageSize`, `slideshowImageSize` and `detailVideoSize` into cookies for SSR. `parallelMedia` needs no cookie. A [site override](request-lines.md#site-wide-acceleration-and-traffic) changes the effective route, not these stored choices.
 - Palette sync uses `theme`, `themeCustomSeed`, `themeCustomAccent`, `themeBeforeLimited`, `themeSeasonalSeen`, `themeHues` and `themeFestiveEffects`. `paletteSetting` keeps `cloudKeys: ['theme']` so accounts without seasonal metadata do not send redundant palette writes on unrelated toggles. Write `null` for an automatic custom accent, and `null` to clear an existing `themeBeforeLimited`. `themeSeasonalSeen` stores compact ASCII tokens (`id=<autoStart>|<applyEpoch>|<restoreEpoch>`, `~`-delimited across multiple themes so unescaped cookies never truncate on `;`, tolerating legacy 2-part tokens). `fromCloud()` runs `resolveEffectivePalette` against the installed seasonal snapshot so automatic holiday entry, bulk apply and expiry match SSR and `prePaint` with zero spontaneous `PUT /me/preferences`. `COOKIE_KEYS.paletteBeforeLimited` and `COOKIE_KEYS.seasonalSeen` mirror the storage keys for byte-1 SSR restoration (including `sky` and `custom`). `themeFestiveEffects` defaults to `true`, uses `device` scope, and mirrors into `COOKIE_KEYS.festiveEffects` and `html[data-festive='off']` (reconciled in the pre-paint script and cross-tab `storage` listener) so seasonal decorations and snowfall stay consistent from first paint.
 - Entrance mode also syncs, through `introAnimationEnabled` and `introAnimationBlocking`. Its `device` scope controls logout retention, not whether it synchronizes.

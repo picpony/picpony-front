@@ -218,7 +218,7 @@ function BannerAnnouncementsPane({
             href={row.link_url}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-primary underline underline-offset-2"
+            className="prose-link focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
           >
             {row.link_text || '查看详情'}
           </a>
@@ -242,13 +242,14 @@ function BannerAnnouncementsPane({
           <IconButton
             size="sm"
             icon={<MdEdit />}
+            selected={editing?.id === row.id}
             aria-label={`编辑横幅公告「${row.title}」`}
             disabled={busy || deleteMutation.pendingKeys.has(row.id)}
             onClick={() => edit(row)}
           />
           <IconButton
             size="sm"
-            variant="danger-text"
+            variant="danger-quiet"
             icon={<MdDeleteOutline />}
             aria-label={`删除横幅公告「${row.title}」`}
             loading={deleteMutation.pendingKeys.has(row.id)}
@@ -363,7 +364,6 @@ function BannerAnnouncementsPane({
         <DataTable<AdminBannerAnnouncement>
           columns={columns}
           rows={rows}
-          listKey={`banner-announcements:${rows.length}`}
           rowKey={(row) => row.id}
           loading={read.loading}
           {...tableError('横幅公告加载失败', read.error)}

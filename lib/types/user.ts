@@ -71,6 +71,10 @@ export interface MeUser {
   settings: Record<string, unknown>;
   settings_revision: number;
   upstream_identity: UpstreamIdentity | null;
+  /** Private to the current account; a missing public identity does not mean unbound. */
+  upstream_credential_status: 'unbound' | 'no_activity' | 'key_verified' | 'verified' | 'invalid';
+  upstream_credential_revision: number;
+  upstream_binding_revision: number;
   developer_access: DeveloperState;
   equipped_badges?: unknown[];
 }
@@ -105,9 +109,8 @@ export interface UserPostsResponse {
 export type UserUpload = ImagePreview;
 
 /**
- * A profile's upload grid: the profile's bound Derpibooru account's uploads, searched by
- * `uploader_id`. `binding` says why a list is empty when it is not simply empty: the profile
- * has no Derpibooru account bound, or its owner hides the tab from visitors.
+ * Public grids use `uploader_id`; owners with a verified key alone may list `my:uploads` privately.
+ * `unbound` means neither listing is available. Only `GET /me` reports the actual credential status.
  */
 export interface UserUploadsResponse {
   uploads: UserUpload[];

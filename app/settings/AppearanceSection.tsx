@@ -6,7 +6,6 @@ import { TuneGlyph } from '@/components/icons/adjustGlyphs';
 import { MdBrightness6, MdOutlineViewSidebar } from '@/components/icons/settings';
 import CheckGlyph from '@/components/CheckGlyph';
 import Select from '@/components/Select';
-import ToggleSwitch from '@/components/ToggleSwitch';
 import PaletteSwatches from '@/components/PaletteSwatches';
 import { changeScheme } from '@/lib/motionLazy';
 import { ICON } from '@/lib/icons';
@@ -30,6 +29,7 @@ import {
   type MotionSpeed,
 } from '@/lib/appearance';
 import { skyPhaseEntry } from '@/lib/skyPalette';
+import { SettingsDetails, SettingsPair } from './SettingsGroup';
 import { ROW_STACK_CLASS, RowButton, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 import { MOTION_PRESETS, MOTION_EFFECTS } from '@/lib/motionPreferences';
 import { MotionSpeedDialog, MotionEffectsDialog } from './MotionPreferencesDialog';
@@ -41,23 +41,51 @@ const ENTRANCE_DESCRIPTIONS: Record<EntranceMode, string> = {
   off: '不播放入场动画',
 };
 
-/**
- * 主题配色 — one self-contained block around `PaletteSwatches`, the colour system's own section:
- * the eleven palettes, 配色方案 (多色 / 单色) and the custom colour. **It follows the account**
- * (the original front end's `theme`, and this app's `themeHues` and custom 副色相 beside it —
- * `lib/settingsSync.ts`, which sees a change through `lib/appearance`'s subscription). The block's
- * contents belong to the colour system.
- */
+/** Keep the live scheme beside the palette that can lock it. Leaving system mode retains its resolved scheme. */
 export function PaletteSection({ signedIn }: { signedIn: boolean }) {
+  const palette = usePalette();
+  const skyLocked = palette === SKY_PALETTE;
+  const skyPhase = useSkyPhase();
+  const schemeSetting = useSchemeSetting();
+  /* The scheme in force (the root class), which is what the disabled mode displays. */
+  const scheme = useScheme();
+  const followsSystem = schemeSetting === 'system';
+  const skySchemeNotice = skyLocked
+    ? `当前使用天空配色（${skyPhaseEntry(skyPhase).label}），深浅模式随时间自动切换`
+    : undefined;
+
   return (
     <SettingsSection
       title="主题配色"
       icon={<MdPalette size={ICON.control} />}
-      subtitle={signedIn ? '随账号同步到你登录的设备' : undefined}
+      subtitle={signedIn ? '配色随账号同步，深浅模式仅保存在本设备' : undefined}
     >
-      <div className={ROW_STACK_CLASS} data-palette-block="">
-        <PaletteSwatches className="w-full" />
-      </div>
+      <SettingsPair>
+        <SwitchRow
+          label="跟随系统"
+          description={skySchemeNotice}
+          checked={followsSystem}
+          disabled={skyLocked}
+          onChange={(on) => changeScheme(on ? 'system' : scheme)}
+        />
+        <SettingsRow
+          label="主题模式"
+          action={
+            <Select
+              size="sm"
+              value={scheme}
+              onChange={(v) => changeScheme(v as ColorScheme)}
+              disabled={followsSystem || skyLocked}
+              aria-label="主题模式"
+              options={[
+                { value: 'light', label: '月之亮面' },
+                { value: 'dark', label: '月之暗面' },
+              ]}
+            />
+          }
+        />
+      </SettingsPair>
+      <PaletteSwatches />
     </SettingsSection>
   );
 }
@@ -292,6 +320,9 @@ export function DetailLayoutSection({ signedIn }: { signedIn: boolean }) {
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
   const mobileStepButtons = useSyncedSetting('detailMobileStepButtons');
+  const gestures = [mobilePullDismiss && '下拉关闭', mobileSwipeStep && '滑动切换', mobileStepButtons && '切换按钮']
+    .filter(Boolean)
+    .join('、');
   const idPrefix = useId();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -311,7 +342,7 @@ export function DetailLayoutSection({ signedIn }: { signedIn: boolean }) {
     <SettingsSection
       title="图片详情页"
       icon={<MdOutlineViewSidebar size={ICON.control} />}
-      subtitle={signedIn ? '随账号同步到你登录的设备' : undefined}
+      subtitle={signedIn ? '随账号同步' : undefined}
     >
       <div className={ROW_STACK_CLASS}>
         <div className="@container w-full">
@@ -375,50 +406,32 @@ export function DetailLayoutSection({ signedIn }: { signedIn: boolean }) {
           </div>
         </div>
       </div>
-      <SwitchRow
-        label="下拉关闭"
-        description="触控时在详情页顶部向下拖动以返回图片列表"
-        checked={mobilePullDismiss}
-        onChange={(on) => changeSyncedSetting('detailMobilePullDismiss', on)}
-      />
-      <SwitchRow
-        label="左右滑动切换"
-        description="触控时在图片上左右滑动以切换上一张或下一张"
-        checked={mobileSwipeStep}
-        onChange={(on) => changeSyncedSetting('detailMobileSwipeStep', on)}
-      />
-      <SwitchRow
-        label="左右切换按钮"
-        description="在窄屏详情页顶部显示上一张与下一张按钮，关闭后内容将上移"
-        checked={mobileStepButtons}
-        onChange={(on) => changeSyncedSetting('detailMobileStepButtons', on)}
-      />
+      <SettingsDetails label="触控手势与切换按钮" summary={gestures ? `已开启：${gestures}` : '均已关闭'}>
+        <SwitchRow
+          label="下拉关闭"
+          description="在详情页顶部下拉，返回图片列表"
+          checked={mobilePullDismiss}
+          onChange={(on) => changeSyncedSetting('detailMobilePullDismiss', on)}
+        />
+        <SwitchRow
+          label="左右滑动切换"
+          description="左右滑动图片查看上一张或下一张"
+          checked={mobileSwipeStep}
+          onChange={(on) => changeSyncedSetting('detailMobileSwipeStep', on)}
+        />
+        <SwitchRow
+          label="左右切换按钮"
+          description="在窄屏顶部显示上一张和下一张按钮"
+          checked={mobileStepButtons}
+          onChange={(on) => changeSyncedSetting('detailMobileStepButtons', on)}
+        />
+      </SettingsDetails>
     </SettingsSection>
   );
 }
 
-/**
- * 模式与动画 — the four preferences that describe the screen rather than the person, so they stay
- * on this device: a phone in a dark room and a desktop in daylight are different screens. Owned
- * by `lib/appearance`, which keeps the stored keys, the cookie, the `<html>` attribute and the
- * subscription in one place. 入场动画 also follows the account through the synced registry;
- * its local value and first-paint cookie remain the same.
- *
- * **跟随系统 is a switch of its own, and 主题模式 only ever says 月之亮面 or 月之暗面** (decision 20). The
- * stored model was always two answers — follow the system or not, and which scheme when not — and
- * one three-way list hid the second behind the first. While the switch is on, the mode is disabled
- * rather than hidden and shows the scheme the system resolves to right now; turning the switch off
- * keeps that scheme, so nothing on screen changes. The app bar's button writes an explicit scheme,
- * which turns the switch off — the same model.
- */
-export function ModeAndMotionSection() {
-  const palette = usePalette();
-  const skyLocked = palette === SKY_PALETTE;
-  const skyPhase = useSkyPhase();
-  const schemeSetting = useSchemeSetting();
-  /* The scheme in force (the root class), which is what the disabled mode displays. */
-  const scheme = useScheme();
-  const followsSystem = schemeSetting === 'system';
+/** The overall tier gates speed; only the entrance category can disable the separate splash setting. */
+export function MotionSection({ signedIn }: { signedIn: boolean }) {
   const motionSetting = useMotionSetting();
   const motionSpeed = useMotionSpeed();
   const motionMode = useMotionMode();
@@ -426,105 +439,72 @@ export function ModeAndMotionSection() {
   const entrances = useSyncedSetting('introAnimation');
   const [speedDialogOpen, setSpeedDialogOpen] = useState(false);
   const [effectsDialogOpen, setEffectsDialogOpen] = useState(false);
-
-  /* Speed applies to every tier that has a length: the tier decides the form, the speed decides
-     the clock. Disabled rather than hidden when 动画效果 is off — a control that vanishes is a
-     control the user has to rediscover. */
   const speedAvailable = useMotionEnabled();
-  const skySchemeNotice = skyLocked
-    ? `当前使用天空配色（${skyPhaseEntry(skyPhase).label}），深浅模式随时间自动切换`
-    : undefined;
 
   return (
-    <SettingsSection title="模式与动画" icon={<MdBrightness6 size={ICON.control} />} subtitle="仅保存在本设备">
-      {/* One block: 跟随系统 controls whether 主题模式 is active, so it leads the mode selector
-          above an inner rule. Both lock while 天空 owns the colour scheme. */}
-      <div className={ROW_STACK_CLASS}>
-        <ToggleSwitch
-          layout="row"
-          checked={followsSystem}
-          disabled={skyLocked}
-          onChange={(on) => changeScheme(on ? 'system' : scheme)}
-          label="跟随系统"
-          description={skySchemeNotice}
+    <SettingsSection
+      title="动画"
+      icon={<MdBrightness6 size={ICON.control} />}
+      subtitle={signedIn ? '入场动画随账号同步，其余仅保存在本设备' : undefined}
+    >
+      <SettingsPair>
+        <SettingsRow
+          label="动画效果"
+          supporting={
+            motionSetting === 'system' ? (motionMode === 'reduced' ? '当前为减弱动画' : '当前为标准动画') : undefined
+          }
+          wrap={motionMode === 'custom' ? 'sm' : undefined}
+          action={
+            <>
+              {motionMode === 'custom' && (
+                <RowButton label="配置动画效果" icon={<TuneGlyph />} onClick={() => setEffectsDialogOpen(true)}>
+                  配置
+                </RowButton>
+              )}
+              <Select
+                size="sm"
+                value={motionSetting}
+                onChange={(v) => commitMotion(v as MotionSetting, motionSpeed)}
+                aria-label="动画效果"
+                options={[
+                  { value: 'system', label: '跟随系统' },
+                  ...MOTION_EFFECTS.map((option) => ({ ...option, label: `${option.label}动画` })),
+                  { value: 'custom', label: '自定义' },
+                ]}
+              />
+            </>
+          }
         />
-        <div className="border-outline-variant flex items-center gap-4 border-t pt-4">
-          <p className="text-label-l text-on-surface min-w-0 flex-1">主题模式</p>
-          <Select
-            size="sm"
-            value={scheme}
-            onChange={(v) => changeScheme(v as ColorScheme)}
-            disabled={followsSystem || skyLocked}
-            aria-label="主题模式"
-            options={[
-              { value: 'light', label: '月之亮面' },
-              { value: 'dark', label: '月之暗面' },
-            ]}
-          />
-        </div>
-      </div>
-
-      {/* An unset choice still follows the OS; the row shows the resolved tier or 自定义. */}
-      <SettingsRow
-        label="动画效果"
-        action={
-          <>
-            {motionMode === 'custom' && (
-              <RowButton label="配置动画效果" icon={<TuneGlyph />} onClick={() => setEffectsDialogOpen(true)}>
-                配置
-              </RowButton>
-            )}
-            <Select
-              size="sm"
-              value={motionMode}
-              onChange={(v) => commitMotion(v as MotionSetting, motionSpeed)}
-              aria-label="动画效果"
-              options={[
-                ...MOTION_EFFECTS.map((option) => ({ ...option, label: `${option.label}动画` })),
-                { value: 'custom', label: '自定义' },
-              ]}
-            />
-          </>
-        }
-      />
-      <SettingsRow
-        label="动画速度"
-        action={
-          <>
-            {motionSpeed === 'custom' && (
-              <RowButton
-                label="配置动画速度"
-                icon={<TuneGlyph />}
+        <SettingsRow
+          label="动画速度"
+          wrap={motionSpeed === 'custom' ? 'sm' : undefined}
+          action={
+            <>
+              {motionSpeed === 'custom' && (
+                <RowButton
+                  label="配置动画速度"
+                  icon={<TuneGlyph />}
+                  disabled={!speedAvailable}
+                  onClick={() => setSpeedDialogOpen(true)}
+                >
+                  配置
+                </RowButton>
+              )}
+              <Select
+                size="sm"
+                value={motionSpeed}
                 disabled={!speedAvailable}
-                onClick={() => setSpeedDialogOpen(true)}
-              >
-                配置
-              </RowButton>
-            )}
-            <Select
-              size="sm"
-              value={motionSpeed}
-              disabled={!speedAvailable}
-              onChange={(v) => commitMotion(motionSetting, v as MotionSpeed)}
-              aria-label="动画速度"
-              options={[...MOTION_PRESETS, { value: 'custom', label: '自定义' }]}
-            />
-          </>
-        }
-      />
-      {/* The one row here that follows the account (the original front end's `introAnimationEnabled`,
-          and `introAnimationBlocking` beside it): under a section headed 仅保存在本设备 it says so
-          itself (review P5-F7). Three ways rather than a switch: 阻塞 and 不阻塞 both play the
-          full-screen splash — the first leaves once the mark has landed, the second (the default)
-          as soon as the page has loaded — and 关闭 turns every entrance off. */}
+                onChange={(v) => commitMotion(motionSetting, v as MotionSpeed)}
+                aria-label="动画速度"
+                options={[...MOTION_PRESETS, { value: 'custom', label: '自定义' }]}
+              />
+            </>
+          }
+        />
+      </SettingsPair>
       <SettingsRow
         label="入场动画"
-        supporting={
-          <>
-            <span className="block">{ENTRANCE_DESCRIPTIONS[entrances]}</span>
-            <span className="block">此项随账号同步到你登录的设备</span>
-          </>
-        }
+        supporting={ENTRANCE_DESCRIPTIONS[entrances]}
         action={
           <Select
             size="sm"

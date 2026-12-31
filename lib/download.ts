@@ -15,13 +15,7 @@
  */
 
 import { ApiError, isAborted, toApiError } from '@/lib/api/errors';
-import {
-  canSplitOriginal,
-  matchesOriginal,
-  MEDIA_STALL_MS,
-  readImageParts,
-  type OriginalProof,
-} from '@/lib/mediaParts';
+import { canSplitOriginal, MEDIA_STALL_MS, readImageParts, type OriginalProof } from '@/lib/mediaParts';
 import { directMediaUrl } from '@/lib/mediaRoute';
 import { currentMediaUrl, readParallelMedia } from '@/lib/mediaSizeStore';
 
@@ -47,7 +41,7 @@ type TransferBudget = (bytes: number) => number;
 type Progress = (bytes: number) => void;
 
 /** One attempt owns its timer and chunks. A fallback must never append to a partial file. */
-async function readMedia(url: string, signal?: AbortSignal, onBytes?: Progress, maxBytes = Infinity) {
+async function readMedia(url: string, signal?: AbortSignal, onBytes?: Progress) {
   signal?.throwIfAborted();
   const controller = new AbortController();
   const forward = () => controller.abort(signal?.reason);
@@ -70,10 +64,6 @@ async function readMedia(url: string, signal?: AbortSignal, onBytes?: Progress, 
       if (done) break;
       if (!value.length) continue;
       length += value.length;
-      if (length > maxBytes) {
-        controller.abort();
-        throw new ApiError('invalid');
-      }
       chunks.push(value as Uint8Array<ArrayBuffer>);
       onBytes?.(length);
       clearTimeout(timer);
@@ -92,20 +82,6 @@ async function readMedia(url: string, signal?: AbortSignal, onBytes?: Progress, 
   }
 }
 
-/** The only retry after a failed assembly is one verified, whole direct read. */
-async function readVerified(url: string, proof: Required<OriginalProof>, signal?: AbortSignal, onBytes?: Progress) {
-  const joined = await readImageParts(url, proof, signal, onBytes);
-  if (joined) return joined;
-  signal?.throwIfAborted();
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('network');
-  const single = await readMedia(directMediaUrl(url), signal, onBytes, proof.size);
-  if (single.length !== proof.size) throw new ApiError('invalid');
-  const bytes = fileBytes(single);
-  if (!(await matchesOriginal(bytes, proof.sha512_hash))) throw new ApiError('invalid');
-  signal?.throwIfAborted();
-  return { chunks: [bytes], length: single.length, type: single.type };
-}
-
 /** Avoid allocating another file-sized buffer when the transfer is already contiguous. */
 export function fileBytes({ chunks, length }: Awaited<ReturnType<typeof readMedia>>) {
   if (chunks.length === 1) return chunks[0];
@@ -120,7 +96,12 @@ export function fileBytes({ chunks, length }: Awaited<ReturnType<typeof readMedi
 
 async function readSelected(raw: string, proof?: OriginalProof, signal?: AbortSignal, onBytes?: Progress) {
   const url = currentMediaUrl(raw);
-  if (readParallelMedia() && canSplitOriginal(url, proof)) return readVerified(url, proof, signal, onBytes);
+  if (readParallelMedia() && canSplitOriginal(url, proof)) return readImageParts(url, proof, signal, onBytes);
+  return readSingle(url, signal, onBytes);
+}
+
+/** A resolved native image keeps its original route and browser cache eligibility. */
+async function readSingle(url: string, signal?: AbortSignal, onBytes?: Progress) {
   try {
     return await readMedia(url, signal, onBytes);
   } catch (error) {
@@ -167,13 +148,31 @@ export async function readDownload(raw: string, signal?: AbortSignal, budget?: T
 export function startParallelOriginal(raw: string, proof: OriginalProof) {
   if (!readParallelMedia() || !canSplitOriginal(raw, proof)) return null;
   const controller = new AbortController();
-  const result = readVerified(currentMediaUrl(raw), proof, controller.signal)
+  // Retain only a view into the assembly while the lazy viewer mounts. Saves never start a decoder.
+  let prefix: Uint8Array<ArrayBuffer> | undefined;
+  let preview: ((bytes: Uint8Array<ArrayBuffer>) => void) | undefined;
+  const result = readImageParts(currentMediaUrl(raw), proof, controller.signal, undefined, (bytes) => {
+    // The native zoom image will decode the complete file after verification.
+    prefix = bytes.length < proof.size ? bytes : undefined;
+    if (prefix) preview?.(prefix);
+  })
     .then((file) => new Blob(file.chunks, { type: file.type }))
-    .catch(() => null);
+    .catch(() => null)
+    .finally(() => {
+      prefix = undefined;
+      preview = undefined;
+    });
   let saving = false;
   return {
     raw,
     result,
+    watchPrefix(listener: (bytes: Uint8Array<ArrayBuffer>) => void) {
+      preview = listener;
+      if (prefix) listener(prefix);
+      return () => {
+        if (preview === listener) preview = undefined;
+      };
+    },
     forSave() {
       saving = true;
       return result;
@@ -185,6 +184,7 @@ export function startParallelOriginal(raw: string, proof: OriginalProof) {
 }
 
 export type ParallelOriginal = NonNullable<ReturnType<typeof startParallelOriginal>>;
+export type OriginalRequest = ParallelOriginal | { raw: string; nativeUrl: string };
 
 /** Hand a blob to the browser's own download. */
 export function saveBlob(blob: Blob, name: string, lifetime = 10_000) {
@@ -210,18 +210,21 @@ export function saveBlob(blob: Blob, name: string, lifetime = 10_000) {
 export async function downloadOriginal(
   source: DownloadSource,
   signal?: AbortSignal,
-  viewer?: ParallelOriginal | null,
+  viewer?: OriginalRequest | null,
 ): Promise<void> {
   if (!source.url) throw new ApiError('network');
   signal?.throwIfAborted();
   try {
     let blob: Blob;
-    if (viewer?.raw === source.url) {
-      const shared = await viewer.forSave();
+    const request = viewer?.raw === source.url ? viewer : null;
+    if (request && 'forSave' in request) {
+      const shared = await request.forSave();
       if (!shared) throw new ApiError('invalid');
       blob = shared;
     } else {
-      const file = await readDownload(source.url, signal, undefined, source);
+      const file = request
+        ? await readSingle(request.nativeUrl, signal)
+        : await readDownload(source.url, signal, undefined, source);
       blob = new Blob(file.chunks, { type: file.type });
     }
     signal?.throwIfAborted();

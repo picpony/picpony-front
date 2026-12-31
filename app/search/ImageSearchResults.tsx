@@ -57,7 +57,7 @@ export default function ImageSearchResults({
 
   return (
     <section aria-labelledby={headingId}>
-      <div className="mb-6 flex items-center gap-3 sm:gap-4">
+      <div className="mb-section flex items-center gap-4 compact:gap-3">
         {result.preview && (
           <div className="relative size-14 shrink-0 overflow-hidden rounded-md bg-surface-container-high">
             <FadeInImage
@@ -78,7 +78,7 @@ export default function ImageSearchResults({
             {hidden > 0 ? `，其中 ${hidden} 张因当前内容筛选设置未显示` : ''}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Button variant="surface" icon={<SearchGlyph image />} responsiveLabel onClick={onSearchAgain}>
             重新搜图
           </Button>

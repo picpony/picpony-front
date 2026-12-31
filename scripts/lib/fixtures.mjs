@@ -11,7 +11,7 @@
  * would want their own fixture set.
  */
 
-import { TAIWAN_MEDIA_ORIGIN } from '../../lib/mediaRoute.ts';
+import { REMOTE_RELAY_ORIGIN } from '../../lib/mediaRoute.ts';
 import { opOf } from './rustRoutes.mjs';
 
 const ORIGIN = 'https://derpicdn.net/img/2024/1/1';
@@ -231,7 +231,7 @@ const PICPONY = {
   /* The live shape; empty, so no journey's feed query changes. */
   'GET /image-blocklist': () => publicBlacklistPage([]),
   /* `auto` — what an administrator who has pinned nothing leaves. */
-  'GET /routing-state': () => ({ revision: 0, plan: null, now: Date.now(), until: 0, reason: 0 }),
+  'GET /routing-state': () => ({ revision: 0, plan: null, now: Date.now(), until: 0, shared_until: 0, reason: 0 }),
   'POST /routing-reports': () => ({ accepted: 0 }),
   'GET /admin/route-scheduler': () => ({
     revision: 0,
@@ -244,6 +244,7 @@ const PICPONY = {
     protected: [],
   }),
   'GET /routing-policy': () => ({
+    scheduler: { revision: 0, plan: null },
     policy: {
       api_policy: 'auto',
       third_party_url: null,
@@ -271,6 +272,7 @@ const PICPONY = {
   'GET /bootstrap': () => ({
     gallery_pause_until: 0,
     routing_policy: {
+      scheduler: { revision: 0, plan: null },
       policy: {
         api_policy: 'auto',
         third_party_url: null,
@@ -306,35 +308,18 @@ const PICPONY = {
     semantic_cloud_timeout_ms: 8000,
     semantic_search_estimate_ms: null,
   }),
-  'POST /dictionary/translations': () => ({ translations: {}, categories: {} }),
+  'GET /dictionary/cache-policy': () => ({ hit_seconds: 2592000, miss_seconds: 86400, revision: 0 }),
+  'GET /admin/dictionary/cache-policy': () => ({ hit_seconds: 2592000, miss_seconds: 86400, revision: 0 }),
+  'POST /dictionary/translations': () => ({
+    translations: {},
+    categories: {},
+    cache_policy: { hit_seconds: 2592000, miss_seconds: 86400, revision: 0 },
+  }),
   /* No announcement, so the modal stays shut and does not add a paint to every journey. */
   'GET /announcements/latest': () => ({ announcement: null }),
   'GET /announcements': () => ({ announcements: [], next_cursor: null }),
   'GET /banner-announcements': () => ({ banners: [] }),
   'GET /admin/banner-announcements': () => ({ banners: [], next_cursor: null }),
-  /* The empty /search screen's own first read, and what a `<Link>` to it warms (`prefetchRoute`).
-     With no fixture here the warm failed, and a failure is not a cached answer — the screen read
-     again and the step cost two requests, which the ledger read as speculation adding one. */
-  'GET /dictionary/quick-tags': () => ({
-    tags: {
-      rating: [
-        { en: 'safe', cn: '安全', category: 'rating' },
-        { en: 'suggestive', cn: '性暗示', category: 'rating' },
-      ],
-      species: [
-        { en: 'pony', cn: '小马', category: 'species' },
-        { en: 'human', cn: '人类', category: 'species' },
-      ],
-      character: [
-        { en: 'twilight sparkle', cn: '暮光闪闪', category: 'character' },
-        { en: 'rainbow dash', cn: '云宝黛西', category: 'character' },
-      ],
-      general: [
-        { en: 'solo', cn: '单人', category: 'general' },
-        { en: 'cute', cn: '可爱', category: 'general' },
-      ],
-    },
-  }),
   /* The shared journeys have no decorative companion or selected pony. Successful empty
      reads keep a disabled feature cached; the dedicated runtime probes exercise real media. */
   'GET /mascots': () => ({ enabled: false, revision: 1, tips: [], mascots: [] }),
@@ -514,6 +499,21 @@ const PICPONY = {
   }),
   'GET /me/contacts': () => ({ contacts: [], next_cursor: null }),
   'GET /notifications': () => ({ notifications: [], next_cursor: null }),
+  'GET /wiki/entries': () => ({ entries: [], total_matches: 0 }),
+  'GET /editor/wiki/duplicates': () => ({ entries: [], total_matches: 0, page: 1, limit: 50 }),
+  'GET /dictionary/tags/exact': () => ({ tag: null }),
+  'GET /editor/dictionary/feedback': () => ({
+    feedback: [],
+    next_cursor: null,
+    counts: { all: 0, pending: 0, processed: 0, rejected: 0, guests: 0 },
+  }),
+  'GET /editor/dictionary/tags/exact': () => ({ tag: null }),
+  'GET /editor/dictionary/tags': () => ({
+    tags: [],
+    total_matches: 0,
+    stats: { total: 0, translated: 0, leaderboard: [] },
+    dictionary_revision: 1,
+  }),
   'GET /dictionary/tags': () => ({
     tags: [],
     total_matches: 0,
@@ -596,7 +596,7 @@ export function isDerpiMedia(url) {
     /(^|\.)derpicdn\.net$/.test(url.hostname) ||
     url.hostname === 'derpicdn.muyni.dpdns.org' ||
     url.pathname.startsWith('/api/media/img/') ||
-    (url.pathname.startsWith('/img/') && url.origin === TAIWAN_MEDIA_ORIGIN)
+    (url.pathname.startsWith('/img/') && url.origin === REMOTE_RELAY_ORIGIN)
   );
 }
 

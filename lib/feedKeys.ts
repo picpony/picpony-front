@@ -12,10 +12,7 @@ export function homeFeedKey(page: number, sort: string, fp: string): string {
   return `${sort}:${page}:${fp}`;
 }
 
-/**
- * `featuredImage`'s key: whether a Derpibooru key was sent, and the content filter (developer
- * mode reads through another upstream filter). The server only ever seeds the keyless read.
- */
-export function featuredKey(apiKey: string | undefined, contentFilter: string): string {
-  return `${apiKey ?? ''}:${contentFilter}`;
+/** The public featured image only varies by upstream content filter. */
+export function featuredKey(contentFilter: string): string {
+  return contentFilter;
 }

@@ -175,7 +175,7 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
     setSeenFace(face);
     setSwapped(seenFace !== 'loading');
   }
-  const swap = cn(COLUMN, swapped && 'animate-page-transition');
+  const swap = cn(COLUMN, swapped && 'animate-fade-in');
 
   const title = ownerName ? `${ownerName} 的隐私空间` : '隐私空间';
 

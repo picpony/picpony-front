@@ -12,11 +12,11 @@ export type SwapSide = 'bottom' | 'left';
 /** How far the two travel by default, in px — the 8 an entrance takes under the reduced tier. */
 const DEFAULT_DISTANCE = TRAVEL_PX.small;
 
-/** The pair of offsets the change animates between, for one side and one distance. */
-function offsets(side: SwapSide, distance: number) {
-  return side === 'bottom'
-    ? { arrive: `translateY(${distance}px)`, depart: `translateY(-${distance}px)` }
-    : { arrive: `translateX(-${distance}px)`, depart: `translateX(${distance}px)` };
+type Pose = { opacity: number; offset: number };
+
+/** Eased progress, including overshoot. Backwards fill releases its value when finished. */
+function progress(run: Animation) {
+  return run.effect?.getComputedTiming().progress ?? (run.playState === 'finished' ? 1 : 0);
 }
 
 interface SwapContentProps {
@@ -80,6 +80,7 @@ export default function SwapContent({
   const [leaving, setLeaving] = useState<{ key: string; node: ReactNode } | null>(null);
   const leavingRef = useRef<HTMLDivElement>(null);
   const enteringRef = useRef<HTMLDivElement>(null);
+  const poses = useRef(new Map<string, Pose>());
   const tier = useMotionTier('feedback');
   const scale = useMotionScale('feedback');
 
@@ -96,12 +97,18 @@ export default function SwapContent({
   }
 
   useLayoutEffect(() => {
+    const previous = poses.current;
+    poses.current = new Map();
     if (!leaving) return;
     let alive = true;
     const complete = () => {
-      if (alive) setLeaving((current) => (current === leaving ? null : current));
+      if (!alive) return;
+      alive = false;
+      setLeaving((current) => (current === leaving ? null : current));
     };
-    if (!active || tier === 'off') {
+    const enteringNode = enteringRef.current;
+    const leavingNode = leavingRef.current;
+    if (!active || tier === 'off' || !enteringNode || !leavingNode) {
       queueMicrotask(complete);
       return () => {
         alive = false;
@@ -109,32 +116,44 @@ export default function SwapContent({
     }
     const { spatial, effects } = surfaceArrival('fast', 'feedback');
     const exit = springTiming('fastEffects', 'feedback');
-    const { arrive, depart } = offsets(side, distance);
-    const at = { delay: scaledMs(HANDOFF_MS, 'feedback'), fill: 'backwards' as const };
-    const animations = [
-      enteringRef.current?.animate([{ opacity: 0 }, { opacity: 1 }], { ...effects, ...at }),
-      enteringRef.current?.animate([{ transform: arrive }, { transform: 'none' }], {
-        ...spatial,
-        ...at,
-      }),
-    ];
-    const run = leavingRef.current?.animate(
+    const translate = (px: number) => (side === 'bottom' ? `translateY(${px}px)` : `translateX(${-px}px)`);
+    const incoming = previous.get(shown.key) ?? { opacity: 0, offset: distance };
+    const outgoing = previous.get(leaving.key) ?? { opacity: 1, offset: 0 };
+    const at = { delay: previous.size ? 0 : scaledMs(HANDOFF_MS, 'feedback'), fill: 'backwards' as const };
+    const fade = enteringNode.animate([{ opacity: incoming.opacity }, { opacity: 1 }], { ...effects, ...at });
+    const move = enteringNode.animate([{ transform: translate(incoming.offset) }, { transform: 'none' }], {
+      ...spatial,
+      ...at,
+    });
+    const leave = leavingNode.animate(
       [
-        { opacity: 1, transform: 'none' },
-        { opacity: 0, transform: depart },
+        { opacity: outgoing.opacity, transform: translate(outgoing.offset) },
+        { opacity: 0, transform: translate(-distance) },
       ],
       { ...exit, fill: 'forwards' },
     );
-    animations.push(run);
     // The departure is shorter than the arrival. Keep its inert snapshot until the whole
     // handoff finishes so clearing the slot cannot cancel an incoming spring mid-tail.
-    const running = animations.filter((animation): animation is Animation => animation !== undefined);
+    const running = [fade, move, leave];
     Promise.all(running.map((animation) => animation.finished)).then(complete, () => {});
     return () => {
+      if (alive) {
+        // Keys change slots on reversal. Sample both tracks before cancelling, even if React
+        // has already detached the outgoing copy. No computed style or layout read is needed.
+        const p = progress(leave);
+        poses.current.set(leaving.key, {
+          opacity: outgoing.opacity * (1 - p),
+          offset: outgoing.offset - (distance + outgoing.offset) * p,
+        });
+        poses.current.set(shown.key, {
+          opacity: incoming.opacity + (1 - incoming.opacity) * progress(fade),
+          offset: incoming.offset * (1 - progress(move)),
+        });
+      }
       alive = false;
-      for (const animation of animations) animation?.cancel();
+      for (const animation of running) animation.cancel();
     };
-  }, [leaving, active, side, distance, tier, scale]);
+  }, [shown.key, leaving, active, side, distance, tier, scale]);
 
   return (
     <div className={cn('relative', className)}>

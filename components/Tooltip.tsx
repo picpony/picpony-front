@@ -170,6 +170,8 @@ export function Tooltip({
       role="tooltip"
       data-open={open ? 'true' : 'false'}
       inert={!open}
+      /* Portal clicks bubble through the React tree, which can include the button or link itself. */
+      onClick={(event) => event.stopPropagation()}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       style={{

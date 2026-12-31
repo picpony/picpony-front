@@ -184,11 +184,6 @@ export const COMPONENT_SPRINGS = {
   pager: PAGER_SPRING,
   progress: PROGRESS_SPRING,
   bell: BELL_SPRING,
-  // Short travel needs the control’s speed without its 9% rebound.
-  optionList: {
-    damping: MOTION_SCHEMES[ACTIVE_SCHEME].defaultSpatial.damping,
-    stiffness: MOTION_SCHEMES[ACTIVE_SCHEME].fastSpatial.stiffness,
-  },
 } as const satisfies Record<string, SpringSpec>;
 
 /** The six scheme roles and the layout spring, by name. The component springs are `COMPONENT_SPRINGS`. */

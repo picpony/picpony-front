@@ -1,11 +1,13 @@
 import { guardGallery, guardRelay, restricted } from './galleryScheduler';
-import { api, deadlineSignal, readObject, seg } from './http';
+import { api, deadlineSignal, readObject, seg, waitForShared } from './http';
 import type { MediaControl } from '@/lib/mediaControl';
+import type { Dashboard } from '@/lib/routeDashboard';
+import type { Plan, Schedule } from '@/lib/routePlan';
 import { ApiError, isAborted, toApiError } from './errors';
 import { catalogWrite } from './adminCatalogTools';
 import { readAnnouncementHistory } from './messages';
 import { adminWrite, requestUuid } from '@/lib/adminMutations';
-import { readDerpiApiKey, readToken } from '@/lib/hooks';
+import { readToken } from '@/lib/hooks';
 import {
   apiPolicy,
   buildApiLineUrl,
@@ -32,6 +34,7 @@ import {
   mediaControlPatch,
   relayFields,
   quotaFields,
+  lensPayload,
   textTranslationPayload,
   ratePayload,
   optionalCount,
@@ -243,15 +246,15 @@ export interface SiteRoutes {
   history: RouteHistory[];
 }
 export function readScheduler(token: string, signal: AbortSignal, minutes: number) {
-  return api<import('../routeDashboard').Dashboard>('GET', '/admin/route-scheduler', {
+  return api<Dashboard>('GET', '/admin/route-scheduler', {
     token,
     signal,
     query: { minutes },
     ...READ,
   });
 }
-export function saveScheduler(token: string, revision: number, plan: import('../routePlan').Plan) {
-  return adminWrite<import('../routePlan').Schedule>('PUT', '/admin/route-scheduler', {
+export function saveScheduler(token: string, revision: number, plan: Plan) {
+  return adminWrite<Schedule>('PUT', '/admin/route-scheduler', {
     token,
     json: { revision, plan },
   });
@@ -537,12 +540,68 @@ export async function readStatistics(token: string, signal?: AbortSignal): Promi
 // ---- 文本翻译（Azure） -----------------------------------------------------------
 
 /** `GET /admin/text-translation`: the saved settings; the key only as `has_key` and its mask. */
+interface LensConfig {
+  translate_enabled: boolean;
+  endpoint: string;
+  timeout_ms: number;
+  cache_mib: number;
+  revision: number;
+  has_key: boolean;
+  key_readable: boolean;
+  api_key_masked: string;
+  cache_entries: number;
+  cache_bytes: number;
+}
+export async function readLens(token: string, signal?: AbortSignal) {
+  const d = await api<LensConfig>('GET', '/admin/translation', { token, signal, ...READ });
+  if (
+    !Number.isSafeInteger(d.revision) ||
+    !Number.isInteger(d.timeout_ms) ||
+    !Number.isInteger(d.cache_mib) ||
+    typeof d.translate_enabled !== 'boolean' ||
+    typeof d.endpoint !== 'string'
+  )
+    throw new ApiError('invalid', { message: '请先更新后端并完成 Lens 数据库迁移' });
+  return {
+    values: {
+      translate_enabled: d.translate_enabled,
+      timeout_ms: String(d.timeout_ms),
+      cache_mib: String(d.cache_mib),
+      revision: String(d.revision),
+      api_key: '',
+      clear_key: false,
+    } as Values,
+    endpoint: d.endpoint,
+    masked: d.api_key_masked,
+    hasKey: d.has_key,
+    readable: d.key_readable,
+    entries: d.cache_entries,
+    bytes: d.cache_bytes,
+  };
+}
+export const saveLens = (token: string, v: Values) =>
+  write<{ revision: number }>(token, 'PUT', '/admin/translation', lensPayload(v));
+export async function probeLens(token: string, real: boolean) {
+  const r = real
+    ? await adminWrite<{ ok: boolean; elapsed_ms: number; bytes: number }>('POST', '/admin/translation/test', {
+        token,
+        timeoutMs: 78000,
+      })
+    : await api<{ ok: boolean; elapsed_ms: number; bytes?: number }>('GET', '/admin/translation/health', {
+        token,
+        ...READ,
+      });
+  if (r.ok !== true || !Number.isFinite(r.elapsed_ms) || (real && !r.bytes)) throw new ApiError('invalid');
+  return r;
+}
 export interface TextTranslationConfig {
+  readable: boolean;
   values: Values;
   hasKey: boolean;
   masked: string;
 }
 interface WireTextTranslation {
+  key_readable?: boolean;
   enabled: boolean;
   endpoint: string;
   region: string;
@@ -553,6 +612,7 @@ interface WireTextTranslation {
 }
 function textTranslationOf(d: WireTextTranslation): TextTranslationConfig {
   return {
+    readable: d.key_readable !== false,
     values: {
       enabled: d.enabled,
       endpoint: d.endpoint,
@@ -1237,9 +1297,9 @@ export function benchmarkAssistantModel(
 
 // ---- 全站统计（Derpibooru） ----------------------------------------------------------
 
-/** Counts ignore gallery filters. Use the current route policy and the operator's own key. */
+/** Counts ignore gallery filters. These totals use the public line without account credentials. */
 export async function collectSiteStats(token: string, current: () => boolean, signal?: AbortSignal) {
-  await refreshRoutePolicy();
+  await waitForShared(refreshRoutePolicy, signal);
   const result = { images: 0, tags: 0, comments: 0 };
   for (const type of ['images', 'tags', 'comments'] as const) {
     if (!current() || readToken() !== token) return null;
@@ -1248,19 +1308,20 @@ export async function collectSiteStats(token: string, current: () => boolean, si
     url.searchParams.set('q', '*');
     url.searchParams.set('per_page', '1');
     if (type === 'images') url.searchParams.set('filter_id', '56027');
-    const key = readDerpiApiKey();
-    if (key) url.searchParams.set('key', key);
     const deadline = deadlineSignal(signal, 20000);
     try {
-      await guardGallery();
+      await waitForShared(guardGallery, deadline.signal);
+      if (!current() || readToken() !== token) return null;
       const line = resolveApiLine();
       if (line === 'picpony_api') guardRelay();
       const res = await fetch(buildApiLineUrl(url.toString(), line), {
         signal: deadline.signal,
       });
-      if (restricted(res, { owned: line === 'picpony_api' }))
-        throw new ApiError('http', { status: res.status, retryable: false });
-      if (!res.ok) throw new ApiError('http', { status: res.status });
+      if (!res.ok) {
+        const paused = restricted(res, { owned: line === 'picpony_api' });
+        void res.body?.cancel().catch(() => {});
+        throw new ApiError('http', { status: res.status, retryable: paused ? false : undefined });
+      }
       result[type] = count((await readObject<Row>(res)).total);
     } catch (error) {
       throw toApiError(error, deadline.timedOut());
@@ -1290,17 +1351,17 @@ export interface LineCheck {
  * unbanned upstream.
  */
 export async function checkServiceLines(token: string, signal: AbortSignal, report: (row: LineCheck) => void) {
-  await ensureRoutePolicy();
+  await waitForShared(ensureRoutePolicy, signal);
   signal.throwIfAborted();
   const url = `${DERPIBOORU_API_BASE}/images?per_page=1`;
   const probes: (
     | { name: string; url: string; image: true }
-    | { name: string; url: string; opaque: boolean; image?: false; owned?: boolean }
+    | { name: string; url: string; opaque: boolean; image?: false; owned?: boolean; site?: boolean }
   )[] = [
     { name: '图库 API 直连', url, opaque: true },
     { name: 'PicPony API 中转', owned: true, url: buildApiLineUrl(url, 'picpony_api'), opaque: false },
     { name: '图片直连', url: IMAGE_PROBE_URL, image: true },
-    { name: 'PicPony 主站', url: `${SITE_ORIGIN}/favicon.ico`, opaque: true },
+    { name: 'PicPony 主站', url: `${SITE_ORIGIN}/favicon.ico`, opaque: true, site: true },
     ...(apiPolicy() === 'third_party'
       ? [{ name: '全站第三方 API', url: buildApiLineUrl(url, 'third_party'), opaque: true }]
       : []),
@@ -1328,8 +1389,8 @@ export async function checkServiceLines(token: string, signal: AbortSignal, repo
           };
         }
       } else {
-        const gallery = probe.url !== SITE_ORIGIN + '/favicon.ico';
-        if (gallery) await guardGallery();
+        if (!probe.site) await waitForShared(guardGallery, deadline.signal);
+        if (readToken() !== token) return;
         if (probe.owned) guardRelay();
         const response = await fetch(probe.url, {
           mode: probe.opaque ? 'no-cors' : 'cors',
@@ -1337,7 +1398,7 @@ export async function checkServiceLines(token: string, signal: AbortSignal, repo
           cache: 'no-store',
           credentials: 'omit',
         });
-        if (gallery) restricted(response, { owned: probe.owned });
+        if (!probe.site) restricted(response, { owned: probe.owned });
         row = {
           name: probe.name,
           latency: Date.now() - started,

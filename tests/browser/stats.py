@@ -1444,7 +1444,7 @@ def run():
                         results.append(run_case(browser, base, fixtures, f'{width}px {tier}: line drawing tier', draw, tier, width))
     failed = sum(not r['passed'] for r in results)
     planned_axe = 0 if followup_only else 24
-    print(f'{len(results)} stats scenarios, {failed} failed; {planned_axe} planned dark tab/profile axe audits; only color-contrast excluded.', flush=True)
+    print(f'{len(results)} stats scenarios, {failed} failed; {planned_axe} planned dark tab/profile axe audits including text contrast.', flush=True)
     return 1 if failed else 0
 
 

@@ -94,6 +94,7 @@ export default function NotificationsTab({ token }: AdminPanelProps) {
   const [recipient, setRecipient] = useState('');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [uploading, setUploading] = useState(false);
   const [important, setImportant] = useState(false);
   const [errors, setErrors] = useState<{
     audience?: string;
@@ -121,7 +122,7 @@ export default function NotificationsTab({ token }: AdminPanelProps) {
   const clear = (field: keyof typeof errors) => setErrors((previous) => ({ ...previous, [field]: undefined }));
 
   const send = () => {
-    if (sendMutation.isPending()) return;
+    if (uploading || sendMutation.isPending()) return;
     const next: typeof errors = {};
     if (!audience) next.audience = '请选择发送对象';
     if (audience === 'user') {
@@ -182,6 +183,7 @@ export default function NotificationsTab({ token }: AdminPanelProps) {
     keepPrevious: `${token}:${scope}`,
   });
   const rows = history.data?.rows ?? [];
+  const paging = history.isPrevious && history.isLoading;
   const totalPages = pages.totalPages;
   if (history.data && !history.isPrevious && !history.error) {
     /* A page emptied by deletions (its last notice removed) steps back to the one before it, as it
@@ -254,9 +256,10 @@ ${currentPage}`,
       render: (item) => (
         <IconButton
           size="sm"
-          variant="danger-text"
+          variant="danger-quiet"
           icon={<MdDeleteOutline />}
           aria-label={`删除通知「${item.title}」`}
+          disabled={history.isPrevious}
           loading={deleteMutation.pendingKeys.has(item.id)}
           onClick={() => remove(item)}
         />
@@ -355,6 +358,7 @@ ${currentPage}`,
             label="通知正文"
             value={content}
             disabled={sending}
+            onUploadingChange={setUploading}
             invalid={Boolean(errors.content)}
             describedBy={errors.content ? 'notification-content-error' : 'notification-content-label'}
             placeholder="通知的详细内容…"
@@ -378,7 +382,13 @@ ${currentPage}`,
           description="开启全站广播时将向所有用户发送邮件，耗时较长"
         />
         <FormActions>
-          <Button type="submit" variant="filled" icon={<MdSend />} loading={sending}>
+          <Button
+            type="submit"
+            variant="filled"
+            icon={<MdSend />}
+            loading={sending || uploading}
+            aria-description={uploading ? '正在上传图片…' : undefined}
+          >
             发送通知
           </Button>
         </FormActions>
@@ -410,12 +420,13 @@ ${currentPage}`,
             rows={rows}
             listKey={listKey}
             rowKey={(item) => item.id}
+            paging={paging}
             loading={history.data === undefined && !history.error}
             {...historyError}
             onRetry={history.error && isRetryable(history.error) ? history.refresh : undefined}
             empty={keyword ? '没有匹配的通知' : '暂无通知记录'}
           />
-          <AdminPager page={currentPage} totalPages={totalPages} onPageChange={pages.setPage} />
+          <AdminPager page={currentPage} totalPages={totalPages} onPageChange={pages.setPage} disabled={paging} />
         </AdminListAnchor>
       </section>
       {confirmDialog}

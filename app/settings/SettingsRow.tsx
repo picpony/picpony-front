@@ -1,12 +1,9 @@
 'use client';
 
-import { forwardRef, type ReactNode } from 'react';
+import { forwardRef, useId, type ReactNode } from 'react';
 import Button from '@/components/Button';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import SectionHeading from '@/components/SectionHeading';
-import { useTooltip } from '@/components/Tooltip';
-import { useMediaQuery } from '@/lib/hooks';
-import { MEDIA } from '@/lib/constants';
 import { cn } from '@/lib/utils';
 
 /**
@@ -32,6 +29,7 @@ export const ROW_STACK_CLASS =
   'm3-row @container/row flex min-h-18 flex-col items-stretch gap-4 bg-surface-container-low p-4';
 
 const ACTION_WRAP = {
+  '2xs': { row: '@max-2xs/row:flex-wrap', action: '@max-2xs/row:basis-full @max-2xs/row:justify-end' },
   sm: { row: '@max-sm/row:flex-wrap', action: '@max-sm/row:basis-full @max-sm/row:justify-end' },
   md: { row: '@max-md/row:flex-wrap', action: '@max-md/row:basis-full @max-md/row:justify-end' },
   lg: { row: '@max-lg/row:flex-wrap', action: '@max-lg/row:basis-full @max-lg/row:justify-end' },
@@ -151,10 +149,11 @@ export function SettingsSection({
   status?: ReactNode;
   children: ReactNode;
 }) {
+  const headingId = useId();
   return (
-    <section id={id} className="mb-8">
+    <section id={id} aria-labelledby={headingId} className="mb-region last:mb-0">
       <SectionHeading icon={icon} subtitle={subtitle} actions={actions}>
-        {title}
+        <span id={headingId}>{title}</span>
       </SectionHeading>
       {status}
       <div>{children}</div>
@@ -162,15 +161,11 @@ export function SettingsSection({
   );
 }
 
-/**
- * A row's labelled action. Below `sm` it collapses to its glyph (`responsiveLabel`), and only then
- * does it show its label as a tooltip — on a wider screen the label is on the button, and a
- * tooltip repeating visible text is noise. `label` is also the accessible name, so a short visible
- * word (更换) can carry the whole action (更换头像) for a screen reader.
- */
+/** Prefer the complete action name when the visible label is short. */
 export const RowButton = forwardRef<
   HTMLButtonElement,
   {
+    id?: string;
     label: string;
     children: string;
     icon: ReactNode;
@@ -180,29 +175,23 @@ export const RowButton = forwardRef<
     disabled?: boolean;
     collapse?: boolean;
   }
->(function RowButton({ label, children, icon, onClick, variant = 'tonal', loading, disabled, collapse = true }, ref) {
-  const wide = useMediaQuery(MEDIA.sm, true);
-  const { anchorRef, anchorProps, tooltip } = useTooltip(collapse && !wide && !disabled ? label : undefined);
+>(function RowButton(
+  { id, label, children, icon, onClick, variant = 'tonal', loading, disabled, collapse = true },
+  ref,
+) {
   return (
-    <>
-      <Button
-        ref={(node) => {
-          anchorRef.current = node;
-          if (typeof ref === 'function') ref(node);
-          else if (ref) ref.current = node;
-        }}
-        {...anchorProps}
-        variant={variant}
-        icon={icon}
-        onClick={onClick}
-        loading={loading}
-        disabled={disabled}
-        responsiveLabel={collapse}
-        aria-label={label === children ? undefined : label}
-      >
-        {children}
-      </Button>
-      {tooltip}
-    </>
+    <Button
+      ref={ref}
+      id={id}
+      variant={variant}
+      icon={icon}
+      onClick={onClick}
+      loading={loading}
+      disabled={disabled}
+      responsiveLabel={collapse}
+      aria-label={label}
+    >
+      {children}
+    </Button>
   );
 });

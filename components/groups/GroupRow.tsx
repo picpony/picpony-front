@@ -8,6 +8,7 @@ import Menu, { type MenuAction } from '@/components/Menu';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { tagChipColors } from '@/lib/tagCategories';
 import { cn } from '@/lib/utils';
+import { SORTABLE_GROUP } from './GroupOrderHandle';
 
 /**
  * The ink a group's state recolours on, on the clock of the switch that changes it — `FastEffects`,
@@ -35,6 +36,7 @@ export function GroupRow({
   summary,
   active = false,
   busy = false,
+  leading,
   control,
   menu,
   children,
@@ -46,6 +48,8 @@ export function GroupRow({
   active?: boolean;
   /** The group is going away: the row says so to assistive technology. */
   busy?: boolean;
+  /** Reordering grip for a sortable list. */
+  leading?: ReactNode;
   /** The row's own control, at its trailing edge. */
   control: ReactNode;
   /** The ⋮ (`GroupMenu`) beside it. */
@@ -59,6 +63,7 @@ export function GroupRow({
     <li
       className={cn(
         'm3-row p-4',
+        leading && SORTABLE_GROUP,
         STATE_TRANSITION,
         active
           ? 'bg-secondary-container text-on-secondary-container forced-selected'
@@ -67,7 +72,8 @@ export function GroupRow({
       aria-busy={busy || undefined}
       data-presence-key={presenceKey}
     >
-      <div className="flex items-center gap-3">
+      <div className={cn('flex items-center gap-3', leading && 'compact:-mr-2 compact:gap-2')}>
+        {leading && <div className="-ml-2 flex shrink-0">{leading}</div>}
         <div className="min-w-0 flex-1">
           {/* `title` for the rare name past two lines — the text is on screen, cut only at its end. */}
           <h2 className="line-clamp-2 text-title-m wrap-anywhere" title={name}>

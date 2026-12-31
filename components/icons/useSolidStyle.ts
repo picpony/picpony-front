@@ -9,12 +9,15 @@ const fadeEase = springEase(SPRINGS.defaultEffects);
 
 /** A row owns the resting style. Let its arrival finish before fading back to the outline.
  * Re-entering during a fade reverses the two layers from their actual mix, not from a fully
- * opaque solid or from the beginning of a new radial fill. See docs/motion.md#controls-and-feedback. */
+ * opaque solid or from the beginning of a new radial fill. See docs/motion.md#controls-and-feedback.
+ * `holdOutline` keeps the outline fully opaque and fades only the solid layer, so a button that
+ * plays the fill as feedback never dims as a whole while it returns to its resting style. */
 export function useSolidStyle(
   filled: boolean,
   resetFill: () => void,
   setRest?: (open: boolean) => void,
   onFade?: (amount: number) => void,
+  holdOutline = false,
 ) {
   const outlined = useRef<SVGGElement>(null);
   const solidLayer = useRef<SVGGElement>(null);
@@ -77,7 +80,7 @@ export function useSolidStyle(
       clock.start(true);
       const paint = (mix: number) => {
         amount.current = mix;
-        outlined.current?.setAttribute('opacity', (1 - mix).toFixed(3));
+        if (!holdOutline) outlined.current?.setAttribute('opacity', (1 - mix).toFixed(3));
         solidLayer.current?.setAttribute('opacity', mix.toFixed(3));
         pose.current?.(mix);
       };
@@ -93,7 +96,7 @@ export function useSolidStyle(
       };
       frame.current = requestAnimationFrame(step);
     },
-    [clear, show],
+    [clear, holdOutline, show],
   );
 
   useEffect(() => {
