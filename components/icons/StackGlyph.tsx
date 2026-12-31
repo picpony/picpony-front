@@ -39,10 +39,12 @@ export function librarySheet({ outline, solid }: { outline: string; solid: strin
  * then spring both home while a solid reveal fans out from the point of contact. */
 export function StackGlyph({
   filled = false,
+  holdOutline = false,
   sheet,
   ...props
 }: IconProps & {
   filled?: boolean;
+  holdOutline?: boolean;
   sheet: {
     front: string;
     outline: string;
@@ -62,6 +64,8 @@ export function StackGlyph({
     filled,
     () => spread.current?.setAttribute('r', '0'),
     (open) => rest.current?.setAttribute('d', outsideCircle(origin, open ? 0 : origin.radius)),
+    undefined,
+    holdOutline,
   );
   useGlyphTrigger(strike, stack);
 

@@ -61,11 +61,11 @@ export const LibraryAddIcon = /*#__PURE__*/ pathIcon(LIBRARY_ADD.edge(2) + LIBRA
 export const SlideshowIcon = /*#__PURE__*/ pathIcon(SLIDESHOW.edge(2) + SLIDESHOW.outline);
 
 export function LibraryAddGlyph(props: IconProps) {
-  return <StackGlyph {...props} sheet={LIBRARY_ADD} />;
+  return <StackGlyph {...props} sheet={LIBRARY_ADD} holdOutline />;
 }
 
 export function SlideshowGlyph(props: IconProps) {
-  return <StackGlyph {...props} sheet={SLIDESHOW} />;
+  return <StackGlyph {...props} sheet={SLIDESHOW} holdOutline />;
 }
 
 // The back sheet lifts as the new copy slides out. Clipboard confirmation is independent:

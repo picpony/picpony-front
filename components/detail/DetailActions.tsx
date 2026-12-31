@@ -36,7 +36,7 @@ const TranslateGlyph = /*#__PURE__*/ pathIcon(
 const OpenInNewGlyph = /*#__PURE__*/ pathIcon(
   'M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3z',
 );
-const FlagGlyph = /*#__PURE__*/ pathIcon('M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z');
+const FlagGlyph = /*#__PURE__*/ pathIcon('m14 6-1-2H5v17h2v-7h5l1 2h7V6h-6Zm4 8h-4l-1-2H7V6h5l1 2h5v6Z');
 
 const PASSIVE_ACTION_ICON_CLASS = iconButtonClasses({ variant: 'standard', size: 'sm' });
 const PASSIVE_FILLED_BTN_CLASS = buttonClasses({ variant: 'filled', className: 'w-full @3xl:w-auto' });
