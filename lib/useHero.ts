@@ -14,7 +14,6 @@ import type { ImagePreview } from '@/lib/types/image';
 import { afterFirstFrame } from '@/lib/afterFirstFrame';
 import { primeImageDetailFromRow } from '@/lib/detail';
 import { canWarmDetail } from '@/lib/detailAccess';
-import { warmDetailFinal } from '@/lib/hero/finalWarm';
 import { isScrollMoving } from '@/lib/hero/input';
 import { getImageHeroNavigation, warmImageHeroStage } from '@/lib/hero/runtime';
 import type { HeroNavigation, ImageHeroSnapshot } from '@/lib/hero/types';
@@ -170,7 +169,6 @@ export function useHeroLink<T extends HTMLElement>({
     if (!image || !canWarmDetail(image)) return;
     primeImageDetailFromRow(image);
     prefetchRoutePayload(href);
-    warmDetailFinal(image);
     void warmImageHeroStage();
     if (heroEngine) void heroEngine.warmImageHero(image.id);
     else void warmHeroEngine().then((engine) => engine?.warmImageHero(image.id));

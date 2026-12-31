@@ -2,17 +2,10 @@
 
 import { mediaFacts } from '@/lib/detail';
 import { isRelayMediaUrl } from '@/lib/mediaRoute';
+import { isAnimatedImage } from '@/lib/mediaSize';
 import { currentMediaUrl, readDetailImageSize } from '@/lib/mediaSizeStore';
+import { speculationAllowed } from '@/lib/resource';
 import type { ImagePreview } from '@/lib/types/image';
-
-/** The URL the detail's final `<img>` will request for this picture, or `''` for none. */
-function detailFinalRequestUrl(image: ImagePreview): string {
-  const facts = mediaFacts(image, { detailSize: readDetailImageSize() });
-  if (facts.isVideo) return '';
-  const url = facts.smallSource ? facts.imageSrc : currentMediaUrl(facts.imageSrc);
-  // A completed off-DOM relay fetch cannot be reused by the actual detail image.
-  return isRelayMediaUrl(url) ? '' : url;
-}
 
 type WarmProbeEntry = {
   probe: HTMLImageElement;
@@ -21,18 +14,7 @@ type WarmProbeEntry = {
 
 /** Requests in flight, held so they are not collected (and cancelled) before they land. */
 const warming = new Map<string, WarmProbeEntry>();
-const warmed = new Set<string>();
 const MAX_WARMING = 3;
-const MAX_WARMED = 24;
-
-function resolveDetailFinalUrl(image: ImagePreview | null | undefined): string {
-  if (!image || typeof window === 'undefined') return '';
-  try {
-    return detailFinalRequestUrl(image);
-  } catch {
-    return '';
-  }
-}
 
 function startWarmProbe(url: string): WarmProbeEntry {
   if (warming.size >= MAX_WARMING) {
@@ -54,8 +36,6 @@ function startWarmProbe(url: string): WarmProbeEntry {
     const pending = [...entry.listeners];
     entry.listeners.clear();
     if (!ok) return;
-    if (warmed.size >= MAX_WARMED) warmed.delete(warmed.values().next().value!);
-    warmed.add(url);
     for (const listener of pending) {
       try {
         listener(probe);
@@ -71,86 +51,21 @@ function startWarmProbe(url: string): WarmProbeEntry {
   return entry;
 }
 
-/** Start the final still on mouse press or confirmed touch activation. The detail and the
- *  flight upgrade can reuse that request. A video file is never warmed here. */
-export function warmDetailFinal(image: ImagePreview | null | undefined) {
-  const url = resolveDetailFinalUrl(image);
-  if (!url || warming.has(url) || warmed.has(url)) return;
-  startWarmProbe(url);
-}
-
-/**
- * Subscribe to the full-resolution probe for `image` so the flyer canvas can sharpen mid-flight
- * without waiting for `<PicDetail>` to mount. Reuses any in-flight `warmDetailFinal` probe; if
- * already warmed or opened programmatically without a prior press, uses a short-lived bounded
- * probe and never retains decoded bitmaps past the flight.
- */
+/** Only a confirmed opening flight needs a sharper bitmap before the detail mounts.
+ * Never speculate on an original alias or a response the mounted image cannot reuse. */
 export function watchDetailFinalProbe(
   image: ImagePreview | null | undefined,
   onReady: (img: HTMLImageElement) => void,
 ): () => void {
-  const url = resolveDetailFinalUrl(image);
-  if (!url) return () => {};
+  if (!image || typeof window === 'undefined' || !speculationAllowed() || isAnimatedImage(image)) return () => {};
+  const facts = mediaFacts(image, { detailSize: readDetailImageSize() });
+  if (facts.isVideo || !facts.imageSrc || facts.imageSrc === facts.fullSrc) return () => {};
+  const url = facts.smallSource ? facts.imageSrc : currentMediaUrl(facts.imageSrc);
+  if (isRelayMediaUrl(url)) return () => {};
 
-  let disposed = false;
-  let delivered = false;
-  const deliver = (probe: HTMLImageElement) => {
-    if (disposed || delivered) return;
-    delivered = true;
-    onReady(probe);
-  };
-
-  const existing = warming.get(url);
-  if (existing) {
-    if (existing.probe.complete && existing.probe.naturalWidth > 0) {
-      queueMicrotask(() => deliver(existing.probe));
-      return () => {
-        disposed = true;
-      };
-    }
-    existing.listeners.add(deliver);
-    return () => {
-      disposed = true;
-      existing.listeners.delete(deliver);
-    };
-  }
-
-  if (warmed.has(url)) {
-    const probe = new Image();
-    probe.decoding = 'async';
-    probe.fetchPriority = 'high';
-    const detach = () => {
-      probe.onload = null;
-      probe.onerror = null;
-    };
-    probe.onload = () => {
-      detach();
-      deliver(probe);
-    };
-    probe.onerror = () => {
-      detach();
-    };
-    probe.src = url;
-    if (probe.complete && probe.naturalWidth > 0) {
-      detach();
-      queueMicrotask(() => deliver(probe));
-    }
-    return () => {
-      disposed = true;
-      detach();
-    };
-  }
-
-  const started = startWarmProbe(url);
-  if (started.probe.complete && started.probe.naturalWidth > 0) {
-    queueMicrotask(() => deliver(started.probe));
-    return () => {
-      disposed = true;
-    };
-  }
-  started.listeners.add(deliver);
+  const entry = warming.get(url) ?? startWarmProbe(url);
+  entry.listeners.add(onReady);
   return () => {
-    disposed = true;
-    started.listeners.delete(deliver);
+    entry.listeners.delete(onReady);
   };
 }

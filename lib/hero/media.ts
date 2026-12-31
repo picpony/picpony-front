@@ -151,6 +151,8 @@ export function warmImageHeroSource(image: ImagePreview | null | undefined) {
   /* `medium` is the smallest rung that reads at the detail's size (800px against the ~944px well);
      the same URL becomes the step's `previewSrc`, so it is one fetch for two consumers. */
   const url = detailImageSource(image, 'medium');
+  // A medium alias can be the original. Wait until that neighbour is actually selected.
+  if (url === image.representations?.full || url === image.view_url) return;
   /* An animated source is excluded rather than captured: a freshly decoded copy is at frame 0,
      and a still canvas of it would freeze the preview on a frame nobody chose. */
   if (!url || isAnimatedVisualSource(url)) return;

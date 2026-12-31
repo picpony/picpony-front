@@ -4,12 +4,12 @@ Current contracts for `lib/hero/`. Read [Transitions](transitions.md) for route 
 
 ## Opening
 
-`useHero` keeps `@/lib/hero` and `HeroStageActive` out of initial gallery `<script>` tags and warms their shared code after the gallery’s first painted frame (`afterFirstFrame`). Hover and focus do not read a card’s detail route, data or final media. A mouse press can start these reads; touch waits for a confirmed tap. The Stage can still prepare a local frame on press. An ultra-early activation before the engine arrives falls through to normal `<Link>` navigation.
+`useHero` keeps `@/lib/hero` and `HeroStageActive` out of initial gallery `<script>` tags and warms their shared code after the gallery’s first painted frame (`afterFirstFrame`). Hover and focus do not read a card’s detail route, data or final media. A mouse press may start route and data reads; touch waits for a confirmed tap. Only a confirmed opening flight may start the reusable detail image. The Stage can still prepare a local frame on press. An ultra-early activation before the engine arrives falls through to normal `<Link>` navigation.
 
 1. `HeroController.armOpen` mounts `HeroStageActive` with the future session ID and `stage.phase === 'armed'`, and primes the background transform layer until launch, disarm, expiry or teardown.
 2. Keep the Stage, its back copy and its scroller pre-rasterized and non-interactive (`opacity: 0.001`, `pointer-events: none`) until `data-image-hero-stage-ready` is set. Arming or entering `opening` alone must not reveal them.
 3. `prepareArmedFlight` builds the plane, flyer and tracks in `holdHeroMotion`. Armed opens precompute container keyframes, defer overlay/container WAAPI attachment until `release()` and keep `[data-image-detail-crossfade]` opacity-promoted.
-4. Activation adopts that ID, validates geometry through `takePreparedFlight`, marks the Stage ready and releases motion. Activation prefetches `/pic/[id]` (`prefetchRoutePayload`) and starts `warmDetailFinal` only for reusable URLs. The no-store server relay waits for the mounted detail image. Fresh opens defer `router.push` until landing (bounded by `HERO_LANDED_ROUTE_DEFER_MAX_MS` within `HERO_HANDOFF_FOLLOW_MAX_MS`), seal the route without `inert` until reveal and defer home-tab `<nav inert>` until `galleryInert` settles.
+4. Activation adopts that ID, validates geometry through `takePreparedFlight`, marks the Stage ready and releases motion. Concurrent flights share an in-flight request via `watchDetailFinalProbe`. No-store relays, originals, animations and constrained connections wait for the mounted image. Fresh opens defer `router.push` until landing (bounded by `HERO_LANDED_ROUTE_DEFER_MAX_MS` within `HERO_HANDOFF_FOLLOW_MAX_MS`), seal the route without `inert` until reveal and defer home-tab `<nav inert>` until `galleryInert` settles.
 5. Cancellation, another armed card or `HERO_ARM_TTL_MS` disposes the preparation.
 
 Do not reread the landing box while held tracks already transform it. Flight preparation does not fetch or decode a sharper bitmap.
@@ -147,7 +147,7 @@ Render Hero flyers on `<canvas>` rather than an `<img>` layer so high-DPR flight
 
 Keep smoothing enabled for `srcset` captures even when the frame budget does not require downscaling. Reversing density correction on rounded dimensions can miss the decoded height by a pixel. Nearest-neighbour sampling would skip or repeat a row across the centre of the flyer.
 
-Capture decoded pixels via `getMediaPixelSize`, not density-corrected `naturalWidth`, and repaint in flight from `warmDetailFinal` (`watchDetailFinalProbe`) or the routed final `<img>`. `heroFrameCache` aliases non-volatile thumbnail and final keys to one `FrameAsset` within `HERO_FRAME_CACHE_LIMIT` and `HERO_FRAME_CACHE_MAX_PIXELS` (dropping aliases on context loss or volatile upgrade); `warmImageHeroFrame` and `warmHeroDetailFinalFrame` keep textures warm while idle.
+Capture decoded pixels via `getMediaPixelSize`, not density-corrected `naturalWidth`, and repaint in flight from `watchDetailFinalProbe` or the routed final `<img>`. `heroFrameCache` aliases non-volatile thumbnail and final keys to one `FrameAsset` within `HERO_FRAME_CACHE_LIMIT` and `HERO_FRAME_CACHE_MAX_PIXELS` (dropping aliases on context loss or volatile upgrade); `warmImageHeroFrame` and `warmHeroDetailFinalFrame` keep textures warm while idle.
 
 Do not warm a sharper opening source; neighbour warming is for steps. Production and development use different image delivery. Detailed rules and probes are in [Scrolling / Flight sharpness](scrolling.md#flight-sharpness).
 

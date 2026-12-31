@@ -43,11 +43,24 @@ Use `useMediaUrl()` for large rendered media and `currentMediaUrl()` for matchin
 
 ### Original image connection
 
-Ordinary opens use the same URL and mode for the preload and viewer. No pre-open download, connection probe, IP-family inference, protocol pinning or hidden tab preference. The browser negotiates HTTP and connection reuse. If the detail and original point at the same file, keep the detail route instead of splitting or changing its host.
+Resolve a confirmed open, Save or ZIP entry once. Never probe with HEAD, race whole files or change the chosen lines during a transfer. The browser negotiates the connections. Keep share URLs and source records canonical.
 
-`并行加载` is a separate, default-on local preference (`picpony_parallel_media`, stored as `false` only when disabled). It applies to confirmed original still opens, single saves and ZIP entries, not the gallery, resized detail, slideshows, video or speed tests. [The range reader](../lib/mediaParts.ts) needs the published SHA-512 and size (1–64 MiB) and Web Crypto. Otherwise use the ordinary single request. Never copy an original hash onto a resized variant.
+| Mode | Requests |
+| --- | --- |
+| Parallel, acceleration off | Two independent ranges on DerpiCDN |
+| Parallel, acceleration on | First range on DerpiCDN, second on the selected accelerator |
+| Parallel off or ineligible | One ordinary request on the selected line (DerpiCDN when acceleration is off) |
 
-Use at most two active bounded ranges. The front starts on DerpiCDN; the tail starts on the selected accelerator or DerpiCDN if acceleration is off. Each lane claims more unassigned bytes as it finishes, without a HEAD. A rejected range retires that lane. A slow last range may yield its remaining bytes after a grace period. Validate 206, media type, lengths, visible range boundaries and the assembled file digest. Direct CORS can hide `Content-Range`. Never save a mixed or truncated image. A confirmed zoom and a save share one job, in either order, including a single verified direct fallback. Do not start a new image request after that fallback fails. A ZIP entry keeps its original deadline across attempts.
+`并行加载` is a separate default-on device setting (`picpony_parallel_media`, stored as `false` only when disabled). [The range reader](../lib/mediaParts.ts) requires a public original image, its published SHA-512 and size (1–64 MiB), Web Crypto and an online connection without Save-Data or a 2G indication. Never use an original digest for a resized image. Gallery, resized detail, slideshow, video and speed-test traffic do not enter the range reader.
+
+A new parallel viewer also requires a still image and `ImageDecoder`. Otherwise use the native image. Pin the requested URL for the preload, viewer and Save until close, including after a preference change in another tab. If detail and original name the same file, keep the detail route. A native Save uses an ordinary GET so the browser can reuse a cacheable response. A parallel viewer and Save share one transfer in either order. Closing the viewer cancels work unless a save still needs it.
+
+### Range ownership and recovery
+
+- Assign adjacent ranges in file order, starting at 512 KiB per lane. A free lane immediately takes more unclaimed bytes. Fast reads grow up to 4 MiB. The viewer can decode only the continuous prefix; out-of-order bytes count toward transfer progress but cannot paint through a hole.
+- Validate the status, media type, length and any exposed `Content-Range` (direct CORS may hide it). Stop reading at the exact byte boundary instead of waiting for a delayed EOF. A rejected or broken range retires that lane. Preserve the bytes it already supplied. If the selected line ignores Range and starts a valid 200 before any bytes are accepted, use it as the whole file instead of requesting it again.
+- If a range blocks the visible prefix or the end of the file, compare its estimated finish time with the idle lane’s observed transfer time. Reassign a clear straggler immediately. Give a fresh or nearly finished last request a bounded finish window, with no more than one second of silence. Revoke the old owner before requesting only its unread suffix. The survivor can take all remaining unassigned bytes in one read.
+- Only a matching full-file digest can supply a parallel open, Save or ZIP entry. Allow at most one verified whole-file GET: use the selected line when both lanes explicitly reject ranges without supplying data, or direct CDN for a broken or corrupt assembly. Reset the preview before that read. Never restart a failed shared job as a native image. Cancellation, offline state and ZIP expiry do not start recovery. The ZIP deadline spans all attempts.
 
 ### Media speed test
 

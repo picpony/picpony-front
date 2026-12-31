@@ -227,7 +227,7 @@ export default function LinesSection() {
         </div>
         <SwitchRow
           label="并行加载"
-          description="分段加载大原图，加快查看和保存"
+          description="分两路加载大原图，开启媒体加速后第二路使用所选线路"
           checked={parallel}
           onChange={changeParallelMedia}
         />

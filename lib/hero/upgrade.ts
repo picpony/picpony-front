@@ -13,9 +13,7 @@ import { repaintHeroFrame } from './frameCache';
  * the ~900px well; development hides this because `images.unoptimized` hands the card the raw
  * 800px `medium`.
  *
- * Nothing sharper is required before take-off — any pre-take-off source races the press and
- * loses on exactly the first open. Instead the press's `warmDetailFinal` probe (reused off-DOM
- * while `<PicDetail>` waits for `motion.landed`) and the routed detail's final `<img>` fallback
+ * On a confirmed flight, the reusable detail probe and the routed detail's final `<img>`
  * repaint the flyer's canvas in place the moment the image **decodes**. Geometry never reads
  * the canvas's backing-store size (every transform is relative to `flight.base`, a CSS box),
  * so a bigger bitmap is purely a resolution change: no layout, no animation restart. If the
@@ -75,8 +73,7 @@ export function watchImageHeroFlightUpgrade(canvas: HTMLCanvasElement, image: Im
     );
   };
 
-  /* Primary path: sharpen directly from the off-DOM `warmDetailFinal` probe while `<PicDetail>`
-     is deferred past `opening.flight`. */
+  // The detail itself mounts after the opening flight.
   stopProbe = watchDetailFinalProbe(image, (probe) => decodeThenUpgrade(probe, false));
 
   /* `load` does not bubble, so capture on the document; fallback for a routed `img.image-detail-final`

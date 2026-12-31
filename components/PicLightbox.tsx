@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import Lightbox, { stopNavigationEventsPropagation, useLightboxState } from 'yet-another-react-lightbox';
 import Zoom from 'yet-another-react-lightbox/plugins/zoom';
 import Counter from 'yet-another-react-lightbox/plugins/counter';
@@ -104,7 +104,7 @@ export default function PicLightbox({
   open,
   close,
   slides: canonicalSlides,
-  originalState,
+  slidePlaceholder,
   originalSrc,
   index = 0,
   onDownload,
@@ -120,7 +120,7 @@ export default function PicLightbox({
   slides: PicLightboxSlide[];
   /** The single-image preload and viewer must use the same resolved URL. */
   originalSrc?: string;
-  originalState?: 'loading' | 'failed';
+  slidePlaceholder?: ReactElement;
   /** The slide it opens on — a post's third picture opens on the third, with the rest beside it. */
   index?: number;
   /** Save the original — the detail's own download. Without it the control is not drawn. */
@@ -313,16 +313,7 @@ export default function PicLightbox({
             {slideshow && <SlideshowInterval seconds={seconds} onChange={setSeconds} />}
           </>
         ),
-        slideContainer: (props) =>
-          originalState === 'failed' ? (
-            <span className="text-body-m text-on-media" role="status">
-              原图加载失败，请关闭后重试
-            </span>
-          ) : originalState === 'loading' ? (
-            <LoadingIndicator variant="contained" size="md" tone="on-media" label="正在加载原图" />
-          ) : (
-            <SlideFrame {...props} slideshow={slideshow} />
-          ),
+        slideContainer: (props) => slidePlaceholder ?? <SlideFrame {...props} slideshow={slideshow} />,
         iconPrev: hasEarlierSlides && index === 0 ? () => <Spinner tone="inherit" label="正在加载上一张" /> : undefined,
         iconNext:
           hasMoreSlides && index === slides.length - 1
