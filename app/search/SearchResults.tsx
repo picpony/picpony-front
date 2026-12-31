@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode, RefObject } from 'react';
-import { MdSearchOff } from 'react-icons/md';
+import StatusIllustration from '@/components/StatusIllustration';
 import ErrorRetry from '@/components/ErrorRetry';
 import EmptyState from '@/components/EmptyState';
 import ImageGridSkeleton from '@/components/ImageGridSkeleton';
@@ -11,7 +11,6 @@ import Skeleton from '@/components/Skeleton';
 import { apiErrorMessage, isApiError, isRetryable } from '@/lib/api/errors';
 import { formatCount } from '@/lib/format';
 import type { ImageSequenceSource } from '@/lib/imageSequence';
-import { ICON } from '@/lib/icons';
 import type { ApiResponse } from '@/lib/types/image';
 import { cn } from '@/lib/utils';
 
@@ -126,10 +125,12 @@ export default function SearchResults({
 
   if (data === undefined) {
     const syntax = isApiError(error) && error.kind === 'syntax';
+    const network = isApiError(error) && error.kind === 'network';
     return (
       <>
         <ErrorRetry
           size="pane"
+          icon={syntax ? undefined : <StatusIllustration artwork={network ? 'offline' : 'page-error'} />}
           title={syntax ? '搜索语法有误' : '搜索结果加载失败'}
           message={apiErrorMessage(error)}
           onRetry={isRetryable(error) ? refresh : undefined}
@@ -144,7 +145,7 @@ export default function SearchResults({
       <>
         <EmptyState
           size="pane"
-          icon={<MdSearchOff size={ICON.display} />}
+          icon={<StatusIllustration artwork="search-empty" />}
           title={empty.title}
           description={empty.description}
           action={empty.action}

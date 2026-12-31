@@ -1,0 +1,325 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1536 1024" width="1536" height="1024" role="img" aria-labelledby="cc-find-search-title">
+  <title id="cc-find-search-title">绘云彩彩 · 搜索无结果</title>
+  <defs>
+    <linearGradient id="cc-find-peach" gradientUnits="userSpaceOnUse" x1="650" y1="590" x2="630" y2="844">
+      <stop offset="0.00" stop-color="#f7d9d8"/>
+      <stop offset="0.50" stop-color="#f8dbda"/>
+      <stop offset="1.00" stop-color="#f8dcd9"/>
+    </linearGradient>
+    <linearGradient id="cc-find-toe" gradientUnits="userSpaceOnUse" x1="550" y1="809" x2="550" y2="863">
+      <stop offset="0.00" stop-color="#fbafd6"/>
+      <stop offset="1.00" stop-color="#faa8d2"/>
+    </linearGradient>
+    <linearGradient id="cc-find-pink" gradientUnits="userSpaceOnUse" x1="641" y1="124" x2="590" y2="614">
+      <stop offset="0.00" stop-color="#f995c1"/>
+      <stop offset="0.33" stop-color="#f388b8"/>
+      <stop offset="0.67" stop-color="#f38abb"/>
+      <stop offset="1.00" stop-color="#f58dbe"/>
+    </linearGradient>
+    <linearGradient id="cc-find-wingIvory" gradientUnits="userSpaceOnUse" x1="595" y1="321" x2="792" y2="559">
+      <stop offset="0.00" stop-color="#f8dcd9"/>
+      <stop offset="0.50" stop-color="#f7d9d8"/>
+      <stop offset="1.00" stop-color="#f7dbd9"/>
+    </linearGradient>
+    <linearGradient id="cc-find-bowSilk" gradientUnits="userSpaceOnUse" x1="-12" y1="-28" x2="10" y2="30">
+      <stop offset="0.00" stop-color="#a6c6ee"/>
+      <stop offset="0.50" stop-color="#95b5e9"/>
+      <stop offset="1.00" stop-color="#a1c2ee"/>
+    </linearGradient>
+    <g id="cc-find-ribbon">
+      <path fill="url(#cc-find-bowSilk)" d="M0-1C-7-1-20-18-18-24C-16-30-7-30 0-30C7-30 16-30 18-24C20-18 7-1 0-1Z"/>
+      <path fill="url(#cc-find-bowSilk)" d="M0 1C-7 1-20 18-18 24C-16 30-7 30 0 30C7 30 16 30 18 24C20 18 7 1 0 1Z"/>
+      <path fill="#7c9fda" d="M-3-12Q0-10 1-3L-1-3Z M3 12Q0 10-1 3H1Z"/>
+      <rect x="-5.9" y="-5.4" width="11.8" height="10.8" rx="4.5" fill="#91b4e5" stroke="#87abe0" stroke-width=".55"/>
+    </g>
+    <linearGradient id="cc-find-tailDark" gradientUnits="userSpaceOnUse" x1="340" y1="600" x2="331" y2="743">
+      <stop offset="0.00" stop-color="#e35a95"/>
+      <stop offset="1.00" stop-color="#e85c99"/>
+    </linearGradient>
+    <linearGradient id="cc-find-tailPink" gradientUnits="userSpaceOnUse" x1="356" y1="519" x2="356" y2="735">
+      <stop offset="0.00" stop-color="#f37db5"/>
+      <stop offset="0.50" stop-color="#f179af"/>
+      <stop offset="1.00" stop-color="#f380b3"/>
+    </linearGradient>
+    <linearGradient id="cc-find-tailLight" gradientUnits="userSpaceOnUse" x1="381" y1="498" x2="372" y2="622">
+      <stop offset="0.00" stop-color="#f59fc5"/>
+      <stop offset="1.00" stop-color="#f7a3ca"/>
+    </linearGradient>
+    <clipPath id="cc-find-tailContour">
+      <path d="M81.35 729.73C165.39 722.4 135.79 620.64 245.52 551.51Q213.73 552.32 185.21 564.64C236.29 492.73 333.69 466.75 415.1 507.02C459.85 528.93 495.34 572.59 549.99 576.05C603.72 579.3 611.62 544.09 667 545.42L694 597L615.66 645.45C557.83 733.61 429.31 766.66 348.14 713.21Q388.62 721.74 426.15 708.41C358.24 694.16 275.22 648.75 192.16 712.85C154.21 742.84 120.33 748.76 81.35 729.73Z"/>
+    </clipPath>
+    <linearGradient id="cc-find-hindShade" gradientUnits="userSpaceOnUse" x1="688" y1="725" x2="762" y2="847">
+      <stop offset="0.00" stop-color="#eab6b8"/>
+      <stop offset="0.50" stop-color="#ecbdbd"/>
+      <stop offset="1.00" stop-color="#edbfc0"/>
+    </linearGradient>
+    <clipPath id="cc-find-hindFarEdge">
+      <path d="M703.02 683C701.68 709.13 692.46 727.47 697.94 748.86C705.21 777.28 720.68 818.11 731.38 834.2C739.36 846.21 770.9 847.71 791.97 845.9C809.48 844.38 824.11 840.42 823.02 831.9C820.67 813.5 785.56 771.92 778.83 745.8Q788.46 743.22 793.9 734.91L764 665Z"/>
+    </clipPath>
+    <clipPath id="cc-find-hindNearEdge">
+      <path d="M757 644.98C755 598 720.13 530.21 678.97 554.95C641.94 577.2 620.17 607.62 612.82 664.83C609.94 687.21 606.06 685.9 589.24 687.88C573.32 689.75 549.58 726.2 530.05 756.36C510.27 787.09 493.67 825.66 495.81 841.88C497.84 857.38 525.91 860.55 548.01 861.04C565.62 861.43 595.95 856.46 596.22 845.75C597.29 802.45 617.2 760.92 647.87 737.97C708.53 741.84 759.23 702.47 757 644.98Z"/>
+    </clipPath>
+    <clipPath id="cc-find-featherFan">
+      <path d="M878.21 549.6C813.66 473.14 816 428.03 764.94 359.96C677.8 248.01 578.9 169.7 481.39 137.44C466.67 132.57 457.26 131.95 450.7 134.56C434.82 140.88 487.8 228.23 551.55 279.02C495.84 253.11 408.45 233.54 409.14 248.07C409.97 264.94 465.49 323.07 559.64 357.57C512.48 346.94 430.72 341.47 440.81 357.17C466.26 396.73 543.39 426.79 596.15 433.7C557.96 435.95 504.92 441.61 517.71 453.32C548.27 481.32 605.6 496.03 661.21 498.2C641.05 501.82 610.56 511.85 601.02 517C588.38 523.83 641.86 543.47 674.81 558.29Q702.56 570.79 748 571C695 587 752 605 813 602Z"/>
+    </clipPath>
+    <linearGradient id="cc-find-quill" gradientUnits="userSpaceOnUse" x1="697" y1="315" x2="849" y2="565">
+      <stop offset="0.00" stop-color="#efc9c7"/>
+      <stop offset="0.50" stop-color="#e2aaaa"/>
+      <stop offset="1.00" stop-color="#f3cecc"/>
+    </linearGradient>
+    <linearGradient id="cc-find-farArm" gradientUnits="userSpaceOnUse" x1="1006" y1="763" x2="1170" y2="837">
+      <stop offset="0.00" stop-color="#e8b5bd"/>
+      <stop offset="0.50" stop-color="#ecbdc1"/>
+      <stop offset="1.00" stop-color="#f3cfce"/>
+    </linearGradient>
+    <linearGradient id="cc-find-faceTint" gradientUnits="userSpaceOnUse" x1="1100" y1="638" x2="1112" y2="779">
+      <stop offset="0.00" stop-color="#f5cecb"/>
+      <stop offset="0.50" stop-color="#f8dad9"/>
+      <stop offset="1.00" stop-color="#f7dbda"/>
+    </linearGradient>
+    <linearGradient id="cc-find-rose" gradientUnits="userSpaceOnUse" x1="939" y1="416" x2="966" y2="744">
+      <stop offset="0.00" stop-color="#f490bf"/>
+      <stop offset="0.50" stop-color="#f483b9"/>
+      <stop offset="1.00" stop-color="#f488b9"/>
+    </linearGradient>
+    <linearGradient id="cc-find-fringe" gradientUnits="userSpaceOnUse" x1="1175" y1="458" x2="1165" y2="690">
+      <stop offset="0.00" stop-color="#f589bb"/>
+      <stop offset="0.50" stop-color="#f487b9"/>
+      <stop offset="1.00" stop-color="#f486ba"/>
+    </linearGradient>
+    <linearGradient id="cc-find-fringeLight" gradientUnits="userSpaceOnUse" x1="1216" y1="452" x2="1150" y2="549">
+      <stop offset="0.00" stop-color="#f795bd"/>
+      <stop offset="0.50" stop-color="#f490bf"/>
+      <stop offset="1.00" stop-color="#f386b8"/>
+    </linearGradient>
+    <linearGradient id="cc-find-fringeShade" gradientUnits="userSpaceOnUse" x1="1150" y1="490" x2="1166" y2="538">
+      <stop offset="0.00" stop-color="#f381b4"/>
+      <stop offset="1.00" stop-color="#f178ae"/>
+    </linearGradient>
+    <linearGradient id="cc-find-tress" gradientUnits="userSpaceOnUse" x1="939" y1="648" x2="977" y2="746">
+      <stop offset="0.00" stop-color="#ee6fa9"/>
+      <stop offset="0.50" stop-color="#f076af"/>
+      <stop offset="1.00" stop-color="#f590bd"/>
+    </linearGradient>
+    <linearGradient id="cc-find-earTip" gradientUnits="userSpaceOnUse" x1="1012" y1="555" x2="1087" y2="514">
+      <stop offset="0.00" stop-color="#efbfbe"/>
+      <stop offset="0.50" stop-color="#f8dcda"/>
+      <stop offset="1.00" stop-color="#f9dcd9"/>
+    </linearGradient>
+    <linearGradient id="cc-find-curlPink" gradientUnits="userSpaceOnUse" x1="1117" y1="363" x2="1153" y2="466">
+      <stop offset="0.00" stop-color="#f693c1"/>
+      <stop offset="0.50" stop-color="#f58cbc"/>
+      <stop offset="1.00" stop-color="#f37fb5"/>
+    </linearGradient>
+    <linearGradient id="cc-find-bar" gradientUnits="userSpaceOnUse" x1="1110" y1="785" x2="1134" y2="823">
+      <stop offset="0.00" stop-color="#85ade2"/>
+      <stop offset="0.33" stop-color="#78a3df"/>
+      <stop offset="0.67" stop-color="#77a3df"/>
+      <stop offset="1.00" stop-color="#6898d5"/>
+    </linearGradient>
+    <linearGradient id="cc-find-rim" gradientUnits="userSpaceOnUse" x1="1191" y1="756" x2="1308" y2="627">
+      <stop offset="0.00" stop-color="#719ddd"/>
+      <stop offset="0.50" stop-color="#84ace3"/>
+      <stop offset="1.00" stop-color="#89b0e3"/>
+    </linearGradient>
+    <linearGradient id="cc-find-rimEdge" gradientUnits="userSpaceOnUse" x1="1210" y1="685" x2="1300" y2="765">
+      <stop offset="0.00" stop-color="#81aae3"/>
+      <stop offset="1.00" stop-color="#92bbed"/>
+    </linearGradient>
+    <linearGradient id="cc-find-rimInner" gradientUnits="userSpaceOnUse" x1="1220" y1="676" x2="1314" y2="746">
+      <stop offset="0.00" stop-color="#729dda"/>
+      <stop offset="0.50" stop-color="#658ed7"/>
+      <stop offset="1.00" stop-color="#6c95d9"/>
+    </linearGradient>
+    <clipPath id="cc-find-glass">
+      <ellipse cx="1262.3" cy="706.2" rx="81.3" ry="39.8" transform="rotate(-44.55 1262.3 706.2)"/>
+    </clipPath>
+    <linearGradient id="cc-find-iris" gradientUnits="userSpaceOnUse" x1="1261" y1="660" x2="1238" y2="752">
+      <stop offset="0.00" stop-color="#a9446d"/>
+      <stop offset="0.33" stop-color="#bf5079"/>
+      <stop offset="0.67" stop-color="#df5881"/>
+      <stop offset="1.00" stop-color="#f4839c"/>
+    </linearGradient>
+    <clipPath id="cc-find-roseIris">
+      <path d="M1220.6 722 C1220 700 1245 661 1263 661 C1286 661 1287 699 1268 728 C1246 761.6 1220.6 762 1220.6 722Z"/>
+    </clipPath>
+    <linearGradient id="cc-find-lifted" gradientUnits="userSpaceOnUse" x1="1160" y1="799" x2="1203" y2="860">
+      <stop offset="0.00" stop-color="#f3ced0"/>
+      <stop offset="1.00" stop-color="#f4d3d3"/>
+    </linearGradient>
+    <linearGradient id="cc-find-pinkPad" gradientUnits="userSpaceOnUse" x1="1203" y1="796" x2="1266" y2="843">
+      <stop offset="0.00" stop-color="#fbb2d7"/>
+      <stop offset="1.00" stop-color="#f9a8d2"/>
+    </linearGradient>
+    <clipPath id="cc-find-cupped">
+      <path d="M1093.9 841 C1129 820 1146.98 799.95 1165.85 791.34C1190 789.3 1239.5 770.29 1258.17 784.6C1283.15 803.78 1253.53 858.84 1216.18 864.3C1188.08 868.47 1129.99 850.67 1093.9 841Z"/>
+    </clipPath>
+    <linearGradient id="cc-find-arm" gradientUnits="userSpaceOnUse" x1="943" y1="733" x2="958" y2="876">
+      <stop offset="0.00" stop-color="#f7d9d8"/>
+      <stop offset="0.50" stop-color="#f7dbd9"/>
+      <stop offset="1.00" stop-color="#f8dcdb"/>
+    </linearGradient>
+    <clipPath id="cc-find-nearArmEdge">
+      <path d="M870.41 696.01C845.63 792.57 893.4 824 944.6 842.1C973.9 852.46 959.3 868.4 997.74 873.98C1037.14 879.71 1096.1 878.27 1095.59 862.32C1094.73 835.15 1065.83 804.13 1037.03 783.96Q1005.9 762.15 942.2 738Z"/>
+    </clipPath>
+    <clipPath id="cc-find-backLock">
+      <path d="M1104.1 529.92C1101.23 453.47 1033.16 414.34 966.99 426.24C923.99 433.83 888.49 473.46 849.12 449.54Q856.86 473.84 882.21 481.56C853.9 498.92 841.64 532.45 845.08 557.04C851 547 859 542 875 533Q838 596 910 601Q932 618 984 650L1127 588Z"/>
+    </clipPath>
+    <clipPath id="cc-find-peak">
+      <path d="M1041.96 517C1081.19 454.15 1157.44 440.11 1214.09 461.59Q1260.06 479.05 1276.73 521.14C1323.09 515.46 1371.35 562.62 1361.3 610.73Q1352.57 586.18 1323.92 572.13Q1360.39 613.38 1331.02 668.36L1288 685Q1289 627 1282 607C1269 650 1204 696 1144 689Q1165 683 1184 655C1151 679 1092.82 691.76 1045.06 680.76C1011.73 673.09 976 643 961 596Q1013 548 1041.96 517Z"/>
+    </clipPath>
+    <clipPath id="cc-find-earRim">
+      <path d="M1012 567 Q1012 520 1043 474 C1062 446 1071 485 1104 535 Q1050 571 1012 567Z"/>
+    </clipPath>
+  </defs>
+  <g id="cc-find-tail">
+    <path fill="url(#cc-find-tailDark)" d="M81.35 729.73C165.39 722.4 135.79 620.64 245.52 551.51Q213.73 552.32 185.21 564.64C236.29 492.73 333.69 466.75 415.1 507.02C459.85 528.93 495.34 572.59 549.99 576.05C603.72 579.3 611.62 544.09 667 545.42L694 597L615.66 645.45C557.83 733.61 429.31 766.66 348.14 713.21Q388.62 721.74 426.15 708.41C358.24 694.16 275.22 648.75 192.16 712.85C154.21 742.84 120.33 748.76 81.35 729.73Z"/>
+    <g clip-path="url(#cc-find-tailContour)">
+      <path fill="url(#cc-find-tailPink)" d="M54 745 L55 463 H702 L686 576 C606 582 605 673 498 673 C412 672 378 608 298 618 C177 633 199 735 98 742Z"/>
+      <path fill="url(#cc-find-tailLight)" d="M152 582 C213 562 257 531 318 531 C401 531 443 617.5 534 617.5 C607 617.5 611 548 685 554 L689 454 H152Z"/>
+    </g>
+    <use xlink:href="#cc-find-ribbon" transform="translate(262.7 631) rotate(-26) scale(0.94 1.04)"/>
+    <use xlink:href="#cc-find-ribbon" transform="translate(504.3 674) rotate(-21) scale(0.92 1.01)"/>
+  </g>
+  <g id="cc-find-hind-far">
+    <path fill="url(#cc-find-hindShade)" d="M703.02 683C701.68 709.13 692.46 727.47 697.94 748.86C705.21 777.28 720.68 818.11 731.38 834.2C739.36 846.21 770.9 847.71 791.97 845.9C809.48 844.38 824.11 840.42 823.02 831.9C820.67 813.5 785.56 771.92 778.83 745.8Q788.46 743.22 793.9 734.91L764 665Z"/>
+    <g clip-path="url(#cc-find-hindFarEdge)">
+      <path fill="#f696c3" d="M742 846 C750 822 783 788 813 808 L843 855 H747Z"/>
+    </g>
+  </g>
+  <g id="cc-find-trunk">
+    <path fill="url(#cc-find-peach)" d="M648 628C704 556 746 541 795 560L983 610L955 725L958 744Q828 777.8 738.69 700.67Z"/>
+    <path fill="#efc7c7" d="M684 726 C735 729 763 684 757 648 L711 665Z"/>
+    <path fill="url(#cc-find-peach)" d="M757 644.98C755 598 720.13 530.21 678.97 554.95C641.94 577.2 620.17 607.62 612.82 664.83C609.94 687.21 606.06 685.9 589.24 687.88C573.32 689.75 549.58 726.2 530.05 756.36C510.27 787.09 493.67 825.66 495.81 841.88C497.84 857.38 525.91 860.55 548.01 861.04C565.62 861.43 595.95 856.46 596.22 845.75C597.29 802.45 617.2 760.92 647.87 737.97C708.53 741.84 759.23 702.47 757 644.98Z"/>
+    <g clip-path="url(#cc-find-hindNearEdge)">
+      <path fill="url(#cc-find-toe)" d="M492 860 C505 830 562 794 598 830 L610 875 H492Z"/>
+    </g>
+    <path fill="#f0c7c8" d="M627 731 Q646 738.2 665 738 Q644 739 627 731Z"/>
+    <path fill="#f1caca" d="M675 557 Q686 575 730 578 Q741 610 837 621 L755 563Z"/>
+  </g>
+  <g id="cc-find-official-cm" transform="translate(685.5 641.7) scale(0.046) translate(-1120 -1002)">
+    <g id="caicai-cm">
+      <g id="cm-violet">
+        <path fill="#754490" d="M561.95 681.98L754.67 413.81L1090.23 354.63L899.02 695.94L861.39 975.82Q855.54 1025.72 870.1 1077.75L826.07 1094.93L759.98 1037.11Z"/>
+        <path fill="#4b2369" d="M1090.23 354.63L899.02 695.94L861.39 975.82Q855.54 1025.72 870.1 1077.75L845 1076C784 967 770 780 778.5 644.5Q903 478 1090.23 354.63Z"/>
+      </g>
+      <g id="cm-rose">
+        <path fill="#d96b8b" d="M417.28 1010.22L549.48 705.15L742.25 1047.41L944.12 1202.99Q1039.65 1279.18 1154.8 1269.16L968.56 1339.25L547.44 1316.82Z"/>
+        <path fill="#be466a" d="M549.48 705.15L742.25 1047.41L944.12 1202.99Q1039.65 1279.18 1154.8 1269.16Q921 1326 629 1119Q548 907 549.48 705.15Z"/>
+        <path fill="#ac546d" d="M737.91 1327.17L956 1212Q978 1232 1011 1247L858.88 1333.37Z"/>
+        <path fill="#963650" d="M888 1252L956 1212Q978 1232 1011 1247L963 1273Q927 1266 888 1252Z"/>
+      </g>
+      <g id="cm-sky">
+        <path fill="#7eb4da" d="M580.1 1364.92L632.99 1342.18L971.86 1358.65L1229.02 1246.14Q1318.18 1206.3 1363.28 1111.42L1318.95 1310.98L1105.97 1655.59L767.73 1605.53Z"/>
+        <path fill="#5492b6" d="M630 1378L632.99 1342.18L971.86 1358.65L1229.02 1246.14Q1318.18 1206.3 1363.28 1111.42Q1321 1295 984 1488Q785 1448 630 1378Z"/>
+        <path fill="#5088ac" d="M608 1359L686.99 1344.76L825.99 1351.52L672 1431L668.11 1477.7L613.8 1408.16Z"/>
+        <path fill="#3b6b89" d="M630 1378L682.97 1344.51L825.99 1351.52L712 1410Q664 1394 630 1378Z"/>
+      </g>
+      <g id="cm-brush">
+        <path fill="#93533d" d="M728.26 1145.31C897.97 1015.65 1128.61 876.27 1271.47 790.8Q1452 686 1624.38 604.14C1774.62 535.23 1885.7 502.2 1886.76 553.14C1887.26 616.43 1679.5 764.42 1415.45 933.56C1226.68 1061.59 1012.77 1190.38 813.71 1289.47Z"/>
+        <path fill="#7c4533" d="M1217.31 823.52L1277.11 786.18L1438.2 918.29L1320.91 996.87Q1310 884 1217.31 823.52Z"/>
+        <path fill="#93b2cf" d="M546 1292Q633 1215 728.26 1145.31C762 1144 823 1215 821.87 1285.72Q700.41 1347.75 599.94 1387.88Z"/>
+        <path fill="#a2794e" d="M53.09 1500.76C209.3 1479.2 241 1439 323.29 1342.62C419.96 1229.36 618.17 1255.73 615.98 1386.67C615.1 1439.6 595 1476.85 562.23 1513.17C513.36 1567.33 422.49 1601.54 318.89 1601.54Q151.5 1601.54 53.09 1500.76Z"/>
+        <path fill="#fd3529" d="M53.09 1500.76C209.3 1479.2 241 1439 323.29 1342.62C334.5 1415 366 1443.5 432 1439C493 1434.84 530 1458 562.23 1513.17C513.36 1567.33 422.49 1601.54 318.89 1601.54Q151.5 1601.54 53.09 1500.76Z"/>
+      </g>
+      <g id="cm-crimson">
+        <path fill="#a11a2b" d="M879.66 905.9L916.58 702.32L1120.9 347.45L1485.26 410.29L1680.76 681.32L1270.25 657.28L1018.64 769.39Q921.53 813.87 879.66 905.9Z"/>
+        <path fill="#801217" d="M879.66 905.9C918 751 1073 638 1244 528Q1455 552 1680.76 681.32L1270.25 657.28L1018.64 769.39Q921.53 813.87 879.66 905.9Z"/>
+      </g>
+      <g id="cm-gold">
+        <path fill="#fdc31e" d="M1074.77 752.89L1271.84 678.36L1691.62 702.91L1824.09 1010.13L1686.73 1335.45L1493.67 977.38L1290.65 811.85Q1198.11 735.06 1074.77 752.89Z"/>
+        <path fill="#daa113" d="M1074.77 752.89C1217 691 1375 764 1608 903Q1681 1105 1686.73 1335.45L1493.67 977.38L1290.65 811.85Q1198.11 735.06 1074.77 752.89Z"/>
+      </g>
+      <g id="cm-jade">
+        <path fill="#389c65" d="M1332.19 852.49L1475.28 987.95L1672.34 1352.46L1473.66 1605.91L1132.47 1656.96L1338.69 1316.78L1379.33 1052.54Q1392.91 945.31 1332.19 852.49Z"/>
+        <path fill="#1e7b48" d="M1332.19 852.49Q1490 1055 1452 1383Q1335 1521 1132.47 1656.96L1338.69 1316.78L1379.33 1052.54Q1392.91 945.31 1332.19 852.49Z"/>
+      </g>
+    </g>
+  </g>
+  <g id="cc-find-wing">
+    <path fill="url(#cc-find-pink)" d="M878.21 549.6C813.66 473.14 816 428.03 764.94 359.96C677.8 248.01 578.9 169.7 481.39 137.44C466.67 132.57 457.26 131.95 450.7 134.56C434.82 140.88 487.8 228.23 551.55 279.02C495.84 253.11 408.45 233.54 409.14 248.07C409.97 264.94 465.49 323.07 559.64 357.57C512.48 346.94 430.72 341.47 440.81 357.17C466.26 396.73 543.39 426.79 596.15 433.7C557.96 435.95 504.92 441.61 517.71 453.32C548.27 481.32 605.6 496.03 661.21 498.2C641.05 501.82 610.56 511.85 601.02 517C588.38 523.83 641.86 543.47 674.81 558.29Q702.56 570.79 748 571C695 587 752 605 813 602Z"/>
+    <g clip-path="url(#cc-find-featherFan)">
+      <path fill="url(#cc-find-wingIvory)" d="M927 580L860 426L686 271 C642 229 549 173 539 181 C528 189.8 571 257 640 311C610 302 571.24 296.95 573.95 309.01C579.12 331.97 616 374 676 398C645 396.3 614.4 400.2 620.9 411.1C638 439.8 685.4 458.8 721 466.4C703 470 677 476.3 687 488.94C703 509.16 731 514 758 517C732 524 730.77 530.28 744.05 540.94Q761.83 555.21 803 561C768 568 785 604 836 621L907 627Z"/>
+    </g>
+    <path fill="#f7dbd9" d="M808 558 L849 515 L882 557 L869 616 L836 621 Q810 614 794 591Z"/>
+    <path fill="url(#cc-find-quill)" d="M684 310 C777 421 754 462 852 567 C768 462 787 424 684 310Z"/>
+  </g>
+  <g id="cc-find-foreleg-far">
+    <path fill="url(#cc-find-farArm)" d="M949 667L1020.4 701.75 C1054.43 750.55 1057.57 792.27 1140.63 793.71 Q1198 789 1232 779 Q1259 782 1258 815 L1198 856 Q1140 855 1053 832 L979 750L968 725Z"/>
+  </g>
+  <g id="cc-find-face">
+    <path fill="url(#cc-find-faceTint)" d="M845 553Q897 487 1064 495L1296 561L1294 684C1285.88 747.69 1207.76 785.47 1140.96 782.68C1085.02 780.34 1026.85 749.06 1011.1 715.82L946 717 Q868 672 845 553Z"/>
+    <path fill="#f4d0cf" d="M1016 673 C1099 722 1188 683 1210 632 Q1212 674 1147 688 Q1219 702 1273 650 L1255 554Z"/>
+    <path fill="#f0bdc4" d="M1080 706 Q1088 711 1098 713 L1086 717Z M1119 704 Q1132 706 1145 721 Q1132 710 1119 704"/>
+    <path fill="#84415c" d="M1063.8 715.5 C1073 722 1080 709 1105 713.45 Q1141 719 1152 743 C1133 730 1101 720 1076 725 Q1072 726 1063.8 715.5Z"/>
+  </g>
+  <g id="cc-find-mane">
+    <path fill="url(#cc-find-rose)" d="M1104.1 529.92C1101.23 453.47 1033.16 414.34 966.99 426.24C923.99 433.83 888.49 473.46 849.12 449.54Q856.86 473.84 882.21 481.56C853.9 498.92 841.64 532.45 845.08 557.04C851 547 859 542 875 533Q838 596 910 601Q932 618 984 650L1127 588Z"/>
+    <path fill="#f69ac3" d="M862.99 471.06 C930 456 955 445 1042 478 Q1071 485 1094 481 C1065 435 1012 418.15 966.99 426.24 C923.99 433.83 888.49 473.46 849.12 449.54 Q853.31 463.23 862.99 471.06Z" clip-path="url(#cc-find-backLock)"/>
+    <path fill="#f17db2" d="M857.86 466.16C879.91 486.1 912 459 944 465C921 468 894.31 485 882.02 481.46Q867.74 477.35 857.86 466.16Z"/>
+    <path fill="#ef78ae" d="M847 551 Q867 524 900 511 C874 524 867 540 847 551Z"/>
+    <path fill="#ef7bb1" d="M923 509 Q970 547 1039 509 C1006 520 974 585 923 548 Q927 557 951 566 C917 566 901 533 923 509Z"/>
+    <path fill="#eb71aa" d="M921 511 C918 533 933 559 964 558 C985 558 1001 539 1024 535 Q1011 533 981 547 C946 563 919 529 921 511Z"/>
+    <path fill="url(#cc-find-tress)" d="M871 593 C891 617 936 615 978 580 L1060 678 C1040 752 960 763 922 715 Q947 719 962 706 C918 715 846 642 871 593Z"/>
+    <path fill="#f38aba" d="M871 593 C891 617 936 615 978 580 L1055 669 Q1053 704 996 722 Q1009 725 1023 718 C1003 746 952 742 922 715 Q957 719 972 698 Q878 672 867 629 Q863 607 871 593Z"/>
+    <path fill="#ed6da9" d="M898 553 C893 610 925 625 965 594 C932 605 907 604 898 553Z"/>
+    <path fill="url(#cc-find-fringe)" d="M1041.96 517C1081.19 454.15 1157.44 440.11 1214.09 461.59Q1260.06 479.05 1276.73 521.14C1323.09 515.46 1371.35 562.62 1361.3 610.73Q1352.57 586.18 1323.92 572.13Q1360.39 613.38 1331.02 668.36L1288 685Q1289 627 1282 607C1269 650 1204 696 1144 689Q1165 683 1184 655C1151 679 1092.82 691.76 1045.06 680.76C1011.73 673.09 976 643 961 596Q1013 548 1041.96 517Z"/>
+    <path fill="url(#cc-find-fringeLight)" d="M1082 476 Q1100 463 1128 457.6 C1176.2 441.3 1245 463 1276.7 521.14 Q1240 518 1215 542Q1179 501 1082 476Z" clip-path="url(#cc-find-peak)"/>
+    <path fill="url(#cc-find-fringeShade)" d="M1070 491 Q1085 467 1102 475 Q1158 492 1190 530 Q1141 516 1092 543Z"/>
+    <path fill="#ef77ad" d="M1205 619 C1174 669 1105 692 1043 681 Q1142 683 1205 619Z"/>
+    <path fill="#ed6ca8" d="M1006 669 Q1031 680 1059 683 Q1043 700 1006 669Z"/>
+    <path fill="#f495bd" d="M1144 689 Q1165 683 1184 655 Q1199 634 1206 618 Q1202 650 1144 689Z"/>
+    <path fill="#ed76af" d="M1213 602 Q1228 630 1264 593 C1249 621 1202 638 1213 602Z"/>
+    <path fill="#ef7bb1" d="M1282 607 Q1289 599 1290 573 Q1292 599 1286 621Z"/>
+    <path fill="#ed7caf" d="M1309 564 Q1320 568 1332 584 Q1322 574 1309 564Z"/>
+    <path fill="url(#cc-find-earTip)" d="M1012 567 Q1012 520 1043 474 C1062 446 1071 485 1104 535 Q1050 571 1012 567Z"/>
+    <path fill="#f1c1c2" d="M1035 486 C1028 519 1029 544 1047 562.4 Q1031 569 1009 569 L1011 508Z" clip-path="url(#cc-find-earRim)"/>
+    <path fill="url(#cc-find-curlPink)" d="M1153.07 464.92C1117.37 464.32 1089.59 436.45 1094.66 404.17C1098.69 378.53 1124.36 360.25 1147.96 365.82C1172.12 371.53 1180.76 397.24 1169.29 413.92C1157.74 430.72 1135.13 428.53 1128.94 413.16C1125.3 404.12 1132.13 393.66 1142.05 393.85C1135.46 396.71 1131.4 404.42 1135.32 411.44C1142.18 423.74 1160.65 419.61 1165.03 404.84C1169.98 388.19 1157.74 375.27 1141.45 373.96C1122.32 372.43 1105.36 387.62 1103.59 406.13C1100.67 436.85 1125.59 451.48 1153.79 453.65Q1177.53 455.5 1198 474Q1171 465 1153.07 464.92Z"/>
+    <use xlink:href="#cc-find-ribbon" transform="translate(998.3 594) rotate(-31) scale(0.94 0.98)"/>
+    <use xlink:href="#cc-find-ribbon" transform="translate(971.6 653) rotate(-42) scale(1.02 0.965)"/>
+  </g>
+  <g id="cc-find-magnifier">
+    <path fill="#85a8dc" d="M1143 782L1191 751L1201.9 764L1152.3 797Z"/>
+    <path fill="#6495d8" d="M1040 836 L1148 770 Q1156 775 1163 794.4 L1074 854Z"/>
+    <path fill="url(#cc-find-bar)" d="M1040 830 L1146.7 767.54 Q1149.8 765.8 1152 769.5 L1163 789.4 Q1165.4 793.2 1161.6 795.6 L1074 853.8Z"/>
+    <ellipse cx="1260.85" cy="706.2" rx="97.1" ry="61.4" fill="url(#cc-find-rim)" transform="rotate(-44.55 1260.85 706.2)"/>
+    <ellipse cx="1265.2" cy="710.65" rx="95.8" ry="55" fill="url(#cc-find-rimEdge)" transform="rotate(-44.55 1265.2 710.65)"/>
+    <ellipse cx="1264.2" cy="708.7" rx="86.8" ry="46.7" fill="url(#cc-find-rimInner)" transform="rotate(-44.55 1264.2 708.7)"/>
+    <g clip-path="url(#cc-find-glass)">
+      <path fill="#f1dfe0" d="M1174 622 H1347 V789 H1174Z"/>
+      <path fill="#e6afd0" d="M1286 622 H1340 V733 L1273 737 Q1298 671 1286 622Z"/>
+      <path fill="#899fc2" d="M1178 775.3 Q1243 782.5 1275 729 C1306 715 1324 697 1328 657 L1348 726 L1234 799Z"/>
+      <path fill="#e9cdce" d="M1241 650 Q1283 671 1289 641 L1246 636Z"/>
+      <path fill="#f0f6f8" d="M1210 727 C1211 706 1228 666 1255 660 C1281 653 1291 682 1270 722 C1253 757 1208 768 1210 727Z"/>
+      <path fill="#704055" d="M1228 682 C1245 655 1276 639 1284 677 Q1291 680 1297 677 Q1293 688 1284 689 Q1284 701 1276 714 C1287 661 1266 647 1228 682Z"/>
+      <g clip-path="url(#cc-find-roseIris)">
+        <path fill="url(#cc-find-iris)" d="M1217 653 H1288 V757 H1217Z"/>
+        <path fill="#e77c96" d="M1219 680 Q1231 711 1247 730 L1218 741Z"/>
+        <path fill="#f2aba5" d="M1217 732 L1247 714 1223 749Z"/>
+        <path fill="#f08c91" d="M1250 706 L1275 728 1267 747Z"/>
+        <path fill="#f19e9d" d="M1225 747 L1241 737 1242 759Z"/>
+        <path fill="#f3abab" d="M1251 717 L1268 741 1259 749Z"/>
+      </g>
+      <ellipse cx="1251.5" cy="709" rx="26.7" ry="14.4" fill="#703e58" transform="rotate(-66 1251.5 709)" stroke="#61354e" stroke-width=".95"/>
+      <ellipse cx="1245.1" cy="690.5" rx="17.4" ry="9.1" fill="#fdfafd" transform="rotate(-49 1245.1 690.5)"/>
+      <ellipse cx="1251" cy="708.7" rx="2.9" ry="2.35" fill="#fffcff" transform="rotate(-51 1251 708.7)"/>
+      <path fill="#ffffff" d="M1225 697 Q1249 636 1292 646 Q1284 657 1275 663 Q1240 675 1231 713 Q1220 707 1225 697Z" opacity=".28"/>
+      <path fill="#ffffff" d="M1306 670 C1306 662 1318 661 1316 673 Q1313 699 1297 711 Q1306 687 1306 670Z" opacity=".24"/>
+      <ellipse cx="1295" cy="656.6" rx="7.2" ry="3.6" fill="#ffffff" transform="rotate(-45 1295 656.6)" opacity=".4"/>
+    </g>
+  </g>
+  <g id="cc-find-forehooves">
+    <path fill="url(#cc-find-lifted)" d="M1093.9 841 C1129 820 1146.98 799.95 1165.85 791.34C1190 789.3 1239.5 770.29 1258.17 784.6C1283.15 803.78 1253.53 858.84 1216.18 864.3C1188.08 868.47 1129.99 850.67 1093.9 841Z"/>
+    <g clip-path="url(#cc-find-cupped)">
+      <path fill="url(#cc-find-pinkPad)" d="M1228 775 C1199 808 1194 842 1226 866 L1286 865 V767Z"/>
+    </g>
+    <path fill="url(#cc-find-arm)" d="M870.41 696.01C845.63 792.57 893.4 824 944.6 842.1C973.9 852.46 959.3 868.4 997.74 873.98C1037.14 879.71 1096.1 878.27 1095.59 862.32C1094.73 835.15 1065.83 804.13 1037.03 783.96Q1005.9 762.15 942.2 738Z"/>
+    <g clip-path="url(#cc-find-nearArmEdge)">
+      <path fill="url(#cc-find-toe)" d="M989 885 C1000 832 1053 809 1085 829 L1116 876 L1019 890Z"/>
+    </g>
+    <path fill="#f4d1d0" d="M868 704 Q860 727 864 753 Q854 733 868 704Z"/>
+  </g>
+  <g id="cc-find-no-results">
+    <path d="M1381.5 728L1428.8 775M1428.8 728L1381.5 775" fill="none" stroke="#f692c2" stroke-width="32.1" stroke-linecap="round"/>
+  </g>
+</svg>

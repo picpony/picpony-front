@@ -939,6 +939,48 @@ test('the /api/v1 proxy streams request bodies, keeps the session cookie over HT
   assert.match(secure.headers.get('Set-Cookie'), /Secure/);
 });
 
+test('the offline illustration works without a network and its absence cannot break the fallback document', async () => {
+  const art = '/img/caicai/offline.svg';
+  assert.ok(readRepoFile('public/offline.html').includes(art));
+  const location = new URL('https://app.invalid/sw.js?v=test');
+  const cached = new Map();
+  const handlers = new Map();
+  let missing = true;
+  const cache = {
+    async add(path) {
+      if (missing && path === art) throw new Error('missing artwork');
+      cached.set(path, new Response(readRepoFile('public' + path)));
+    },
+  };
+  vm.runInNewContext(readRepoFile('public/sw.js'), {
+    URL,
+    Response,
+    self: { location, addEventListener: (name, handler) => handlers.set(name, handler) },
+    caches: {
+      open: async () => cache,
+      match: async (request) => cached.get(new URL(request.url ?? request, location).pathname),
+    },
+    fetch: async () => {
+      throw new Error('offline');
+    },
+  });
+  function dispatch(name, request) {
+    let response;
+    const capture = (promise) => {
+      response = promise;
+    };
+    handlers.get(name)({ request, waitUntil: capture, respondWith: capture });
+    return response;
+  }
+  await dispatch('install');
+  const navigation = { url: location.origin + '/tasks', method: 'GET', mode: 'navigate', headers: new Headers() };
+  assert.match(await (await dispatch('fetch', navigation)).text(), /当前处于离线状态/);
+  missing = false;
+  await dispatch('install');
+  const illustration = await dispatch('fetch', new Request(location.origin + art));
+  assert.match(await illustration.text(), /^<svg/);
+});
+
 test('blocked CacheStorage cannot break a successful static chunk request', async () => {
   const handlers = new Map();
   let fetches = 0;

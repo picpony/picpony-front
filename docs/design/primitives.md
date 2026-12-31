@@ -282,6 +282,8 @@ Choose the loading primitive strictly by target certainty and event semantics:
 
 A fill state uses a continuous flex-column chain and no competing half-viewport minimum. A list's empty state does not use fill.
 
+Use `StatusIllustration` in the icon slot for the 404, route error and image search states. Search uses the offline artwork for a network failure, not for a server error. Keep syntax feedback and inline pagination failures compact.
+
 Use `entrance={false}` when a surrounding swap already animates the result. Do not delay a heading that must receive focus.
 
 `PageFallback` prevents a route-shaped `loading.tsx` from appearing in the parallel image-detail slot. The detail supplies its own loading state.

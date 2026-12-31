@@ -19,6 +19,29 @@ const harness = () =>
 const find = findElement;
 const byType = (tree, name) => find(tree, (node) => node.type === name);
 
+test('search distinguishes empty, offline and unknown states without changing syntax feedback or retry', () => {
+  const ui = harness();
+  const errors = load('lib/api/errors.ts');
+  const { default: SearchResults } = load('app/search/SearchResults.tsx', {
+    ...ui.dependencies,
+    '@/lib/api/errors': errors,
+  });
+  const refresh = () => {};
+  const render = (props) => ui.render(() => SearchResults({ refresh, empty: { title: 'empty' }, ...props }));
+  const failure = (error) => byType(render({ error }), '@/components/ErrorRetry:default').props;
+  const empty = byType(render({ data: { images: [] } }), '@/components/EmptyState:default');
+  assert.equal(empty.props.icon.props.artwork, 'search-empty');
+  const offline = failure(new errors.ApiError('network'));
+  assert.equal(offline.icon.props.artwork, 'offline');
+  assert.equal(offline.onRetry, refresh);
+  assert.equal(failure(new Error()).icon.props.artwork, 'page-error');
+  assert.equal(failure(new errors.ApiError('http', { status: 503 })).icon.props.artwork, 'page-error');
+  const syntax = failure(new errors.ApiError('syntax'));
+  assert.equal(syntax.icon, undefined);
+  assert.equal(syntax.onRetry, undefined);
+  ui.dispose();
+});
+
 test('reversing a swap keeps the painted poses of both keys without a second handoff', async () => {
   const ui = harness();
   const runs = [];
