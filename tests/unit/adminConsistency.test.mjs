@@ -1087,7 +1087,9 @@ test('a badge grant sends the award body, and the link list is read only once it
   change(input(grant(), 'label', '徽章名称'), '周年');
   change(input(grant(), 'label', '注册起始日期'), '2025-01-01');
   change(input(grant(), 'label', '注册截止日期'), '2025-06-30');
-  change(input(grant(), 'label', '到期日期'), '2026-12-31');
+  // Keep this grant valid across the Beijing date rollover, independent of the runner's time zone.
+  const expiresOn = `${new Date().getUTCFullYear() + 1}-12-31`;
+  change(input(grant(), 'label', '到期日期'), expiresOn);
   grant().props.onSubmit();
   assert.equal(fx.asked.at(-1).tone, 'danger', 'a grant to everyone registered in a window is a wide action');
   assert.deepEqual(plainOf(grants.at(-1)), {
@@ -1095,7 +1097,7 @@ test('a badge grant sends the award body, and the link list is read only once it
     color: '#f1c40f',
     registered_from: '2025-01-01',
     registered_through: '2025-06-30',
-    expires_on: '2026-12-31',
+    expires_on: expiresOn,
   });
   await settle();
 
