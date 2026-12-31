@@ -1,4 +1,5 @@
 import { SEARCH_IMAGE_API } from '@/lib/constants';
+import type { GlossaryPolicy } from '@/lib/glossaryPolicy';
 import type { Announcement, BannerAnnouncement, UnreadCountsResponse } from '@/lib/types/message';
 import type {
   DeveloperState,
@@ -519,13 +520,13 @@ export async function getBannerAnnouncements(signal?: AbortSignal): Promise<Bann
 /** `GET /me/upstream-credential` (`credentials::Stored::projection`). */
 export interface UpstreamCredential {
   revision: number;
+  binding_revision: number;
   has_key: boolean;
   key_hint: string | null;
   encryption_ready: boolean;
   key_available: boolean;
   identity: {
-    /** `unbound`, `verified`, `no_activity`, or another verification outcome. */
-    status: string;
+    status: MeUser['upstream_credential_status'];
     id: number | null;
     name: string | null;
     checked_at: string | null;
@@ -726,6 +727,8 @@ export interface DictionaryRow {
   search_count: number;
   description: string;
   restricted: boolean;
+  original_translation?: boolean;
+  sensitive?: boolean;
   /** The row's version — a save must name it (`expected_revision`). */
   revision: number;
   last_editor: string | null;
@@ -734,6 +737,7 @@ export interface DictionaryRow {
 
 /** The editor's statistics block (page 1 of an unfiltered-size list). */
 export interface DictionaryStats {
+  ten_plus?: { total: number; translated: number };
   total: number;
   translated: number;
   leaderboard: { user_id: number; username: string; count: number }[];
@@ -745,7 +749,7 @@ export interface DictionaryResult {
   stats?: DictionaryStats;
 }
 
-/** `GET /dictionary/tags` — public. The two filters are booleans (`untranslated=true`). */
+/** Staff reads include editable flags; public suggestions use the separate public list. */
 export async function getDictionary(
   token: string,
   params: {
@@ -756,6 +760,10 @@ export async function getDictionary(
     category?: string;
     untranslated?: number | boolean;
     wiki_overlap?: number | boolean;
+    exclude_artist?: boolean;
+    exclude_oc?: boolean;
+    advanced?: boolean;
+    exact?: boolean;
   },
   signal?: AbortSignal,
 ): Promise<DictionaryResult> {
@@ -763,7 +771,7 @@ export async function getDictionary(
     tags: DictionaryRow[];
     total_matches: number | null;
     stats: DictionaryStats | null;
-  }>('GET', '/dictionary/tags', {
+  }>('GET', '/editor/dictionary/tags', {
     token,
     signal,
     cache: 'no-store',
@@ -775,6 +783,10 @@ export async function getDictionary(
       category: params.category || undefined,
       untranslated: params.untranslated ? true : undefined,
       wiki_overlap: params.wiki_overlap ? true : undefined,
+      exclude_artist: params.exclude_artist || undefined,
+      exclude_oc: params.exclude_oc || undefined,
+      advanced: params.advanced || undefined,
+      exact: params.exact || undefined,
     },
   });
   return {
@@ -784,30 +796,38 @@ export async function getDictionary(
   };
 }
 
+export function getGlossaryPolicy() {
+  return api<GlossaryPolicy>('GET', '/dictionary/cache-policy', { cache: 'no-store', timeoutMs: 5000 });
+}
+
 /** `POST /dictionary/translations` — keys are lower-cased tag names; untranslated ones are absent. */
-export async function getTagTranslations(tags: string[]): Promise<{
-  translations: Record<string, string>;
-  categories: Record<string, string>;
-}> {
+export function getTagTranslations(tags: string[], signal?: AbortSignal) {
   return api<{
     translations: Record<string, string>;
     categories: Record<string, string>;
-  }>('POST', '/dictionary/translations', { json: { tags } });
+    cache_policy?: GlossaryPolicy;
+  }>('POST', '/dictionary/translations', { json: { tags }, signal });
+}
+
+export async function readTranslationLeaders(signal: AbortSignal) {
+  const response = await api<{ leaderboard: DictionaryStats['leaderboard'] }>('GET', '/dictionary/contributors', {
+    signal,
+    cache: 'no-store',
+  });
+  return response.leaderboard;
 }
 
 /**
- * `POST /dictionary/feedback {tag, content}` — a report on a tag's glossary entry (a wrong
- * translation, a missing one), which lands in the glossary console's feedback panel. A suggested
- * translation is appended to the content on a line of its own. Anonymous reports are allowed;
- * a signed-in one is attributed.
+ * A separate suggestion keeps the explanation out of the translation field.
  */
 export async function submitTagFeedback(
   token: string | null,
   { tagName, reason, translation }: { tagName: string; reason: string; translation?: string },
 ): Promise<void> {
-  const suggestion = translation?.trim();
-  const content = suggestion ? `${reason.trim()}\n建议的正确翻译：${suggestion}` : reason.trim();
-  await api('POST', '/dictionary/feedback', { token, json: { tag: tagName, content } });
+  await api('POST', '/dictionary/feedback', {
+    token,
+    json: { tag: tagName, content: reason.trim(), suggestion: translation?.trim() ?? '' },
+  });
 }
 
 /** `GET /me/developer-access` (`developer::projection`). */
@@ -851,13 +871,23 @@ export async function disableDeveloperMode(token: string): Promise<DeveloperStat
   });
 }
 
-/** `GET /editor/dictionary/duplicates` — every row whose English name another row shares. */
-export async function getDictionaryDuplicates(token: string, signal?: AbortSignal): Promise<DictionaryResult> {
-  return api<{ tags: DictionaryRow[]; total_matches: number }>('GET', '/editor/dictionary/duplicates', {
+/** Page complete duplicate groups rather than cutting through one after 200 rows. */
+export async function getDictionaryDuplicates(
+  token: string,
+  group_by: 'en' | 'cn',
+  page: number,
+  limit: number,
+  signal?: AbortSignal,
+) {
+  return api<{
+    tags: (DictionaryRow & { duplicate_key: string; duplicate_size: number })[];
+    total_matches: number;
+    total_groups: number;
+  }>('GET', '/editor/dictionary/duplicates', {
     token,
     signal,
     cache: 'no-store',
-    query: { limit: 200 },
+    query: { group_by, page, limit },
   });
 }
 
@@ -877,6 +907,9 @@ export async function saveDictionaryTag(
     search_count: number;
     description: string;
     restricted?: boolean;
+    original_translation?: boolean;
+    sensitive?: boolean;
+    feedback?: { id: number; expected_revision: number; note: string };
   },
 ): Promise<{ id: number; revision: number }> {
   const body = {
@@ -886,7 +919,10 @@ export async function saveDictionaryTag(
     category: data.category,
     search_count: data.search_count,
     description: data.description,
-    restricted: data.restricted ?? false,
+    restricted: data.restricted,
+    original_translation: data.original_translation,
+    sensitive: data.sensitive,
+    feedback: data.feedback,
     expected_revision: data.id ? data.revision : undefined,
   };
   if (data.id && typeof data.revision !== 'number')
@@ -900,8 +936,8 @@ export async function saveDictionaryTag(
     : api('POST', '/editor/dictionary/tags', { token, idempotencyKey: requestId(), json: body });
 }
 
-export async function deleteDictionaryTag(token: string, id: number): Promise<void> {
-  await api('DELETE', `/editor/dictionary/tags/${seg(id)}`, { token });
+export async function deleteDictionaryTag(token: string, id: number, revision: number): Promise<void> {
+  await api('DELETE', `/editor/dictionary/tags/${seg(id)}`, { token, query: { expected_revision: revision } });
 }
 
 /** One edit of a dictionary row, flattened from its snapshot for the history list. */

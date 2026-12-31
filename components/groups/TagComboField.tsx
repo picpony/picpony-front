@@ -22,6 +22,8 @@ const HAN = /[㐀-鿿]/;
 
 export interface TagComboFieldHandle {
   focus: () => void;
+  /** Finish an inline edit without losing a tag still in the field. */
+  commit: () => boolean;
 }
 
 /** Keep suggestion colours in the form, not in the tag strings saved to the server. */
@@ -38,9 +40,11 @@ interface TagComboFieldProps {
   placeholder?: string;
   /** Tags already in the list being built; the suggestions leave them out. */
   chosen: ReadonlySet<string>;
-  /** One or more tags to add — a pick, or the typed text (a comma separates tags). */
-  onAdd: (tags: string[]) => void;
-  onPickCategory: (tag: string, category: string) => void;
+  /** A pick or typed tags. Return false to leave a rejected draft available for correction. */
+  onAdd: (tags: string[], picked?: TagSuggestion) => void | number | boolean;
+  onPickCategory?: (tag: string, category: string) => void;
+  /** Search shortcuts can also hold a Chinese query without a dictionary match. */
+  allowChinese?: boolean;
   disabled?: boolean;
   /** The list's own complaint (full, a duplicate), shown under the field. */
   error?: ReactNode;
@@ -59,10 +63,20 @@ interface TagComboFieldProps {
  * **The suggestions are the site's dictionary** (`tagSuggestions`, the search screen's source):
  * Chinese names find their English tags, which is how the original front end's editors worked.
  * Typed Chinese with no row chosen is not a tag, so Enter then asks for a pick instead of adding
- * a name nothing is tagged with.
+ * a name nothing is tagged with. Search shortcuts opt into Chinese free text.
  */
 const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(function TagComboField(
-  { label, placeholder = '输入标签，回车添加', chosen, onAdd, onPickCategory, disabled = false, error, helper },
+  {
+    label,
+    placeholder = '输入标签，回车添加',
+    chosen,
+    onAdd,
+    onPickCategory,
+    allowChinese = false,
+    disabled = false,
+    error,
+    helper,
+  },
   ref,
 ) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -71,8 +85,6 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
   const { keyword, lookup, cancel } = useSuggestionQuery();
   const [listOpen, setListOpen] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
-
-  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
 
   const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, {
     keepPrevious: 'group-tag-field',
@@ -96,15 +108,17 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
 
   const addTyped = () => {
     const tags = splitTags(text);
-    if (tags.length === 0) return;
-    if (tags.some((tag) => HAN.test(tag))) {
+    if (tags.length === 0) return true;
+    if (!allowChinese && tags.some((tag) => HAN.test(tag))) {
       setHint('中文名称请从建议中选择对应的标签');
       setListOpen(true);
-      return;
+      return false;
     }
-    onAdd(tags);
+    if (onAdd(tags) === false) return false;
     reset();
+    return true;
   };
+  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus(), commit: addTyped }));
 
   const box = useCombobox({
     completeOnTab: true,
@@ -118,10 +132,10 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
          pick of fluttershy adds both. */
       const earlier = splitTags(text)
         .slice(0, -1)
-        .filter((typed) => !HAN.test(typed));
+        .filter((typed) => allowChinese || !HAN.test(typed));
       const name = tag.en.toLowerCase();
-      onPickCategory(name, tag.category);
-      onAdd([...earlier, name]);
+      if (onAdd([...earlier, name], tag) === false) return;
+      onPickCategory?.(name, tag.category);
       reset();
       setHint(null);
     },

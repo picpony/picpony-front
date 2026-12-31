@@ -37,8 +37,12 @@ interface FollowHeightProps {
    * visible, a shrink during an unsettled phase (`data-tab-pane-leaving` or `data-page-loading`)
    * holds the taller height until settled (at most `HOLD_MAX_MS`) so the card does not dip to a
    * skeleton and jump back up; a growth expands immediately rather than clipping arriving content.
+   *
+   * `rows` keeps the commit path for watched mode switches and also observes flex wrapping
+   * between commits. Unlike an entire tab pane, a row viewport reveals even tall lists from
+   * its current edge. Pair it with a local `PresenceList` to move followers only once.
    */
-  track?: boolean;
+  track?: boolean | 'rows';
 }
 
 /**
@@ -201,7 +205,7 @@ function parentPaddingBottom(node: HTMLElement): number {
  * needs — doing so would both clamp `scrollTop` back toward 0 and clip content visible in the
  * viewport.
  */
-function requiredScrollFloor(node: HTMLElement, targetScrollTop?: number): number {
+function requiredScrollFloor(node: HTMLElement, targetScrollTop?: number, rows = false): number {
   if (typeof node.closest !== 'function') return 0;
   const scroller = node.closest<HTMLElement>('.app-scroller');
   if (!scroller) return 0;
@@ -209,6 +213,9 @@ function requiredScrollFloor(node: HTMLElement, targetScrollTop?: number): numbe
   if (scrollTop <= 0) return 0;
   const scrollerRect = scroller.getBoundingClientRect();
   const nodeRect = node.getBoundingClientRect();
+  // A visible row list expands from its own edge. A list above the viewport may be
+  // restoring an offscreen position after a temporary preview.
+  if (rows && nodeRect.top >= scrollerRect.top) return 0;
   /* `nodeRect.top` reflects `scroller.scrollTop`; adjust if a primed switch is about to scroll to `scrollTop`. */
   const shift = scrollTop - scroller.scrollTop;
   const visibleReach = Math.ceil(scrollerRect.bottom - (nodeRect.top - shift) - parentPaddingBottom(node));
@@ -284,6 +291,9 @@ export default class FollowHeight extends Component<FollowHeightProps> {
    * intermediate height when a leaving pane is concealed.
    */
   private syncHeight(node: HTMLDivElement, inner: HTMLDivElement, to: number) {
+    const rows = this.props.track === 'rows';
+    // A watched commit already read this size and started its own spring.
+    if (rows && this.settled === to) return;
     if (motionTier('list') === 'off' || hasOwnedLayoutMotion(inner)) {
       this.settled = to;
       this.endHold();
@@ -311,7 +321,10 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     if (from === null) return this.stop();
     let start = Math.max(from, floor);
     if (end > start) {
-      start = Math.min(end, Math.max(start, requiredScrollFloor(node), visibleGrowthFloor(node, end)));
+      start = Math.min(
+        end,
+        Math.max(start, requiredScrollFloor(node, undefined, rows), rows ? 0 : visibleGrowthFloor(node, end)),
+      );
     }
     if (Math.abs(end - start) < MIN_HEIGHT_DELTA_PX) return this.stop();
     if (hasPrimedTab(inner) || (unsettled(inner) && end <= start)) {
@@ -333,6 +346,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     const inner = this.inner;
     if (!inner || typeof ResizeObserver === 'undefined') return;
     this.settled = inner.getBoundingClientRect().height;
+    if (this.props.track === 'rows' && this.node) this.restHeight(this.node);
     if (typeof inner.addEventListener === 'function') {
       const onTabSettle = () => {
         const node = this.node;
@@ -450,7 +464,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
 
   getSnapshotBeforeUpdate(previous: FollowHeightProps): FollowHeightSnapshot | null {
     const node = this.node;
-    if (!node || this.props.track || motionTier('list') === 'off') return null;
+    if (!node || this.props.track === true || motionTier('list') === 'off') return null;
     if (this.props.watch !== undefined && Object.is(previous.watch, this.props.watch)) return null;
     if (isHeroHeightSuppressed()) {
       if (this.run || this.pendingAnimation) this.stop();
@@ -464,6 +478,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     const from = pendingFrom ?? node.getBoundingClientRect().height;
     const wasRunning = this.run !== null;
     const needsCommitPin =
+      this.props.track === 'rows' ||
       wasRunning ||
       pendingFrom !== undefined ||
       (typeof node.querySelector === 'function' && Boolean(node.querySelector('[data-presence-key]')));
@@ -477,6 +492,10 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     if (!snapshot || !node) return;
     if (snapshot.pinned) node.style.height = '';
     const to = node.getBoundingClientRect().height;
+    if (this.props.track === 'rows') {
+      this.settled = to;
+      node.style.height = `${to}px`;
+    }
     if (Math.abs(to - snapshot.from) < MIN_HEIGHT_DELTA_PX) return;
     /* Defer animation writes to one shared microtask after all sibling `componentDidUpdate`
        height reads complete, collapsing interleaved read-write-read layout thrash to one pass. */
@@ -492,7 +511,14 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     if (entry.node.isConnected === false || motionTier('list') === 'off' || isHeroHeightSuppressed()) {
       return;
     }
-    this.animate(entry.node, entry.from, entry.to);
+    // A cancelled preview can restore a deep scroll between commit and playback.
+    // Do not immediately clamp it by pinning a viewport shorter than that offset.
+    const from =
+      this.props.track === 'rows' && entry.to > entry.from
+        ? Math.max(entry.from, requiredScrollFloor(entry.node, undefined, true))
+        : entry.from;
+    if (entry.to > entry.from && entry.to - from < MIN_HEIGHT_DELTA_PX) return;
+    this.animate(entry.node, from, entry.to);
   }
 
   private acquireScroller(node: HTMLElement) {
@@ -538,7 +564,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
       this.releaseScroller();
       node.removeAttribute('data-layout-owned');
       node.style.clipPath = '';
-      if (this.props.track) node.style.height = '';
+      this.restHeight(node);
       run.cancel();
     };
     run.finished.then(release, release);
@@ -555,6 +581,14 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     this.stop();
   }
 
+  // Flex wrapping can happen between commits. Keep the observed edge at its last size
+  // until ResizeObserver has read the next one, including the first frame after a click.
+  private restHeight(node: HTMLElement) {
+    if (this.props.track)
+      node.style.height =
+        this.props.track === 'rows' && this.settled !== null && motionTier('list') !== 'off' ? `${this.settled}px` : '';
+  }
+
   private stop() {
     this.pendingAnimation = null;
     const run = this.run;
@@ -565,14 +599,20 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     if (this.node) {
       this.node.removeAttribute('data-layout-owned');
       this.node.style.clipPath = '';
-      if (this.props.track) this.node.style.height = '';
+      this.restHeight(this.node);
     }
   }
 
   render() {
     return (
       <div ref={this.setNode} className={this.props.className}>
-        {this.props.track ? <div ref={this.setInner}>{this.props.children}</div> : this.props.children}
+        {this.props.track ? (
+          <div ref={this.setInner} className={this.props.track === 'rows' ? 'flow-root' : undefined}>
+            {this.props.children}
+          </div>
+        ) : (
+          this.props.children
+        )}
       </div>
     );
   }

@@ -38,25 +38,26 @@
  *
  * ## What does not move to the server
  *
- * `featuredImage` stays a client read: `getFeatured` puts the user's Derpibooru API key in the
- * URL, and a shared server cache would leak it. The token-gated screens (favourites, history,
- * tasks, messages, block-groups) keep their token in `localStorage`, which the server cannot
- * read — moving auth into a cookie is a security decision, not a performance one. /search keys
+ * The token-gated screens (favourites, history, tasks, messages, block-groups) keep their token
+ * in `localStorage`, which the server cannot read. Moving auth into a cookie is a security
+ * decision, not a performance one. /search keys
  * on searchParams, so its reads stay client-side too. Everything else follows the `.server.ts`
  * pattern: the server awaits the first read and hands it down as `initial`, and the island seeds
  * it via `resource.seed()`.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useId, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import * as derpi from '@/lib/api/derpi';
 import * as picpony from '@/lib/api/picpony';
 import * as favorites from '@/lib/api/favorites';
 import * as messaging from '@/lib/api/messages';
 import * as semantic from '@/lib/api/semantic';
+import { recheckGlossaryMiss } from '@/lib/tagTranslations';
 import * as gallery from '@/lib/api/gallery';
 import * as translate from '@/lib/api/translate';
 import { getBrowsingSettings, readHiddenTags } from '@/lib/api/client';
 import { isWithheldBy } from '@/lib/imageFilters';
+import { clearImageSequence } from '@/lib/imageSequence';
 import { featuredKey, homeFeedKey } from '@/lib/feedKeys';
 import { ApiError } from '@/lib/api/errors';
 import { defineResource } from '@/lib/resource';
@@ -83,6 +84,7 @@ import type {
   UserUploadsResponse,
 } from '@/lib/types/user';
 import { hiddenFromVisitors, uploaderTerm } from '@/lib/profiles';
+import { derpiCredential, type DerpiCredential } from '@/lib/derpiCredential';
 import type { EquippedBadge, HeldBadge } from '@/lib/userBadges';
 import type { TeamMember } from '@/lib/types/site';
 import * as historyApi from '@/lib/api/history';
@@ -95,7 +97,8 @@ import { COOKIE_KEYS, LS_KEYS } from '@/lib/constants';
 import { readUserInfo } from '@/lib/hooks';
 import type { FaveOwner } from '@/lib/favorites';
 import { currentBlockFilters, currentPublicBlacklist, withBlockFiltersFingerprint } from '@/lib/blockFilters';
-import { DEFAULT_BROWSING_FINGERPRINT, UNMIRRORABLE_FINGERPRINT } from '@/lib/searchQuery';
+import { DEFAULT_BROWSING_FINGERPRINT, parseBrowsingFingerprint, UNMIRRORABLE_FINGERPRINT } from '@/lib/searchQuery';
+import { ensureRoutePolicy } from '@/lib/route';
 import { adoptCloudSettings, type SettingsSyncBridge } from '@/lib/settingsSync';
 import * as shop from '@/lib/api/shop';
 import * as statsApi from '@/lib/api/stats';
@@ -229,8 +232,8 @@ export type SessionResult = { kind: 'ok'; user: picpony.MeUser; checkedAt: numbe
  * The signed-in user, as the server currently has them.
  *
  * A discriminated result rather than a throw, because "this token is dead" is an *answer* and
- * wants caching like one — a rejected promise would be retried on every navigation. Five minutes:
- * nothing here changes without the user's own action.
+ * wants caching like one — a rejected promise would be retried on every navigation. The shell
+ * also refreshes this on visible account screens to notice a binding changed elsewhere.
  *
  * Every answer carries the account's synced settings, and this is where they arrive — at sign-in,
  * on each load and on each return to the tab — so the cloud sync (`lib/settingsSync.ts`) adopts
@@ -459,18 +462,6 @@ export const semanticQuery = /* @__PURE__ */ defineResource<
   fetch: ({ text, timeoutMs }, signal) => semantic.parseSemanticQuery(text, { signal, timeoutMs }),
 });
 
-/** /search's quick tags, by category. Changed only by an administrator. */
-export const quickTags = /* @__PURE__ */ defineResource<
-  Record<string, never>,
-  Record<semantic.QuickTagGroup, semantic.QuickTag[]>
->({
-  name: 'quick-tags',
-  key: () => 'all',
-  ttl: 30 * MINUTES,
-  maxEntries: 1,
-  fetch: (_, signal) => semantic.getQuickTags(signal),
-});
-
 /**
  * Suggestions for the term being typed, keyed on the term exactly as sent. Many small entries:
  * typing and deleting walks back over keys it has already read, and those answers are instant.
@@ -489,34 +480,23 @@ export const tagEntry = /* @__PURE__ */ defineResource<{ tag: string }, semantic
   key: ({ tag }) => tag,
   ttl: 10 * MINUTES,
   maxEntries: 24,
-  fetch: ({ tag }, signal) => semantic.lookupTag(tag, signal),
+  fetch: async ({ tag }, signal) => {
+    const entry = await semantic.lookupTag(tag, signal);
+    if (entry?.cn && !signal.aborted) recheckGlossaryMiss(tag);
+    return entry;
+  },
 });
 
-/**
- * 近日推荐.
- *
- * Ten minutes: the featured picture is chosen upstream once a day, so this TTL is about not
- * looking silly rather than about being right. Keyed on whether a key was sent, since the answer
- * differs for a signed-in Derpibooru account. The *keyed* read stays client-side: `getFeatured`
- * puts the user's API key in the URL, and a shared server cache would leak it. The anonymous one
- * is also read by the server (`readFeatured` in lib/feed.server.ts) and seeded, so the banner —
- * the phone's LCP — is in the first byte. A failure stays a failure (the banner shows its failure
- * state and the next refresh retries) rather than a `null` cached for ten minutes.
- *
- * `contentFilter` is an argument so the key can be computed on the server, which renders with
- * the filter from the fingerprint cookie; callers that omit it get the device's own.
- */
-export const featuredImage = /* @__PURE__ */ defineResource<
-  { apiKey?: string; contentFilter?: string },
-  PonyImage | null
->({
+/** 近日推荐 is anonymous. Match the SSR filter snapshot; prefetches default to the current device. */
+export const featuredImage = /* @__PURE__ */ defineResource<{ contentFilter?: string }, PonyImage | null>({
   name: 'featured',
   lane: 'derpi',
   /* The upstream image filter changes in developer mode, including for the featured read. */
-  key: ({ apiKey, contentFilter }) => featuredKey(apiKey, contentFilter ?? getBrowsingSettings().contentFilter),
+  key: ({ contentFilter }) => featuredKey(contentFilter ?? getBrowsingSettings().contentFilter),
   ttl: 10 * MINUTES,
   maxEntries: 2,
-  fetch: async ({ apiKey }, signal) => (await derpi.getFeatured(apiKey, signal))?.image ?? null,
+  fetch: async ({ contentFilter }, signal) =>
+    (await derpi.getFeatured(signal, contentFilter ?? getBrowsingSettings().contentFilter))?.image ?? null,
 });
 
 /** A page of 本站讨论, ready for the grid. */
@@ -808,36 +788,95 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** Retained grids and open detail sequences change together, without using the bearer as a list key. */
+export function useDerpiListKey(name: string, credential: DerpiCredential | null, fp: string): string {
+  const instance = useId();
+  const token = credential?.token;
+  const [session, setSession] = useState({ token, index: 0 });
+  if (token !== session.token) setSession({ token, index: session.index + 1 });
+  const key = credential ? `${name}:${instance}:${session.index}:${credential.revision}:${fp}` : `${name}:${fp}`;
+  useLayoutEffect(() => {
+    if (token) return () => clearImageSequence(key);
+  }, [key, token]);
+  return key;
+}
+
+/** A queued read or an import confirmation can outlive the login or the binding it started with. */
+export function isCurrentDerpiCredential(credential: DerpiCredential): boolean {
+  const current = derpiCredential(readUserInfo());
+  return current !== null && current.token === credential.token && current.revision === credential.revision;
+}
+
+async function privateDerpiRead<T>(credential: DerpiCredential, read: () => Promise<T>): Promise<T> {
+  if (!isCurrentDerpiCredential(credential)) throw new ApiError('invalid');
+  try {
+    const result = await read();
+    if (!isCurrentDerpiCredential(credential)) throw new ApiError('invalid');
+    return result;
+  } catch (error) {
+    // Refresh only the session when another device has changed the account. Never replay the operation.
+    if (picpony.isRefusal(error, 'CREDENTIAL_CONFLICT') && isCurrentDerpiCredential(credential)) {
+      sessionUser.expire({ token: credential.token });
+    }
+    throw error;
+  }
+}
+
 /**
- * A profile's uploads: its bound Derpibooru account's pictures, searched inside the viewer's
- * exclusions and the public blacklist. The profile comes from `userProfile` (usually already
- * cached or seeded — a different lane, see the module note), and two answers are not lists at all:
- * `binding: 'unbound'` (no account bound) and `binding: 'hidden'` (the owner hides the tab and the
- * viewer is not the owner) — the screen shows each as its own empty state. The token is in the key
- * because the owner sees what visitors do not; `fp` carries the exclusions (it falls back to
- * reading the fingerprint for callers that do not pass it yet).
+ * Public uploads always use the verified uploader ID. A key-only account can read
+ * its own uploads inside its session. Private rows are never written to the public
+ * profile, used as proof of identity, or prefetched by profile links.
  */
 export const userUploads = /* @__PURE__ */ defineResource<
-  { id: string; page: number; perPage: number; token: string | null; fp?: string },
+  {
+    id: string;
+    page: number;
+    perPage: number;
+    token: string | null;
+    fp?: string;
+    ownerRevision?: number;
+    uploader?: number | null;
+  },
   UserUploadsResponse
 >({
   name: 'user-uploads',
   lane: 'derpi',
-  key: ({ id, page, perPage, token, fp }) =>
-    `${id}:${page}/${perPage}:${token ?? 'anon'}:${fp ?? browsingFingerprint()}`,
+  key: ({ id, page, perPage, token, fp, ownerRevision, uploader }) =>
+    JSON.stringify([id, page, perPage, token, fp ?? browsingFingerprint(), ownerRevision, uploader ?? null]),
   ttl: 2 * MINUTES,
   maxEntries: 12,
-  fetch: async ({ id, page, perPage, token }, signal) => {
+  fetch: async ({ id, page, perPage, token, fp, ownerRevision }, signal) => {
     const profile = userProfile.peek({ id }).data ?? (await untilAborted(userProfile.read({ id }), signal));
     if (!profile) throw new ApiError('invalid');
-    const viewer = token && readUserInfo()?.token === token ? Number(readUserInfo()?.id) : NaN;
-    const own = Number.isFinite(viewer) && viewer === Number(profile.id);
+    const viewer = readUserInfo();
+    const own = !!token && viewer?.token === token && viewer.id === profile.id && String(profile.id) === id;
     if (!own && hiddenFromVisitors(profile, 'uploads')) {
       return { uploads: [], totalPages: 1, total: 0, binding: 'hidden' };
     }
-    const term = uploaderTerm(profile);
-    if (!term) return { uploads: [], totalPages: 1, total: 0, binding: 'unbound' };
-    const result = await derpi.searchDerpiImages(term, page, perPage, signal);
+    let result: ApiResponse;
+    if (ownerRevision !== undefined) {
+      const credential = own && viewer.upstream_credential_status === 'key_verified' ? derpiCredential(viewer) : null;
+      if (!credential || credential.revision !== ownerRevision) throw new ApiError('invalid');
+      const settings = parseBrowsingFingerprint(fp ?? browsingFingerprint());
+      // Everything returns unfiltered pages. Hide rows locally but keep the upstream total for pagination.
+      await untilAborted(ensureRoutePolicy(), signal);
+      const pageData = await privateDerpiRead(credential, () =>
+        derpi.getDerpiUploads(credential, page, perPage, signal),
+      );
+      const filters = currentBlockFilters();
+      result = {
+        total: pageData.total,
+        images: pageData.images.filter((image) => !isWithheldBy(image.tags, settings, filters)),
+      };
+    } else {
+      const term = uploaderTerm(
+        own && viewer.upstream_credential_status !== undefined
+          ? { ...profile, upstream_identity: viewer.upstream_identity ?? null }
+          : profile,
+      );
+      if (!term) return { uploads: [], totalPages: 1, total: 0, binding: 'unbound' };
+      result = await derpi.searchDerpiImages(term, page, perPage, signal, fp?.split('|')[0]);
+    }
     return {
       uploads: result.images,
       total: result.total,
@@ -966,19 +1005,17 @@ export const favePictures = /* @__PURE__ */ defineResource<
   }),
 });
 
-/**
- * The account's Derpibooru favourites, a page at a time (`my:faves`, which needs the account's
- * own API key — in the key, and in memory only, like every token-keyed resource). Read through the
- * Everything filter; the screen applies the device's settings and says what it withheld (C11).
- */
-export const derpiFaves = /* @__PURE__ */ defineResource<{ apiKey: string; page: number }, favorites.DerpiFavesPage>({
+/** Everything pages are scoped to the login and credential. The pane applies live device and site exclusions. */
+export const derpiFaves = /* @__PURE__ */ defineResource<DerpiCredential & { page: number }, favorites.DerpiFavesPage>({
   name: 'derpi-faves',
   lane: 'derpi',
-  key: ({ apiKey, page }) => `${apiKey}
-${page}`,
+  key: ({ token, revision, page }) => JSON.stringify([token, revision, page]),
   ttl: 2 * MINUTES,
   maxEntries: 8,
-  fetch: ({ apiKey, page }, signal) => favorites.getDerpiFaves(apiKey, page, favorites.LOOKUP_LIMIT, signal),
+  fetch: async (args, signal) => {
+    await untilAborted(ensureRoutePolicy(), signal);
+    return privateDerpiRead(args, () => favorites.getDerpiFaves(args, args.page, favorites.LOOKUP_LIMIT, signal));
+  },
 });
 
 /**
@@ -1071,17 +1108,26 @@ export const tagGroups = /* @__PURE__ */ defineResource<{ token: string }, tagGr
   fetch: ({ token }, signal) => tagGroupApi.getTagGroups(token, signal),
 });
 
-/**
- * The Derpibooru filters an API key's own account made — what 从 Derpibooru 导入 offers. Keyed by
- * the key, which only ever lives in memory here; read when the dialog opens.
- */
-export const derpiFilters = /* @__PURE__ */ defineResource<{ apiKey: string }, blockGroupApi.DerpiFilterSummary[]>({
+/** The owner’s filter picker loads on open; only an explicit import reads the selected filter. */
+export const derpiFilters = /* @__PURE__ */ defineResource<DerpiCredential, blockGroupApi.DerpiFilterSummary[]>({
   name: 'derpi-filters',
   lane: 'derpi',
-  key: ({ apiKey }) => apiKey,
+  key: ({ token, revision }) => JSON.stringify([token, revision]),
   ttl: 1 * MINUTES,
   maxEntries: 2,
-  fetch: ({ apiKey }, signal) => blockGroupApi.getDerpiUserFilters(apiKey, signal),
+  fetch: (args, signal) => privateDerpiRead(args, () => blockGroupApi.getDerpiUserFilters(args, signal)),
+});
+
+export const derpiFilterTags = /* @__PURE__ */ defineResource<
+  DerpiCredential & { id: number },
+  blockGroupApi.ImportedFilter
+>({
+  name: 'derpi-filter-tags',
+  lane: 'derpi',
+  key: ({ token, revision, id }) => JSON.stringify([token, revision, id]),
+  ttl: 0,
+  maxEntries: 2,
+  fetch: (args, signal) => privateDerpiRead(args, () => blockGroupApi.getDerpiFilterTags(args, args.id, signal)),
 });
 
 export const teamMembers = /* @__PURE__ */ defineResource<Record<string, never>, TeamMember[]>({

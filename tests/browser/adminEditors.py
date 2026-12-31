@@ -62,7 +62,7 @@ def exercise(browser, base, upstream, width, motion):
 
     def route(r):
         url = urlparse(r.request.url)
-        if url.path == "/api/v1/dictionary/tags":
+        if url.path == "/api/v1/editor/dictionary/tags":
             page = int(parse_qs(url.query).get("page", [1])[0])
             start = (page - 1) * 100
             return GalleryFixtures.json(r, dict(tags=tags[start:start + 100], total_matches=len(tags)))

@@ -18,7 +18,7 @@ import { derpiTagSearch } from './resources';
 import type { DerpiTagRow } from './model';
 
 /**
- * 搜原站标签: a search of Derpibooru's tags, each result a row with one control — 导入, which
+ * 搜索 Derpibooru 标签: a search of Derpibooru's tags, each result a row with one control — 导入, which
  * opens 添加新标签 on it. The rows are not controls themselves, so they take no state layer
  * (R9-037), and the dialog's own body scrolls them: no second scroller inside it. They sit one
  * container step above the dialog (`highest` on its `high`), as every list in a dialog does — on
@@ -39,7 +39,7 @@ export default function DerpiSearchDialog({
   const rows = read.data ?? [];
 
   return (
-    <Modal isOpen={open} onClose={onClose} title="搜索原站标签" maxWidth="lg">
+    <Modal isOpen={open} onClose={onClose} title="搜索 Derpibooru 标签" maxWidth="lg">
       <div className="space-y-4">
         <form
           role="search"
@@ -53,7 +53,7 @@ export default function DerpiSearchDialog({
           }}
         >
           <SearchInput
-            aria-label="搜索原站标签"
+            aria-label="搜索 Derpibooru 标签"
             placeholder="输入英文标签名…"
             autoComplete="off"
             autoCapitalize="none"
@@ -69,20 +69,25 @@ export default function DerpiSearchDialog({
         </form>
         <FollowHeight watch={`${query}:${read.data ? rows.length : read.error ? 'err' : 'loading'}`}>
           {!query ? (
-            <EmptyState size="inline" title="输入标签名后搜索原站标签" />
+            <EmptyState size="inline" title="输入标签名后搜索 Derpibooru 标签" />
           ) : read.data === undefined && read.error ? (
             <ErrorRetry
               size="inline"
-              title="原站标签搜索失败"
+              title="Derpibooru 标签搜索失败"
               message={apiErrorMessage(read.error)}
               onRetry={isRetryable(read.error) ? read.refresh : undefined}
             />
           ) : read.data === undefined ? (
-            <PageLoadingIndicator size="inline" indicatorSize="md" label="正在搜索原站标签…" className="min-h-36" />
+            <PageLoadingIndicator
+              size="inline"
+              indicatorSize="md"
+              label="正在搜索 Derpibooru 标签…"
+              className="min-h-36"
+            />
           ) : rows.length === 0 ? (
-            <EmptyState size="inline" title="原站没有匹配的标签" />
+            <EmptyState size="inline" title="Derpibooru 没有匹配的标签" />
           ) : (
-            <ul aria-label="原站标签">
+            <ul aria-label="Derpibooru 标签">
               {rows.map((tag) => (
                 <li
                   key={tag.name}

@@ -100,6 +100,8 @@ Do not animate panel height. Cap a primed press at the resting group height, inc
 
 In the main scroller `data-tab-sizing` takes the departing pane out of flow at playback. On reversal from a deeper remembered offset, keep both boxes until the original offset and the vertical compensation are restored together. Bounded windows and panels with following controls keep both boxes throughout.
 
+On wide strips the horizontal mask must still cover the taller pane while it leaves. When both panes share an offset, extend the mask with bottom padding and an equal negative margin. Keep the footer and scroll floor at the destination, and restore the box before measuring the settled floor.
+
 Use `TabPanes following` for shared controls that belong below bounded panes of different heights, as on `/stats`. The controls translate between the panes' natural bottom edges on the shared tab clock; do not stretch the cards or animate height. A press holds the old position until playback starts. Standard motion retargets from the painted position on interruption, reduced motion changes position during a fade, and off cuts. Apply the scroll floor after the controls rather than between the controls and the selected pane. `TabPanes following` does not introduce a `data-tab-window` boundary; panes keep the surrounding window (`columnWindow` on wide screens, or the scroller) while the following controls extend their surface backdrop across that horizontal margin for the run.
 
 Shared-chrome screens retain `holdFloor` while needed to keep the current offset reachable. Release it when scrolling no longer needs it. Other screens clamp against the settled height; see [tab offsets](scrolling.md#tab-offsets).
@@ -109,6 +111,8 @@ Clip the run vertically with `overflow-y: clip`, leaving horizontal movement to 
 `SiteFooter` stays in flow after the route plane, including during a cold load. A placeholder owns its own page end. No response, hydration gate or tab settlement controls footer visibility. Never clone the footer, fade it or attach it to a moving pane.
 
 `pageEndMotion.ts` follows the visible edge immediately. Use the `layout` spring in the owning category (`tabs` or `page`) for standard motion. Start and end at the viewport edge for out-of-view positions. A new destination interrupts from the painted position; loading more content below the fold must not replay the exit. Equal positions, reduced motion and off require no travel. The route snapshot window and its contents counter-translate on the same clock, so old content cannot paint across the edge. The image overlay remains a full-window exit.
+
+Read the plane’s layout size the same way at commit and in the resize observer. At fractional device scales, mixing viewport rectangles and observer sizes can misidentify a subpixel difference as a viewport resize and cancel the footer at its first frame.
 
 `pageLoadingHold.ts` and scroll restoration share the pending markers `data-page-loading` and `data-route-fallback`. Ignore concealed panes and a destination that is only primed. Avoid page-wide `:has()` selectors.
 
@@ -175,7 +179,7 @@ Reloaded orphan ladders collapse to their original list. A cold detail without a
 
 `PicLightbox` owns the same entrance for image detail, embedded pictures and folder slideshows.
 
-- A confirmed single-image open starts the selected original with a high-priority image preload (or the verified two-lane transfer instead) in parallel with the lazy viewer. Match the viewer URL and [original request mode](request-lines.md#original-image-connection) so the browser can reuse it. Do not request originals on hover, for visible translations, for videos or for slideshows. A parallel open renders the loading indicator instead of the native image until its file is ready, and shares that transfer with Save in either order. When both the split read and its one verified fallback fail, show the error rather than issuing a third request.
+- Only a confirmed single-image open starts the [original request](request-lines.md#original-image-connection) alongside the lazy viewer. Do not request an original on hover, for visible translations, for videos or for slideshows. A parallel open shows the [streaming preview](scrolling.md#image-delivery-and-ssr) until the shared file is ready. Show an error on terminal failure without starting a separate image request.
 - The complete viewer rises from below the viewport on SlowSpatial and fades in on SlowEffects. A media-stage edge skirt covers spatial overshoot.
 - The complete `data-app-root`, including the app bar, drawer and current detail, recedes to 92% around the viewport centre. Scale uses SlowSpatial. Corners start at zero and gradually reach the existing 28 dp surface shape, using the monotone effects curve over the full depth clock so they do not round ahead of the retreat. Both return on DefaultEffects.
 - Shell opacity eases from 100% to 80% on SlowEffects during arrival and returns to 100% on DefaultEffects during close. `body[data-lightbox-backdrop]` holds `media-stage` behind the receding shell through exit so light mode never flashes pale margins. Reduced and off tiers retain `opacity: 1` without shell scaling.

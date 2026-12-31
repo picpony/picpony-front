@@ -1436,6 +1436,11 @@ def detail_slideshow(page, label):
 
     def select_size(current, target):
         tab.goto(BASE + '/settings', wait_until='networkidle')
+        quality = tab.get_by_role('button', name='图片与视频画质', exact=True)
+        expect(quality).to_have_attribute('aria-expanded', 'false')
+        expect(tab.get_by_role('combobox', name='幻灯片图片大小')).to_have_count(0)
+        quality.click()
+        expect(quality).to_have_attribute('aria-expanded', 'true')
         tab.get_by_role('combobox', name='幻灯片图片大小').click()
         choices = tab.get_by_role('listbox', name='幻灯片图片大小')
         expect(choices.get_by_role('option')).to_have_count(2)
@@ -3075,6 +3080,29 @@ def opening_back_resume_and_retarget(page, label):
     finally:
         tab.close()
 
+
+def opening_back_resume_then_other(page, label):
+    """A -> Back -> resume A -> tap B mid-flight must leave only one detail to close."""
+    tab, before, tab_errors = _open_spa_profile_tab(page)
+    try:
+        _card_link(tab, 3000).evaluate('n => n.click()')
+        # Let the flyer move far enough to reverse, without waiting for the deferred route push.
+        tab.wait_for_function("""() => document.documentElement.dataset.imageHeroState === 'opening.flight'
+          && document.querySelector('.image-hero-flyer')?.getAnimations()[0]?.currentTime >= 60""")
+        tab.evaluate('history.back()')
+        tab.wait_for_function("() => document.documentElement.dataset.imageHeroState === 'reversing'")
+        _card_link(tab, 3000).evaluate('n => n.click()')
+        state(tab, 'opening.flight')
+        # Another card during the resumed flight is a stray second tap, not a retarget.
+        _card_link(tab, 3001).evaluate('n => n.click()')
+        wait_detail(tab, 3000, timeout=6000)
+        tab.evaluate('history.back()')
+        after = _assert_spa_gallery_restored(tab, before, 3000, tab_errors)
+        return {'index': after['index'], 'sameKey': after['key'] == before['key']}
+    finally:
+        tab.close()
+
+
 def opening_native_wheel(page, cdp, fixtures, label, close_after_handoff=False):
     """One native wheel stream starts on the Stage and outlives its visual handoff."""
     fixtures.hold_details = False
@@ -3271,7 +3299,8 @@ def run(browser, name, width, only=None):
                       ('opening-double-back-reversing', lambda label: opening_double_back_reversing(page,label)),
                       ('opening-back-routed-and-handoff', lambda label: opening_back_routed_and_handoff(page,label)),
                       ('opening-back-parallel-collapse', lambda label: opening_back_parallel_collapse(page,label)),
-                      ('opening-back-resume-and-retarget', lambda label: opening_back_resume_and_retarget(page,label))]
+                      ('opening-back-resume-and-retarget', lambda label: opening_back_resume_and_retarget(page,label)),
+                      ('opening-back-resume-then-other', lambda label: opening_back_resume_then_other(page,label))]
         if only:
             cases = [(case,work) for case,work in cases if case in only]
         if REQUESTED_CASES:

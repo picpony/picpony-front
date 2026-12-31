@@ -1,14 +1,14 @@
 import { validMediaBytes, type MediaTraffic, type MediaTrafficPatch } from '@/lib/mediaControl';
-import { DEFAULT_TAIWAN_ORIGIN, TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
+import { DEFAULT_REMOTE_RELAY_ORIGIN, REMOTE_RELAY_ORIGIN } from '@/lib/mediaRoute';
 
 export const TRAFFIC_PATH = '/_picpony/traffic';
 
 // Only the production origin may receive the credential provisioned on the web host.
 // Alternative origins require their own explicitly supplied runtime secret.
 function managementToken() {
-  if (!TAIWAN_MEDIA_ORIGIN) return null;
-  let value = process.env.PICPONY_TAIWAN_MEDIA_TOKEN;
-  if (!value && TAIWAN_MEDIA_ORIGIN === DEFAULT_TAIWAN_ORIGIN) {
+  if (!REMOTE_RELAY_ORIGIN) return null;
+  let value = process.env.PICPONY_MEDIA_RELAY_TOKEN;
+  if (!value && REMOTE_RELAY_ORIGIN === DEFAULT_REMOTE_RELAY_ORIGIN) {
     try {
       const fs = process.getBuiltinModule('node:fs');
       value = fs?.readFileSync('/etc/picpony-front/taiwan-media.token', 'utf8').trim();
@@ -19,16 +19,16 @@ function managementToken() {
   return value && /^[a-f0-9]{64}$/.test(value) ? value : null;
 }
 
-export function taiwanConfigured() {
+export function hasRemoteRelayToken() {
   return managementToken() !== null;
 }
 
 /** Admin-only, bounded hop to the same fixed HTTPS endpoint as the media. */
-export async function taiwanTraffic(patch?: MediaTrafficPatch): Promise<MediaTraffic | null> {
+export async function remoteRelayTraffic(patch?: MediaTrafficPatch): Promise<MediaTraffic | null> {
   const token = managementToken();
   if (!token) return null;
   try {
-    const response = await fetch(TAIWAN_MEDIA_ORIGIN + TRAFFIC_PATH, {
+    const response = await fetch(REMOTE_RELAY_ORIGIN + TRAFFIC_PATH, {
       method: patch ? 'PUT' : 'GET',
       headers: {
         Authorization: `Bearer ${token}`,

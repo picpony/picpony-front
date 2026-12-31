@@ -47,6 +47,7 @@ CAPTURE_START = """(ms) => {
         pseudo: (e && e.pseudoElement) || '',
         cls: el ? String(el.getAttribute('class') || '') : '',
         tag: el ? el.tagName : '',
+        modal: Boolean(el?.matches('[data-modal-overlay] > *')),
         homeGlyph: Boolean(el?.closest('.home-tab-glyph')),
         featured: Boolean(el?.matches('.m3-collapse') && el.querySelector('[data-sidebar-banner]')),
         id: el ? el.id : '',
@@ -295,10 +296,15 @@ def check_page_end(page, base, tier, check):
         const paint = getComputedStyle(footer);
         const row = s.querySelector('[data-tab-pane=notification][data-tab-pane-active]');
         const rect = footer.getBoundingClientRect(), view = s.getBoundingClientRect();
+        const leaving = s.querySelector('[data-tab-sizing] > [data-tab-pane-leaving]');
+        const panel = leaving?.parentElement;
+        const masked = panel?.style.maskImage || panel?.style.webkitMaskImage;
+        const maskCut = masked ? Math.min(rect.top, view.bottom, leaving.getBoundingClientRect().bottom)
+          - panel.getBoundingClientRect().bottom : 0;
         const snapshot = document.querySelector('[data-route-crossfade-layer] > *');
         // In scroll coordinates, so a real wheel tick does not count as a layout jump.
         const edge = Math.round(Math.min(view.height, rect.top - view.top + s.scrollTop));
-        frames.push({height: s.scrollHeight, scroll: s.scrollTop, active: !!row, edge,
+        frames.push({height: s.scrollHeight, scroll: s.scrollTop, active: !!row, edge, maskCut,
           moving: !!s.querySelector('[data-tab-pane-leaving]'), visible: rect.top < view.bottom - 1,
           pending: !!row?.querySelector('[data-page-loading]'), shown: paint.visibility === 'visible',
           solid: paint.opacity === '1' && getComputedStyle(footer.parentElement).opacity === '1',
@@ -356,6 +362,10 @@ def check_page_end(page, base, tier, check):
     page.wait_for_function('window.endProbe.at(-1).scroll === 0')
 
     # Visit both warm directions. The footer must start with the strip, not when it lands.
+    # Reproduce the subpixel DOMRect / layout discrepancy of a fractional phone scale
+    # without relying on an engine-specific device scale flag.
+    plane = main.locator('[data-page-plane]')
+    plane.evaluate("el => el.style.transform = 'scaleX(0.99999)'")
     for label, sign in [('公告', 1), ('系统', -1)]:
         mark = page.evaluate('window.endProbe.length - 1')
         page.get_by_role('tab', name=label, exact=True).tap()
@@ -367,6 +377,7 @@ def check_page_end(page, base, tier, check):
         check(tier, f'{label} footer travels with the strip without jumping or doubling back',
               sign * (y[-1] - y[0]) > 10 and all(sign * (b - a) >= -1 for a, b in zip(y, y[1:]))
               and (len(between) >= 2 if tier.startswith('standard/') else not between), y)
+    plane.evaluate("el => el.style.transform = ''")
 
     main.locator('footer a[href="/policy"]').click()
     page.wait_for_url(base + '/policy')
@@ -392,6 +403,8 @@ def check_page_end(page, base, tier, check):
             page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
             run = page.evaluate('i => window.endProbe.slice(i)', mark)
             edges = [f['edge'] for f in run]
+            cut = max(f['maskCut'] for f in run)
+            check(tier, 'the horizontal fade covers all departing rows above the footer', cut <= 1, cut)
             check(tier, 'desktop footer follows both visible tab heights',
                   all(f['visible'] for f in run) and sign * (edges[-1] - edges[0]) > 10
                   and len(set(edges)) >= 4
@@ -563,6 +576,33 @@ def main():
             loops = gallery_loading_loops(page, motion)
             check(tier, 'covered gallery pauses loading loops', set(loops) == {'paused'}, loops)
             check_detail_theme_reveal('image detail overlay')
+            for label, surface in [('收藏到…', page.get_by_role('dialog', name='收藏到…')),
+                                   ('播放幻灯片', page.locator('.pic-lightbox'))]:
+                button = page.locator(f'[data-image-detail-actions] button[aria-label="{label}"]')
+                button.evaluate("""button => {
+                  const stack = button.querySelector('svg > g');
+                  const edge = stack.firstElementChild;
+                  const rest = edge.getAttribute('d');
+                  const fill = button.querySelector('clipPath circle');
+                  const sample = window.__stack = {leaned: false, filled: false, reset: true};
+                  const observer = new MutationObserver(() => {
+                    const pose = stack.transform.baseVal[0]?.matrix;
+                    sample.leaned ||= pose?.e < 0 && pose.f === -pose.e && edge.getAttribute('d') !== rest;
+                    sample.filled ||= fill.r.baseVal.value > 0;
+                    sample.reset = !pose && edge.getAttribute('d') === rest && !fill.r.baseVal.value;
+                  });
+                  observer.observe(button.querySelector('svg'), {subtree: true, attributeFilter: ['transform', 'd', 'r']});
+                  window.__stopStack = () => observer.disconnect();
+                }""")
+                button.click()
+                surface.wait_for()
+                if motion == 'standard':
+                    page.wait_for_function('window.__stack.filled && window.__stack.reset', timeout=3000)
+                page.keyboard.press('Escape')
+                surface.wait_for(state='hidden')
+                pose = page.evaluate('() => { window.__stopStack(); return window.__stack; }')
+                check(tier, f'{label} leans down-left, fills and returns to its outline',
+                      pose == {'leaned': motion == 'standard', 'filled': motion == 'standard', 'reset': True}, pose)
             if tier == 'standard/default':
                 # A direct /pic visit has no sequence. Press the actual gallery star, then
                 # step away and back without remounting the action bar.
@@ -672,7 +712,8 @@ def main():
                 check(tier, 'modal never scales past 1', max((s[1] for s in samples), default=1) <= 1.0005)
             else:
                 items = capture(page, lambda: report.click(), 700)
-            got = durations(items, lambda a: a['type'] == 'Animation' and 'ripple' not in a['cls'])
+            # A settings toast can leave while the report dialog is moving. Measure its panel and scrim only.
+            got = durations(items, lambda a: a['type'] == 'Animation' and a['modal'])
             check(
                 tier,
                 'modal enters on surfaceArrival (DefaultEffects + DefaultSpatial)',
@@ -681,7 +722,7 @@ def main():
             )
             page.wait_for_timeout(700)
             items = capture(page, lambda: page.keyboard.press('Escape'), 700)
-            got = durations(items, lambda a: a['type'] == 'Animation' and 'ripple' not in a['cls'])
+            got = durations(items, lambda a: a['type'] == 'Animation' and a['modal'])
             check(tier, 'modal exits on DefaultEffects', got == ([de] if scale else []), got)
             page.wait_for_timeout(500)
 

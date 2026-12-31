@@ -7,6 +7,16 @@ import * as api from '@/lib/api/adminSiteTools';
 import { defineAdminQuery } from '../queries';
 import { useShownListKey } from '../paging';
 
+/** One dashboard resource per aggregation window; the configuration revision is shared. */
+export const schedulerQueries = Object.fromEntries(
+  [5, 60, 1440, 10080, 43200].map(
+    (minutes) =>
+      [
+        String(minutes),
+        defineAdminQuery('scheduler-' + minutes, (token, signal) => api.readScheduler(token, signal, minutes)),
+      ] as const,
+  ),
+);
 /** 全站线路: the stored API line (`GET /admin/api-route-policy`). */
 export const routesQuery = defineAdminQuery('site-routes', api.readSiteRoutes);
 /** 智能搜索: the stored mode and cloud model (`GET /admin/semantic-search`, `/admin/semantic-cloud`). */
@@ -19,6 +29,7 @@ export const quotaQuery = defineAdminQuery('ai-quota', api.readAiQuota);
 export const assistantQuery = defineAdminQuery('ai-assistant', api.readAssistantConfig);
 /** 彩彩 AI 图片对象存储配置（Cloudflare R2, `GET /admin/assistant/storage-config`）。 */
 export const assistantStorageQuery = defineAdminQuery('ai-storage', api.readAssistantStorageConfig);
+export const lensQuery = defineAdminQuery('lens', api.readLens);
 export const textTranslationQuery = defineAdminQuery('text-translation', api.readTextTranslation);
 
 function paged<A, T>(name: string, fetcher: (token: string, args: A, signal?: AbortSignal) => Promise<T>) {

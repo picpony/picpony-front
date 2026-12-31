@@ -65,9 +65,11 @@ const WHOLE_PANE_SAMPLER = `async (tabLabel) => {
   const shown = panes.find((p) => p.hasAttribute('data-tab-pane-active'));
   const tracked = new Map([[shown, onScreen(shown)]]);
   const history = [];
-  const read = () => {
+  // WAAPI positions belong to the frame timestamp. Time spent discovering incoming
+  // nodes or reading layout can move performance.now() far past that sample.
+  const read = (timestamp) => {
     const frame = [];
-    frame.t = performance.now();
+    frame.t = timestamp;
     for (const [pane, els] of tracked) {
       frame.push({
         pane,
@@ -83,12 +85,12 @@ const WHOLE_PANE_SAMPLER = `async (tabLabel) => {
   };
   const tab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.includes(tabLabel));
   if (!tab) return { error: 'no tab ' + tabLabel };
-  read();
+  read(document.timeline.currentTime ?? performance.now());
   tab.click();
   let collected = false;
   await new Promise((done) => {
     const until = performance.now() + 1600;
-    const step = () => {
+    const step = (timestamp) => {
       if (!collected) {
         const arriving = panes.find((p) => p !== shown && p.hasAttribute('data-tab-pane-entering'));
         if (arriving) {
@@ -103,7 +105,7 @@ const WHOLE_PANE_SAMPLER = `async (tabLabel) => {
           windowRead = true;
         }
       }
-      read();
+      read(timestamp);
       if (performance.now() < until) requestAnimationFrame(step);
       else done();
     };

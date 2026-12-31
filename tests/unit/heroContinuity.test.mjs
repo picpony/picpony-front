@@ -3642,7 +3642,7 @@ test('reverseOpening and beginClosing cancel active WAAPI pull settle before mea
   );
 });
 
-test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchImageHeroFlightUpgrade sharpens off-DOM probes', async () => {
+test('confirmed flights share a bounded reusable detail image, never a relay or original alias', async () => {
   const createdImages = [];
   class FakeImage {
     decoding = '';
@@ -3691,26 +3691,31 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
         mediaFacts: (image) => ({
           isVideo: Boolean(image.isVideo),
           imageSrc: image.finalUrl ?? `https://cdn.test/${image.id}/large.png`,
+          fullSrc: image.fullUrl,
         }),
       },
       '@/lib/mediaRoute': { isRelayMediaUrl: (src) => src.startsWith('/api/media/img/') },
+      '@/lib/mediaSize': { isAnimatedImage: (image) => image.animated },
+      '@/lib/resource': { speculationAllowed: () => true },
       '@/lib/mediaSizeStore': { currentMediaUrl: (src) => src, readDetailImageSize: () => 'large' },
     },
     globals,
   );
 
   const relayed = { id: 100, finalUrl: '/api/media/img/2024/1/1/100/large.png' };
-  finalWarm.warmDetailFinal(relayed);
   finalWarm.watchDetailFinalProbe(relayed, () => assert.fail())();
-  assert.equal(createdImages.length, 0, 'the no-store relay is only loaded by the mounted detail');
+  const full = 'https://cdn.test/100/full.png';
+  finalWarm.watchDetailFinalProbe({ ...relayed, finalUrl: full, fullUrl: full }, () => assert.fail())();
+  finalWarm.watchDetailFinalProbe({ id: 101, animated: true }, () => assert.fail())();
+  assert.equal(createdImages.length, 0, 'non-reusable sources belong to the mounted detail only');
 
-  // 1. warmDetailFinal + watchDetailFinalProbe reuse the SAME in-flight probe without double-fetching.
   const img1 = { id: 101 };
-  finalWarm.warmDetailFinal(img1);
+  const detach = finalWarm.watchDetailFinalProbe(img1, () => assert.fail('detached watcher'));
   assert.equal(createdImages.length, 1);
   const readyProbes = [];
   const stop1 = finalWarm.watchDetailFinalProbe(img1, (probe) => readyProbes.push(probe));
   assert.equal(createdImages.length, 1, 'watchDetailFinalProbe must reuse active warming probe');
+  detach();
 
   const firstProbe = createdImages[0];
   firstProbe.complete = true;
@@ -3721,7 +3726,7 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
   assert.equal(firstProbe.onload, null, 'settled probe clears handlers so GC can reclaim it');
   stop1();
 
-  // 2. Already-warmed URL spawns a transient probe that delivers once and detaches cleanly.
+  // A later flight does not rely on a stale URL-only 'already loaded' marker.
   const warmedReady = [];
   const stopWarmed = finalWarm.watchDetailFinalProbe(img1, (probe) => warmedReady.push(probe));
   assert.equal(createdImages.length, 2);
@@ -3734,7 +3739,7 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
   assert.equal(transient.onload, null);
   stopWarmed();
 
-  // 3. Programmatic open without prior warmDetailFinal spawns a bounded probe (MAX_WARMING = 3).
+  // Concurrent openings stay bounded.
   const progReady = [];
   const stop2 = finalWarm.watchDetailFinalProbe({ id: 102 }, (probe) => progReady.push(probe));
   const stop3 = finalWarm.watchDetailFinalProbe({ id: 103 }, () => {});
@@ -3747,7 +3752,7 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
   stop4();
   stop5();
 
-  // 4. watchImageHeroFlightUpgrade repaints connected canvas directly from an off-DOM probe and skips GIFs.
+  // Only a decoded still can repaint the flyer.
   const repainted = [];
   const docListeners = new Set();
   const document = {
@@ -4379,7 +4384,8 @@ test('gallery intents warm only shared code until a picture is chosen', async ()
   const src = readFileSync('lib/useHero.ts', 'utf8');
   assert.doesNotMatch(src, /onPointerEnter:|onFocus:|scheduleIntent|prefetch[?][.]/);
   assert.doesNotMatch(src.slice(0, src.indexOf('export function useHeroLink')), /prefetchRoutePayload[(]/);
-  assert.match(src, /prefetchRoutePayload[(]href[)];\s*warmDetailFinal[(]image[)];/);
+  assert.match(src, /prefetchRoutePayload[(]href[)];/);
+  assert.doesNotMatch(src, /warmDetailFinal|watchDetailFinalProbe|new Image[(]/);
   assert.match(src, /event[.]pointerType === 'mouse' && !isScrollMoving[(][)]/);
   assert.match(src, /const activateOnRelease = .*\{\s*warmSelection[(][)];/);
 });

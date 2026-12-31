@@ -359,7 +359,11 @@ export default function ShopScreen() {
         {account && (
           /* Docked beside the items on a wide column; below the step it is the sheet's. The card
              follows its content as lines come and go (`CartPanel`'s own box). */
-          <aside aria-labelledby={dockedHeadingId} className="sticky top-6 hidden w-80 shrink-0 @4xl/shop:block">
+          <aside
+            data-sidebar-sticky="right"
+            aria-labelledby={dockedHeadingId}
+            className="sticky top-6 hidden w-80 shrink-0 @4xl/shop:block"
+          >
             <Card
               variant="filled"
               padding="md"

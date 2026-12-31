@@ -864,14 +864,20 @@ test('conversation screen uses an uncontained overlay and reverses from its pain
   };
   const host = {};
   const painted = { opacity: '0.62', transform: 'matrix(1, 0, 0, 1, 0, 4)' };
+  const main = { animate: panel.animate };
+  const behind = { transform: 'matrix(1, 0, 0, 1, -6, 0)' };
   let tier = 'reduced';
   let scope;
   const { testComponent: Screen } = loadTsModule('app/messages/ChatPane.tsx', {
     expose: 'ConversationScreen',
     fallbackProxy: true,
-    globals: { document: { querySelector: () => ({ parentElement: host }) }, getComputedStyle: () => painted },
+    globals: {
+      document: { querySelector: () => ({ parentElement: host }) },
+      getComputedStyle: (node) => (node === main ? behind : painted),
+    },
     overrides: {
       ...hooks.dependencies,
+      '@/lib/appScroller': { getAppScroller: () => main },
       'react-dom': { createPortal: (node) => node },
       '@/lib/overlay': {
         useMounted: () => true,
@@ -902,7 +908,7 @@ test('conversation screen uses an uncontained overlay and reverses from its pain
     assert.equal(section.children.props.active, open);
   };
   await render(true);
-  assert.equal(tracks[1].frames[0].transform, 'translateY(8px)');
+  assert.equal(tracks[1].frames[0].transform, 'translateX(8px)');
   assert.equal(tracks[1].timing, 'slowoverlay');
   await render(false);
   assert.ok(tracks[0].cancelled && tracks[1].cancelled);
@@ -914,5 +920,18 @@ test('conversation screen uses an uncontained overlay and reverses from its pain
   await render(false);
   assert.equal(panel.style.opacity, '0');
   assert.equal(tracks.length, 6, 'off commits the target without a new animation');
+
+  tier = 'standard';
+  await render(true);
+  assert.equal(tracks[7].frames[1].transform, 'translateX(-16px)');
+  await render(false);
+  assert.equal(tracks[8].frames[0].transform, painted.transform);
+  assert.equal(tracks[8].frames[1].transform, 'translateX(100%)');
+  assert.equal(tracks[9].frames[0].transform, behind.transform);
+  assert.equal(tracks[9].frames[1].transform, 'none');
   hooks.dispose();
+  assert.ok(
+    tracks.every((track) => track.cancelled),
+    'drop all moving layers on handoff',
+  );
 });

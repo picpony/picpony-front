@@ -41,8 +41,15 @@ import { prefetchImageComments } from '@/lib/imageComments';
 import { sourceLinksOf } from '@/lib/imageSources';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { loadTagCounts } from '@/lib/tagCounts';
-import { loadTagTranslations, peekTagGlossary, tagTranslationKey, type TagGlossary } from '@/lib/tagTranslations';
+import {
+  loadTagTranslations,
+  peekTagGlossary,
+  rememberTagGlossary,
+  tagTranslationKey,
+  type TagGlossary,
+} from '@/lib/tagTranslations';
 import type { ImagePreview, PonyImage } from '@/lib/types/image';
+import { useGlossaryEpoch } from '@/lib/useGlossaryEpoch';
 
 const TagInfoModal = dynamic(() => import('@/components/TagInfoModal'), {
   ssr: false,
@@ -92,7 +99,7 @@ interface TagBatch extends TagGlossary {
   counts: Record<string, number | null>;
 }
 
-type TagData = TagBatch & { imageId: number };
+type TagData = TagBatch & { imageId: number; epoch: number };
 
 function emptyTagBatch(): TagBatch {
   return { translations: {}, categories: {}, counts: {} };
@@ -290,6 +297,7 @@ const DetailBodyTail = memo(function DetailBodyTail({
   const showTagCounts = useStoredBoolean(LS_KEYS.showTagCounts);
   const showChineseTags = useStoredBoolean(LS_KEYS.showChineseTags, true);
   const tags = image.tags;
+  const glossaryEpoch = useGlossaryEpoch(Boolean(tags?.length));
   const [visibleTags, setVisibleTags] = useState<VisibleTagLimits>(() => initialTagLimits(imageId));
   const visibleTagLimits = visibleTags.imageId === imageId ? visibleTags : initialTagLimits(imageId);
   /* What is known when the list first renders is simply there: a direct load's names came with
@@ -297,14 +305,21 @@ const DetailBodyTail = memo(function DetailBodyTail({
      so reading the cache here cannot disagree with server HTML). The rest arrive below. */
   const [tagData, setTagData] = useState<TagData>(() => ({
     imageId,
+    epoch: glossaryEpoch,
     ...emptyTagBatch(),
     ...(presentation === 'page' ? seedGlossary : deferredBodyReady && peekTagGlossary(tags ?? [])),
   }));
   const currentTagData =
-    tagData.imageId === imageId
+    tagData.imageId === imageId && tagData.epoch === glossaryEpoch
       ? tagData
-      : { imageId, ...emptyTagBatch(), ...(deferredBodyReady && peekTagGlossary(tags ?? [])) };
-  if (deferredBodyReady && tagData.imageId !== imageId) setTagData(currentTagData);
+      : {
+          imageId,
+          epoch: glossaryEpoch,
+          ...emptyTagBatch(),
+          ...(deferredBodyReady && peekTagGlossary(tags ?? [])),
+          counts: tagData.imageId === imageId ? tagData.counts : {},
+        };
+  if (deferredBodyReady && currentTagData !== tagData) setTagData(currentTagData);
   const [preparing, setPreparing] = useState<{ imageId: number; section: TagSection } | null>(null);
 
   const limitArtists = visibleTagLimits.artists;
@@ -312,6 +327,8 @@ const DetailBodyTail = memo(function DetailBodyTail({
   const limitRegular = visibleTagLimits.regular;
   useEffect(() => {
     if (!tags?.length) return;
+    // Seed before dispatching any batches. A newer local answer wins even on a direct visit.
+    if (seedGlossary && glossaryEpoch === 0) rememberTagGlossary(seedGlossary);
     // The last tag can be the first character. Rank all regular tags, but keep artist/OC names
     // and the separate, rate-limited count lookup scoped to the rows that will be shown.
     const groups = groupTags(tags);
@@ -337,16 +354,18 @@ const DetailBodyTail = memo(function DetailBodyTail({
           pending = null;
           if (cancelled || !next) return;
           setTagData((state) => {
-            const base = state.imageId === imageId ? state : { ...peekTagGlossary(tags), counts: {} };
+            if (state.imageId !== imageId || state.epoch !== glossaryEpoch) return state;
+            const keys = Object.keys(next.translations);
+            const categories = keys.length ? { ...state.categories } : state.categories;
+            for (const key of keys) {
+              if (next.categories[key]) categories[key] = next.categories[key];
+              else delete categories[key];
+            }
             return {
-              imageId,
-              translations: Object.keys(next.translations).length
-                ? { ...base.translations, ...next.translations }
-                : base.translations,
-              categories: Object.keys(next.categories).length
-                ? { ...base.categories, ...next.categories }
-                : base.categories,
-              counts: Object.keys(next.counts).length ? { ...base.counts, ...next.counts } : base.counts,
+              ...state,
+              translations: keys.length ? { ...state.translations, ...next.translations } : state.translations,
+              categories,
+              counts: Object.keys(next.counts).length ? { ...state.counts, ...next.counts } : state.counts,
             };
           });
         },
@@ -356,12 +375,9 @@ const DetailBodyTail = memo(function DetailBodyTail({
         },
       );
     };
-    const missing = seedGlossary
-      ? lookup.filter((tag) => !Object.hasOwn(seedGlossary.translations, tagTranslationKey(tag)))
-      : lookup;
-    const known = { ...seedGlossary?.categories };
-    const glossary = missing.length
-      ? loadTagTranslations(missing, (translations, categories) => {
+    const known: TagGlossary['categories'] = {};
+    const glossary = lookup.length
+      ? loadTagTranslations(lookup, (translations, categories) => {
           Object.assign(known, categories);
           collect({ translations, categories });
         })
@@ -383,7 +399,17 @@ const DetailBodyTail = memo(function DetailBodyTail({
       cancelled = true;
       cancelPublish?.();
     };
-  }, [imageId, limitArtists, limitOcs, limitRegular, seedGlossary, showChineseTags, showTagCounts, tags]);
+  }, [
+    imageId,
+    limitArtists,
+    limitOcs,
+    limitRegular,
+    seedGlossary,
+    showChineseTags,
+    showTagCounts,
+    tags,
+    glossaryEpoch,
+  ]);
 
   /* 显示更多: the batch's names first, then the batch — its chips appear once, as they stay. */
   const handleShowMore = (section: TagSection) => {
@@ -401,10 +427,10 @@ const DetailBodyTail = memo(function DetailBodyTail({
     }).then((data) => {
       setPreparing((current) => (current?.imageId === targetId ? null : current));
       setTagData((state) =>
-        state.imageId !== targetId
+        state.imageId !== targetId || state.epoch !== glossaryEpoch
           ? state
           : {
-              imageId: targetId,
+              ...state,
               translations: { ...state.translations, ...data.translations },
               categories: { ...state.categories, ...data.categories },
               counts: { ...state.counts, ...data.counts },
@@ -558,6 +584,7 @@ const DetailBodyTail = memo(function DetailBodyTail({
                 key={imageId}
                 tags={tagsPublished ? image.tags : undefined}
                 pending={tagsPending}
+                glossaryEpoch={glossaryEpoch}
                 visibleTagLimits={visibleTagLimits}
                 translations={showChineseTags ? currentTagData.translations : undefined}
                 categories={currentTagData.categories}

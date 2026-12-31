@@ -18,6 +18,7 @@ import type { SeasonalThemePublic } from '@/lib/types/site';
 /** The API policy fields `lib/route.ts` consumes, plus the public rules every query needs before the
  *  first effect runs — the filter definitions, public image blacklist and seasonal theme states. */
 export interface InlineRoutePolicy {
+  scheduler?: import('./routePlan').Schedule;
   api: string;
   thirdPartyUrl: string;
   thirdPartyPassApiKey: boolean;

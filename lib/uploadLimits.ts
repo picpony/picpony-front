@@ -1,7 +1,6 @@
 /**
- * What a 发布图片 submission may carry — one copy of the limits for the form that checks them
- * (`app/upload/page.tsx`) and the hop that enforces them (`app/api/upload/submit/route.ts`). Pure and
- * import-free beyond the platform, so the server route and the tests reach it without the client.
+ * Limits shared by the form and the legacy caller-key hop. Keep these in sync with the
+ * signed-in account publisher (`POST /me/derpi/images`), which validates them independently.
  *
  * They were three copies that disagreed (review P4-F2): the form counted the description in
  * characters, the hop in UTF-16 units under a 128KB body cap, and Derpibooru counts it in **UTF-8

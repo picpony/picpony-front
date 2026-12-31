@@ -183,7 +183,8 @@ class FavoritesFixtures:
             ids = [int(match.group(1)) for match in re.finditer(r'(?<![-\w])id:(\d+)', query)]
             if self.mutations == 1 and 2100 in ids and self.fail_refresh:
                 self.fail_refresh = False
-                self._json(route, {'error': 'Retry this refresh'}, status=429)
+                # A timeout allows manual retry; a rate limit must hide it during the hold.
+                self._json(route, {'error': 'Retry this refresh'}, status=408)
                 return
             if ids:
                 self._json(route, {'images': [image_record(image_id) for image_id in ids], 'total': len(ids)})

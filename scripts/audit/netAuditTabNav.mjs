@@ -38,6 +38,25 @@ const STATE_EXPR = `(() => {
   return { url: location.pathname + location.search, tabs, panes };
 })()`;
 
+// The SSR pill looks clickable before React attaches its handlers. The idle forum mount
+// only runs after hydration. Wait for observable state, never retry a click or Back.
+async function waitFor(cdp, label, condition) {
+  const ready = await cdp.evaluate(`new Promise((resolve) => {
+    const deadline = performance.now() + 15_000;
+    const check = () => {
+      if (${condition}) resolve(true);
+      else if (performance.now() >= deadline) resolve(false);
+      else requestAnimationFrame(check);
+    };
+    check();
+  })`);
+  if (!ready) throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(await cdp.evaluate(STATE_EXPR))}`);
+}
+
+const FORUM_VISIBLE = `location.pathname === '/' && new URLSearchParams(location.search).get('tab') === 'forum'
+  && document.querySelector('[data-tab="forum"][aria-selected="true"]')
+  && document.querySelector('[data-tab-pane="forum"][data-tab-pane-active]')?.getBoundingClientRect().height > 0`;
+
 const logs = [];
 const failures = [];
 const check = (condition, message) => {
@@ -58,7 +77,12 @@ await withNextFixtureServer({ label: 'net:tabnav', readyPath: '/' }, async ({ or
       source: `try{localStorage.setItem('picpony_motion','standard')}catch(e){}`,
     });
     await cdp.send('Page.navigate', { url: `${origin}/${CONTROL ? '?tab=forum' : ''}` });
-    await sleep(4500);
+    await waitFor(
+      cdp,
+      'interactive home tabs',
+      `document.readyState === 'complete'
+      && document.querySelector('[data-tab="forum"]') && document.querySelector('[data-tab-pane="forum"]')`,
+    );
     console.log('A. cold              ', JSON.stringify(await cdp.evaluate(STATE_EXPR)));
 
     await cdp.evaluate(`window.__control = ${CONTROL}; 1`);
@@ -93,6 +117,11 @@ await withNextFixtureServer({ label: 'net:tabnav', readyPath: '/' }, async ({ or
     })()`);
 
     await sleep(GAP_MS);
+    await waitFor(
+      cdp,
+      'forum rows',
+      `${FORUM_VISIBLE} && document.querySelector('[data-tab-pane="forum"] a[href^="/forum/"]')`,
+    );
     console.log('B. tapped 论坛        ', JSON.stringify(await cdp.evaluate(STATE_EXPR)));
 
     const opened = await cdp.evaluate(`(() => {
@@ -112,15 +141,13 @@ await withNextFixtureServer({ label: 'net:tabnav', readyPath: '/' }, async ({ or
         `Boolean([...document.querySelectorAll('[role="status"]')].find((e) => (e.textContent||'').includes('网络不可用')))`,
       ),
     );
-    for (let i = 0; i < 8; i += 1) {
-      await sleep(300);
-      console.log(
-        `   +${(i + 1) * 300}ms  ` +
-          (await cdp.evaluate('location.pathname + location.search')) +
-          '   hist=' +
-          JSON.stringify(await cdp.evaluate('window.__hist')),
-      );
-    }
+    await waitFor(
+      cdp,
+      'thread and return control',
+      `location.pathname === ${JSON.stringify(opened)}
+      && document.querySelector('[data-page-back-slot] button[aria-keyshortcuts="Escape"]')`,
+    );
+    console.log('   thread history      ', JSON.stringify(await cdp.evaluate('window.__hist')));
 
     if (BACK_KIND === 'button') {
       const clicked = await cdp.evaluate(`(() => {
@@ -135,7 +162,7 @@ await withNextFixtureServer({ label: 'net:tabnav', readyPath: '/' }, async ({ or
       await cdp.evaluate('history.back(); 1');
     }
 
-    await sleep(3500);
+    await waitFor(cdp, 'forum restored by Back', FORUM_VISIBLE);
     const returned = await cdp.evaluate(STATE_EXPR);
     console.log('D. after back        ', JSON.stringify(returned));
     const address = new URL(returned.url, 'http://fixture.invalid');

@@ -96,6 +96,7 @@ test('R9-033/035 glossary exports round-trip translated names and aliases, witho
       category: 'general',
       search_count: 0,
       description: '',
+      sourceIndex: 1,
     },
   ]);
   assert.equal(result.skipped, 0);
@@ -253,7 +254,8 @@ test('R9-043 admin reads forward cancellation and the feedback queue reads by cu
     './http': {
       api: async (method, apiPath, options) => {
         requests.push({ method, path: apiPath, options });
-        if (apiPath === '/dictionary/tags') return { tags: [{ en: 'PONY' }] };
+        if (apiPath === '/editor/dictionary/tags/exact')
+          return { tag: options.query.name === 'pony' ? { en: 'PONY', id: 1, revision: 0 } : null };
         if (apiPath === '/editor/dictionary/feedback') return { feedback: [], next_cursor: null };
         if (apiPath === '/admin/notifications') return { notifications: [], total: 0, total_pages: 1 };
         if (apiPath === '/team-members' || apiPath === '/admin/team-members') return { revision: 1, members: [] };
@@ -1156,4 +1158,273 @@ test('P6-O10: team order must be a safe integer', () => {
   };
   assert.ok(teamPayload(values).errors?.order);
   assert.equal(teamPayload({ ...values, order: '-3' }).payload?.order_num, -3);
+});
+
+test('D1: each flag is independent and old rows survive a partial form', () => {
+  const m = load('components/admin/glossary/model.ts');
+  const row = {
+    id: 3,
+    en: 'oc:littlepip',
+    cn: '小皮',
+    category: 'oc',
+    description: '',
+    search_count: 11,
+    aliases: ['小马'],
+    revision: 6,
+    original_translation: true,
+    sensitive: true,
+    restricted: true,
+  };
+  for (const key of ['original_translation', 'sensitive', 'restricted']) {
+    const form = m.tagFormOf(row);
+    form.flags[key] = false;
+    const body = m.tagSavePayload(form, row);
+    const updated = m.savedTag(row, body, 7);
+    assert.equal(body.revision, 6);
+    assert.equal(updated.revision, 7);
+    for (const flag of ['original_translation', 'sensitive', 'restricted']) {
+      assert.equal(body[flag], key !== flag);
+      assert.equal(updated[flag], key !== flag);
+    }
+  }
+  const plainForm = { ...m.tagFormOf(row), flags: { restricted: false } };
+  assert.equal(m.tagSavePayload(plainForm, row).original_translation, true);
+  assert.equal(m.tagSavePayload(plainForm, row).sensitive, true);
+});
+
+test('feedback separates legacy suggestions, never copying the reason or duplicating an alias', () => {
+  const { reportText, withSuggestion } = load('components/admin/glossary/model.ts');
+  const legacy = reportText({ content: '原作译名\n建议的正确翻译：小皮' });
+  assert.equal(legacy.reason, '原作译名');
+  assert.equal(legacy.suggestion, '小皮');
+  for (const content of ['请检查描述', '我认为建议的正确翻译：应该是……', '建议的正确翻译：\n请核实']) {
+    assert.equal(reportText({ content }).suggestion, '');
+  }
+  assert.equal(reportText({ content: '建议的正确翻译：示例', suggestion: '' }).suggestion, '');
+  assert.equal(reportText({ content: '建议的正确翻译：示例', suggestion: '小皮' }).suggestion, '小皮');
+  assert.equal(withSuggestion('小皮，皮皮', '皮皮'), '小皮，皮皮');
+  assert.equal(withSuggestion('', '小皮'), '小皮');
+});
+
+test('wiki comparison preserves empty fields, citation boundaries and flags', () => {
+  const m = load('components/admin/glossary/model.ts');
+  const form = { ...m.emptyTagForm(), translations: '旧名, old', description: '该标签的出处：1. 旧出处\n原正文' };
+  const wiki = {
+    original_dub: '新名',
+    mandarin_dub: ' 新名 ',
+    fan_citation: '同人',
+    official_citation: '官方',
+    description: '新正文',
+  };
+  assert.equal(m.applyWiki(form, wiki, 'source').description, '该标签的出处：1. 同人 2. 官方\n原正文');
+  assert.equal(m.applyWiki(form, wiki, 'description').description, '该标签的出处：1. 旧出处\n新正文');
+  const all = m.applyWiki(form, wiki, 'all');
+  assert.equal(all.translations, '新名');
+  assert.equal(all.flags, form.flags);
+  assert.deepEqual(m.applyWiki(all, wiki, 'all'), all);
+  assert.deepEqual(
+    m.applyWiki(
+      form,
+      { original_dub: '0', mandarin_dub: '', fan_citation: '', official_citation: '', description: ' ' },
+      'all',
+    ),
+    Object.assign(m.emptyTagForm(), form),
+  );
+});
+
+test('selection snapshots are bounded, stable across refresh and isolate namespaced tags', () => {
+  const model = load('components/admin/glossary/model.ts');
+  const { changeSelection, MAX_SELECTION, toItem, describe } = load('components/admin/glossary/batchModel.ts', {
+    './model': model,
+  });
+  const rows = Array.from({ length: MAX_SELECTION }, (_, n) => ({
+    id: n + 1,
+    en: 'oc:pony' + n,
+    category: 'oc',
+    revision: 1,
+    sensitive: false,
+    restricted: false,
+  }));
+  const initial = changeSelection(new Map(), rows, true);
+  assert.equal(initial.size, 500);
+  assert.equal(changeSelection(initial, [{ ...rows[0], id: 501 }], true), null);
+  const kept = changeSelection(initial, [{ ...rows[0], revision: 3 }], true);
+  assert.equal(kept.get(1).revision, 1);
+  assert.equal(changeSelection(kept, [rows[1]], false).size, 499);
+  assert.equal(kept.size, 500);
+  const patch = toItem(kept.get(1), { restricted: false });
+  assert.deepEqual(JSON.parse(JSON.stringify(patch)), { id: 1, expected_revision: 1, patch: { restricted: false } });
+  assert.equal(describe({ status: 'changed', before: rows[0], after: { ...rows[0], restricted: true } }), '标记限制级');
+  assert.equal(describe({ status: 'missing' }), '词条已被删除');
+});
+
+test('smart selection preserves the best complete English candidate, valuable metadata, namespaces and partial groups', () => {
+  const model = load('components/admin/glossary/model.ts');
+  const { redundantTags } = load('components/admin/glossary/batchModel.ts', { './model': model });
+  const base = {
+    en: 'pony',
+    duplicate_key: 'pony',
+    duplicate_size: 8,
+    cn: '未翻译',
+    description: '',
+    aliases: [],
+    category: 'general',
+    restricted: false,
+    sensitive: false,
+    original_translation: false,
+    search_count: 200,
+  };
+  const rows = [
+    { cn: '小马', search_count: 1 },
+    {},
+    { aliases: ['马'] },
+    { description: '介绍' },
+    { category: 'artist' },
+    { restricted: true },
+    { sensitive: true },
+    { original_translation: true },
+  ].map((fields, n) => ({ ...base, id: n + 1, ...fields }));
+  const ids = (members, existing = new Map()) => Array.from(redundantTags(members, existing), (row) => row.id);
+  assert.deepEqual(ids(rows), [2]);
+  assert.deepEqual(ids(rows.slice(1)), []);
+  assert.deepEqual(ids(rows, new Map([[1, rows[0]]])), []);
+  assert.deepEqual(ids([...rows.slice(0, -1), { ...rows[7], en: 'oc:pony' }]), []);
+  assert.deepEqual(
+    ids([
+      { ...base, id: 5, duplicate_size: 2 },
+      { ...base, id: 2, duplicate_size: 2 },
+    ]),
+    [5],
+  );
+  assert.deepEqual(
+    ids([
+      { ...base, id: 5, duplicate_size: 2, search_count: 800 },
+      { ...base, id: 2, duplicate_size: 2 },
+    ]),
+    [2],
+  );
+});
+
+test('glossary imports keep physical source lines across comments, blanks and invalid rows', () => {
+  const { parseImport, parseJsonImport } = load('components/admin/glossary/model.ts');
+  const one = JSON.stringify({ en: 'pony', cn: '小马' });
+  assert.equal(parseJsonImport('\n' + one + '\n').tasks[0].sourceIndex, 2);
+  const result = parseJsonImport(['# header', '', one, '// skip', '{bad}', one].join('\r\n'));
+  assert.deepEqual(plain(result.invalid), [5]);
+  assert.equal(result.tasks[0].sourceIndex, 3);
+  assert.equal(result.skipped, 1);
+  const txt = parseImport(['# header', '', 'a = 甲', 'a = 重复', 'invalid', '#!picpony-v1 ["b=b","乙"]'].join('\n'));
+  assert.deepEqual(plain(txt.tasks.map((task) => task.sourceIndex)), [3, 6]);
+});
+
+test('JSON/JSONL imports preserve metadata and report invalid and duplicate source rows', () => {
+  const { parseJsonImport } = load('components/admin/glossary/model.ts');
+  const parsed = parseJsonImport(
+    JSON.stringify({
+      tags: [
+        {
+          en: 'OC:Nyx',
+          cn: '妮克丝',
+          aliases: ['夜空'],
+          category: 'oc',
+          search_count: 23,
+          description: '',
+          original_translation: true,
+          restricted: false,
+        },
+        { en: 'oc:nyx', cn: 'other' },
+        { en: 'bad', cn: '', aliases: [] },
+        { en: 'pony', cn: '小马', aliases: [] },
+        null,
+      ],
+    }),
+  );
+  assert.equal(parsed.tasks.length, 2);
+  assert.equal(parsed.tasks[0].en, 'oc:nyx');
+  assert.equal(parsed.tasks[0].original_translation, true);
+  assert.equal(parsed.tasks[0].sourceIndex, 1);
+  assert.equal(parsed.tasks[1].sourceIndex, 4);
+  assert.equal(parsed.skipped, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.invalid)), [3, 5]);
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        parseJsonImport(['{"en":"a","cn":"甲"}', '{bad}', '{"en":"b","cn":"乙"}'].join(String.fromCharCode(10)))
+          .invalid,
+      ),
+    ),
+    [2],
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(parseJsonImport('[{"en":"a","cn":"甲"}]').tasks.map((t) => t.sourceIndex))),
+    [1],
+  );
+});
+
+test('wiki text round trips multiline fields, retains physical offsets and refuses dangling quotes', () => {
+  const { parseWikiText, formatWikiText } = load('components/admin/wiki/wikiText.ts');
+  const row = { en: 'bird', original_dub: 'A, B', mandarin_dub: '甲', description: '第一行\n\n第二行 "甲",补充' };
+  const raw = formatWikiText(row);
+  const parsed = parseWikiText(raw + '\n\n ,bad');
+  assert.equal(parsed.error, '');
+  assert.deepEqual({ ...parsed.samples[0] }, row);
+  assert.deepEqual([...parsed.lines], [raw, '', '', '', ' ,bad']);
+  assert.match(parseWikiText('ok,,,\ninvalid,,,"bad').error, /第 2 行/);
+  assert.equal(parseWikiText('x,,,a,b').samples[0].description, 'a,b');
+});
+
+test('translation updates retain source lines, skip repeated names, and never apply file metadata', () => {
+  const { parseUpdates, compareUpdate } = load('components/admin/glossary/translationUpdate.ts');
+  const parsed = parseUpdates(
+    '// exported\n\n{"en":"OC:Pony","cn":"新名","search_count":0,"sensitive":false,"aliases":[]}\n{bad}\n{"en":"oc:pony","cn":"冲突"}\n{"en":"x","description":"说明"}',
+  );
+  assert.equal(parsed.tasks.length, 2);
+  assert.equal(parsed.tasks[0].line, 3);
+  assert.deepEqual([...parsed.invalid], [4]);
+  assert.deepEqual([...parsed.duplicates], [5]);
+  const tag = {
+    id: 2,
+    en: 'oc:pony',
+    cn: '原名',
+    aliases: ['保留'],
+    revision: 9,
+    category: 'oc',
+    search_count: 12,
+    description: '简介',
+  };
+  const review = compareUpdate(parsed.tasks[0], { matches: 1, tag });
+  assert.equal(review.status, 'replace');
+  const check = (source, before) =>
+    compareUpdate({ line: 1, en: 'pony', ...source }, { matches: 1, tag: { ...tag, ...before } }).status;
+  assert.equal(check({ description: '简介' }, { description: '' }), 'fill');
+  assert.equal(check({ cn: '新名', aliases: ['保留'] }, { cn: '未翻译' }), 'fill');
+  assert.equal(check({ description: '另一段' }, {}), 'replace');
+  assert.equal(check({ aliases: ['新名'] }, {}), 'replace');
+  assert.deepEqual({ ...review.after }, { ...tag, cn: '新名' });
+  assert.equal(compareUpdate(parsed.tasks[0], { matches: 2, tag: null }).status, 'ambiguous');
+  assert.equal(compareUpdate(parsed.tasks[0], { matches: 0, tag: null }).status, 'missing');
+  assert.equal(compareUpdate(parsed.tasks[0], { matches: 1, tag: { ...tag, cn: '新名' } }).status, 'unchanged');
+  assert.equal(parseUpdates('{"en":"pony","cn":"小马"}').tasks.length, 1);
+  assert.equal(parseUpdates('[{"en":"pony","cn":"未翻译"}]').invalid.length, 1);
+  assert.equal(parseUpdates('{"tags":[{"en":"pony","aliases":["a","A"]}]}').tasks[0].aliases.length, 1);
+});
+
+test('translation desk retains namespaces for source lookups, bounds references and preserves name order', () => {
+  const m = load('components/admin/glossary/model.ts');
+  const related = m.referenceNames({
+    aliased_tag: 'oc:pony',
+    aliases: ['star', null, 'star'],
+    implied_tags: ['horse'],
+  });
+  assert.deepEqual([...related], ['oc:pony', 'star', 'horse']);
+  assert.deepEqual([...m.translationTerms('OC:Blue-Star (blue)', related)], ['blue', 'star', 'oc:pony', 'horse']);
+  assert.equal(
+    m.translationTerms(
+      'word',
+      Array.from({ length: 80 }, (_, i) => 't' + i),
+    ).length,
+    24,
+  );
+  assert.equal(m.replaceName(['甲', '乙', '丙'], 2, true), '丙, 甲, 乙');
+  assert.equal(m.replaceName(['甲', '乙', '丙'], 1, false), '甲, 丙');
 });

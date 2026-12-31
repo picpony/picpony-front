@@ -57,16 +57,14 @@ const IMAGE_LIMIT = 500;
    re-rendered it as an app shell full of "加载失败". A fallback served under a foreign URL cannot
    be a routed page; this one carries no script at all. */
 const OFFLINE_URL = '/offline.html';
+const OFFLINE_ART = '/img/caicai/offline.svg';
 
 self.addEventListener('install', (event) => {
-  /* Guarded, because `Cache.addAll` rejects on any non-2xx and a rejected `waitUntil` fails the
-     **whole install** - so one missing file would cost the static cache as well as the fallback.
-     `public/` is not part of an `output: 'standalone'` bundle and may be served by something in
-     front of the app, so a 404 here is a real deployment shape rather than a hypothetical. */
+  /* Cache separately: a missing illustration must never prevent the text fallback or installation. */
   event.waitUntil(
     caches
       .open(STATIC_CACHE)
-      .then((cache) => cache.addAll([OFFLINE_URL]))
+      .then((cache) => Promise.allSettled([cache.add(OFFLINE_URL), cache.add(OFFLINE_ART)]))
       .catch(() => {
         /* No offline fallback this generation; everything else still works. */
       }),
@@ -174,13 +172,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (path.startsWith('/_next/static/')) {
+  if (path.startsWith('/_next/static/') || url.pathname === OFFLINE_ART) {
     /* Cache-first with a network fallback. The fallback covers a chunk this generation's cache has
        simply not seen yet - a client on an old document, or one never requested before - while the
        origin still has the file. It does **not** survive a redeploy of that chunk: a
        content-hashed URL that no longer exists 404s, `response.ok` is false, and `import()` throws
        either way. What protects a mid-session deploy is the absence of `skipWaiting()`, not this
-       branch. Content-hashed URLs are what make the hit branch safe. */
+       branch. Only the offline illustration uses a stable URL; activation removes the old
+       generation's copy. */
     event.respondWith(
       caches
         .match(request)

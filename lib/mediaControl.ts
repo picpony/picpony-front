@@ -1,9 +1,9 @@
-import { isMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
+import { isMediaMethod, REMOTE_RELAY_METHOD, type MediaMethod } from '@/lib/mediaRoute';
 
 export const MEDIA_METHOD_LABELS = {
   worker: 'Cloudflare',
   relay: '香港中转',
-  taiwan: '台湾中转',
+  [REMOTE_RELAY_METHOD]: '台湾中转',
 } as const satisfies Record<MediaMethod, string>;
 export const MEDIA_METHODS = Object.keys(MEDIA_METHOD_LABELS).filter(isMediaMethod);
 export const MAX_MEDIA_BYTES = 1_000_000_000_000;
@@ -16,7 +16,7 @@ export interface MediaTraffic {
   version: number;
 }
 
-/** The website owns the pin and the Hong Kong ledger. Taiwan reports its own snapshot. */
+/** The site owns the pin and local ledger. `taiwan` is the remote ledger field on the wire. */
 export interface MediaControl extends MediaTraffic {
   method: MediaMethod | null;
   taiwan?: MediaTraffic | null;
@@ -63,6 +63,6 @@ export function validTrafficPatch(input: unknown): input is MediaTrafficPatch {
 /** Same numeric and route constraints at the BFF and the transactional writer. */
 export function validMediaControlPatch(input: unknown): input is MediaControlPatch {
   if (!validTraffic(input)) return false;
-  const { method, taiwan } = input as MediaControlPatch;
-  return (method === null || isMediaMethod(method)) && (taiwan === undefined || validTrafficPatch(taiwan));
+  const { method, taiwan: remote } = input as MediaControlPatch;
+  return (method === null || isMediaMethod(method)) && (remote === undefined || validTrafficPatch(remote));
 }

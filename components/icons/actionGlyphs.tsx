@@ -2,7 +2,8 @@
 
 import type { Ref } from 'react';
 import CheckGlyph from '@/components/CheckGlyph';
-import { SvgIcon, type IconProps } from './SvgIcon';
+import { librarySheet, StackGlyph } from './StackGlyph';
+import { pathIcon, SvgIcon, type IconProps } from './SvgIcon';
 import { useGlyphImpulse } from './useGlyphImpulse';
 
 // Open each dot into a short menu row, top to bottom. Pin the right edge of the stack.
@@ -45,26 +46,26 @@ export function ShareGlyph(props: IconProps) {
   return <ShareIcon arms={arms} {...props} />;
 }
 
-// Separate the sheets along their existing diagonal. The plus stays a cutout in the front one.
-function fan(amount: number, index: number) {
-  const distance = (index === 0 ? -1 : 1) * amount;
-  return `translate(${distance} ${-distance})`;
-}
+const FRAME = 'M20 16H8V4h12z';
+const LIBRARY_ADD = /*#__PURE__*/ librarySheet({
+  outline: FRAME + 'M13 14h2v-3h3V9h-3V6h-2v3h-3v2h3z',
+  solid: 'M19 11h-4v4h-2v-4H9V9h4V5h2v4h4z',
+});
+const SLIDESHOW = /*#__PURE__*/ librarySheet({
+  outline: FRAME + 'M12 5.5v9l6-4.5z',
+  solid: 'M12 14.5v-9l6 4.5z',
+});
 
-export function LibraryAddIcon({ sheets, ...props }: IconProps & { sheets?: Ref<SVGGElement> }) {
-  return (
-    <SvgIcon {...props}>
-      <g ref={sheets}>
-        <path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4z" />
-        <path d="M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2m-1 9h-4v4h-2v-4H9V9h4V5h2v4h4z" />
-      </g>
-    </SvgIcon>
-  );
-}
+// Hero and loading copies paint the same outline without mounting the animation.
+export const LibraryAddIcon = /*#__PURE__*/ pathIcon(LIBRARY_ADD.edge(2) + LIBRARY_ADD.outline);
+export const SlideshowIcon = /*#__PURE__*/ pathIcon(SLIDESHOW.edge(2) + SLIDESHOW.outline);
 
 export function LibraryAddGlyph(props: IconProps) {
-  const sheets = useGlyphImpulse(fan);
-  return <LibraryAddIcon sheets={sheets} {...props} />;
+  return <StackGlyph {...props} sheet={LIBRARY_ADD} holdOutline />;
+}
+
+export function SlideshowGlyph(props: IconProps) {
+  return <StackGlyph {...props} sheet={SLIDESHOW} holdOutline />;
 }
 
 // The back sheet lifts as the new copy slides out. Clipboard confirmation is independent:

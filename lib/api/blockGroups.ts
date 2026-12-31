@@ -1,4 +1,5 @@
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
+import { DERPI_ACCOUNT_READ, type DerpiCredential } from '@/lib/derpiCredential';
 import { proxyFetch } from './client';
 import { ApiError } from './errors';
 import { api, readObject, seg } from './http';
@@ -136,15 +137,18 @@ export interface DerpiFilterSummary {
   description: string;
 }
 
-/** `GET /filters/user?key=` — the filters the key's own account made. */
-export async function getDerpiUserFilters(apiKey: string, signal?: AbortSignal): Promise<DerpiFilterSummary[]> {
-  const data = await readObject<{ filters?: unknown }>(
-    await proxyFetch(`${DERPIBOORU_API_BASE}/filters/user?key=${encodeURIComponent(apiKey)}`, {
-      signal,
-      requiresKey: true,
-    }),
-  );
-  if (!Array.isArray(data.filters)) throw new ApiError('invalid');
+/** The filters created by the account bound to this session. */
+export async function getDerpiUserFilters(
+  { token, revision }: DerpiCredential,
+  signal?: AbortSignal,
+): Promise<DerpiFilterSummary[]> {
+  const data = await api<{ filters?: unknown }>('GET', '/me/derpi/filters', {
+    token,
+    signal,
+    ...DERPI_ACCOUNT_READ,
+    query: { expected_credential_revision: revision },
+  });
+  if (!Array.isArray(data?.filters)) throw new ApiError('invalid');
   return (data.filters as Record<string, unknown>[])
     .filter((row) => row && typeof row === 'object' && Number.isSafeInteger(Number(row.id)))
     .map((row) => ({
@@ -203,21 +207,21 @@ export interface ImportedFilter {
 }
 
 /**
- * `GET /filters/<id>?key=` as two tag lists: the filter's hidden and spoilered tag ids resolved to
+ * `GET /me/derpi/filters/{id}` as two tag lists: the filter's hidden and spoilered tag ids resolved to
  * names, plus the plain tags its two expressions name. A tag in both is hidden — hiding wins.
  */
 export async function getDerpiFilterTags(
-  apiKey: string,
+  { token, revision }: DerpiCredential,
   filterId: number,
   signal?: AbortSignal,
 ): Promise<ImportedFilter> {
-  const data = await readObject<{ filter?: unknown }>(
-    await proxyFetch(`${DERPIBOORU_API_BASE}/filters/${filterId}?key=${encodeURIComponent(apiKey)}`, {
-      signal,
-      requiresKey: true,
-    }),
-  );
-  const filter = data.filter && typeof data.filter === 'object' ? (data.filter as Record<string, unknown>) : null;
+  const data = await api<{ filter?: unknown }>('GET', `/me/derpi/filters/${seg(filterId)}`, {
+    token,
+    signal,
+    ...DERPI_ACCOUNT_READ,
+    query: { expected_credential_revision: revision },
+  });
+  const filter = data?.filter && typeof data.filter === 'object' ? (data.filter as Record<string, unknown>) : null;
   if (!filter) throw new ApiError('invalid');
   const hidden = tagList([
     ...(await tagNames(ids(filter.hidden_tag_ids), signal)),

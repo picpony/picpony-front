@@ -148,7 +148,8 @@ test('signing in restores the account: device values replaced, account values fr
   setupSignedIn();
   assert.equal(values.get(LS_KEYS.contentFilter), 'spoilers', 'a 26-year-old account keeps 中等限制');
   assert.equal(values.get(LS_KEYS.banAnthro), 'true');
-  assert.equal(values.get(LS_KEYS.useHongKongRelay), 'false');
+  assert.equal(LS_KEYS.useApiRelay, 'picpony_hk_relay');
+  assert.equal(values.get(LS_KEYS.useApiRelay), 'false');
   assert.equal(values.get(LS_KEYS.showFaves), 'false');
   assert.equal(values.get(LS_KEYS.hideIpLocation), 'true');
   assert.equal(values.has(LS_KEYS.showUploads), false, 'an account key the copy lacks is the backend default');
@@ -195,9 +196,9 @@ test('a failed write keeps the local value, says so once, and is retried', async
   setupSignedIn();
   const before = writes.length;
   failNext = 2;
-  sync.changeSyncedSetting('useHongKongRelay', true);
+  sync.changeSyncedSetting(sync.API_RELAY_SETTING, true);
   await settle(t);
-  assert.equal(values.get(LS_KEYS.useHongKongRelay), 'true');
+  assert.equal(values.get(LS_KEYS.useApiRelay), 'true');
   assert.equal(sync.settingsSyncSnapshot().state, 'failed');
   assert.deepEqual(notices, [sync.SYNC_FAILED_MESSAGE]);
   assert.ok(sync.settingsSyncSnapshot().pending.useHongKongRelay, 'still pending');
@@ -208,7 +209,7 @@ test('a failed write keeps the local value, says so once, and is retried', async
     { ...ACCOUNT, settings: { ...serverUser.settings, useHongKongRelay: false } },
     Date.now(),
   );
-  assert.equal(values.get(LS_KEYS.useHongKongRelay), 'true');
+  assert.equal(values.get(LS_KEYS.useApiRelay), 'true');
   await settle(t); // the read scheduled a retry, which fails again
   assert.equal(notices.length, 1, 'one notice per run of failures');
   win.dispatchEvent(new Event('online'));
@@ -333,6 +334,60 @@ test('a palette picked here is noticed through the appearance store and sent as 
   assert.equal(writes.length, writesBeforeTab);
 });
 
+test('search shortcuts sync independently in order and never become guest or other-account data', async (t) => {
+  values.set(LS_KEYS.guestQuickTags, '["rain"]');
+  const guestLayout = { folders: [{ name: 'Weather', tags: ['rain'] }], placement: 'above' };
+  values.set(LS_KEYS.guestQuickLayout, JSON.stringify(guestLayout));
+  setupSignedIn(ACCOUNT, { ...CLOUD, tagGroupOrder: [8, 2], searchGroupIds: [2, 8], searchQuickTags: ['SAFE'] });
+  assert.deepEqual(sync.readSyncedSetting('searchQuickTags'), ['safe']);
+  const empty = { folders: [], placement: 'below' };
+  assert.deepEqual(sync.readSyncedSetting('searchQuickLayout'), empty);
+  sync.changeSyncedSetting('searchGroupIds', [8, 2]);
+  sync.changeSyncedSetting('searchQuickTags', ['safe', 'moon']);
+  const layout = { folders: [{ name: 'Sky', tags: ['moon'] }], placement: 'above' };
+  sync.changeSyncedSetting('searchQuickLayout', layout);
+  await settle(t);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].tagGroupOrder, [8, 2]);
+  assert.deepEqual(writes[0].searchGroupIds, [8, 2]);
+  assert.deepEqual(writes[0].searchQuickTags, ['safe', 'moon']);
+  assert.deepEqual(writes[0].searchQuickLayout, layout);
+  signOut();
+  for (const id of ['tagGroupOrder', 'searchGroupIds', 'searchQuickTags']) {
+    assert.deepEqual(sync.readSyncedSetting(id), []);
+    assert.equal(values.has(LS_KEYS[id]), false);
+  }
+  assert.deepEqual(sync.readSyncedSetting('searchQuickLayout'), empty);
+  assert.equal(values.has(LS_KEYS.searchQuickLayout), false);
+  assert.equal(values.get(LS_KEYS.guestQuickTags), '["rain"]');
+  assert.deepEqual(JSON.parse(values.get(LS_KEYS.guestQuickLayout)), guestLayout);
+  setupSignedIn(ACCOUNT, { ...writes[0], searchQuickTags: [] });
+  assert.deepEqual(sync.readSyncedSetting('searchQuickLayout'), {
+    folders: [{ name: 'Sky', tags: [] }],
+    placement: 'above',
+  });
+});
+
+test('a failed mixed shortcut edit never queues a partial preferences update', async (t) => {
+  setupSignedIn(ACCOUNT, { ...CLOUD, searchQuickTags: ['rain'], searchGroupIds: [1] });
+  const put = localStorage.setItem.bind(localStorage);
+  t.mock.method(localStorage, 'setItem', (key, value) => {
+    if (key === LS_KEYS.searchQuickLayout) throw new Error('quota');
+    put(key, value);
+  });
+  const saved = sync.changeShortcutSettings({
+    searchQuickTags: ['rain', 'sky'],
+    searchGroupIds: [1, 2],
+    searchQuickLayout: { folders: [], placement: 'above' },
+  });
+  assert.equal(saved, false);
+  assert.deepEqual(sync.readSyncedSetting('searchQuickTags'), ['rain']);
+  assert.deepEqual(sync.readSyncedSetting('searchGroupIds'), [1]);
+  assert.deepEqual(sync.settingsSyncSnapshot().pending, {});
+  await settle(t);
+  assert.equal(writes.length, 0);
+});
+
 test('a record without settings is no base: nothing is written over it', async (t) => {
   const before = writes.length;
   signIn({ id: 8, token: 'token-b', username: 'zebra' });
@@ -342,6 +397,30 @@ test('a record without settings is no base: nothing is written over it', async (
   await settle(t);
   assert.equal(writes.length, before, 'no write without a copy to lay the change over');
   assert.equal(sync.settingsSyncSnapshot().state, 'failed');
+  signOut(); // Cancel the pending retry before this test releases its mocked clock.
+});
+
+test('mixed shortcut offsets sync without folder data and drop stale or malformed group references', async (t) => {
+  setupSignedIn(ACCOUNT, {
+    ...CLOUD,
+    searchGroupIds: [1, 3, 6],
+    searchQuickTags: ['moon', 'sky'],
+    searchQuickLayout: { groupOffsets: { 1: -1, 3: 1, 6: '2', 88: 2 } },
+  });
+  assert.deepEqual(sync.readSyncedSetting('searchQuickLayout').groupOffsets, { 3: 1 });
+  sync.changeSyncedSetting('searchGroupIds', [1, 3, 9]);
+  await settle(t);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].searchGroupIds, [1, 3, 9]);
+  assert.deepEqual(writes[0].searchQuickLayout, { folders: [], placement: 'below', groupOffsets: { 3: 1, 9: 2 } });
+  signOut();
+  assert.equal(values.has(LS_KEYS.searchQuickLayout), false);
+  setupSignedIn(ACCOUNT, writes[0]);
+  assert.deepEqual(sync.readSyncedSetting('searchQuickLayout').groupOffsets, { 3: 1, 9: 2 });
+  sync.changeSyncedSetting('searchGroupIds', []);
+  assert.equal(values.has(LS_KEYS.searchQuickLayout), false);
+  await settle(t);
+  assert.deepEqual(writes.at(-1).searchQuickLayout, { folders: [], placement: 'below' });
 });
 
 test('signing out drops unconfirmed changes and returns account settings to their defaults', async (t) => {
@@ -747,12 +826,13 @@ test('P5-F2: the settings field accepts exactly the keys Derpibooru mints, and o
   }
 });
 
-test('P5-F7: the one synced row under 仅保存在本设备 says that it follows the account', () => {
+test('P5-F7: mixed settings sections identify the synced choice and the device-only choices', () => {
   const text = readRepoFile('app/settings/AppearanceSection.tsx');
-  assert.match(
-    text,
-    /label="入场动画"\s+supporting=\{\s*<>[^]*?>此项随账号同步到你登录的设备<\/span>\s*<\/>\s*\}\s+action=/,
-  );
+  const section = (title) => text.split(`title="${title}"`)[1]?.split('</SettingsSection>')[0] ?? '';
+  const motion = section('动画');
+  assert.match(motion, /subtitle=\{signedIn \? '入场动画随账号同步，其余仅保存在本设备'/);
+  assert.match(motion, /label="入场动画"[^]*changeSyncedSetting\('introAnimation'/);
+  assert.match(section('主题配色'), /subtitle=\{signedIn \? '配色随账号同步，深浅模式仅保存在本设备'/);
 });
 
 test('P5-O7 / P5-O8: the avatar note drops GIF and profile bio counts characters', () => {

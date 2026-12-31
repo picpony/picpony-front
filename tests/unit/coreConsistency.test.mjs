@@ -949,6 +949,8 @@ test('tag groups keep their distinct navigation actions and independent expansio
   });
   const { default: TagList } = load('components/TagList.tsx', {
     react,
+    'react-icons/md': { MdInfoOutline: 'Info' },
+    '@/components/IconButton': { default: 'IconButton' },
     'react/jsx-runtime': jsxRuntime,
     '@/lib/hero/runtime': { getImageHeroNavigation: () => ({ push: (...args) => pushes.push(args) }) },
     '@/components/Button': { default: 'Button' },
@@ -984,6 +986,10 @@ test('tag groups keep their distinct navigation actions and independent expansio
   assert.equal(new URL(pushes[0][0], 'https://app.invalid').searchParams.get('q'), 'artist:one & two');
   assert.equal(new URL(pushes[1][0], 'https://app.invalid').searchParams.get('q'), 'oc:pony');
   assert.deepEqual(selected, ['safe']);
+  const entries = collect(tree, 'IconButton');
+  assert.equal(entries.length, 2);
+  entries.forEach((e) => e.props.onClick());
+  assert.deepEqual(selected, ['safe', 'artist:one & two', 'oc:pony']);
   /* The glossary's name is shown, the real tag is named on demand, and the count sits outside the
      truncating label, so a long name cannot hide it. */
   const spans = collect(chips[2], 'span');
@@ -1727,7 +1733,11 @@ test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates z
     '@/components/IconButton': { default: 'IconButton', iconButtonClasses: () => 'icon-btn' },
     '@/components/Tooltip': { useTooltip: forbidHook },
     '@/components/icons/DownloadGlyph': { DownloadGlyph: 'DownloadGlyph' },
-    '@/components/icons/actionGlyphs': { LibraryAddIcon: 'LibraryAddIcon', ShareIcon: 'ShareIcon' },
+    '@/components/icons/actionGlyphs': {
+      LibraryAddIcon: 'LibraryAddIcon',
+      ShareIcon: 'ShareIcon',
+      SlideshowIcon: 'SlideshowIcon',
+    },
     '@/components/icons/SvgIcon': svgIconStub,
     '@/lib/hero/runtime': {
       getImageHeroRuntime: () => ({ phase: 'opening.flight' }),
@@ -1739,7 +1749,7 @@ test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates z
   const renderedActions = actionsTree.type(actionsTree.props);
   assert.equal(renderedActions.props['data-image-detail-actions'], true);
   assert.equal(renderedActions.props.inert, true);
-  for (const icon of ['ShareIcon', 'LibraryAddIcon']) {
+  for (const icon of ['LibraryAddIcon', 'ShareIcon', 'SlideshowIcon']) {
     assert.ok(
       findElement(renderedActions, (el) => el.type === icon),
       `passive Stage uses the static ${icon}`,

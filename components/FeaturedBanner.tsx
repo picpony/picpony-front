@@ -12,7 +12,6 @@ import ErrorRetry from '@/components/ErrorRetry';
 import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
 import { useHeroLink } from '@/lib/useHero';
 import { ICON } from '@/lib/icons';
-import { useSession } from '@/lib/hooks';
 import { useMotionTier } from '@/lib/appearance';
 import { parseBrowsingFingerprint } from '@/lib/searchQuery';
 import { useMounted } from '@/lib/overlay';
@@ -96,8 +95,6 @@ export default function FeaturedBanner({
   const heroElementRef = useRef<HTMLDivElement>(null);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const { user, ready } = useSession();
-  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey ? user.derpiApiKey : undefined;
 
   /* **The server's settings for the hydrating render, the device's from then on** — the same
      hand-off the feed makes with its fingerprint, so the first key agrees with the seed's and
@@ -111,14 +108,8 @@ export default function FeaturedBanner({
   const device = useMemo(() => parseBrowsingFingerprint(fingerprint), [fingerprint]);
   const contentFilter = mounted ? device.contentFilter : (seed?.contentFilter ?? 'safe');
 
-  /* Before the session is known, only a seeded read may start — the anonymous one the server
-     already made. Without a seed the read waits for the session, so a signed-in visitor with a
-     key does not pay for an anonymous read first. */
-  const args = !enabled ? SKIP : ready ? { apiKey, contentFilter } : seed ? { apiKey: undefined, contentFilter } : SKIP;
-  const read = useResource(featuredImage, args, {
+  const read = useResource(featuredImage, enabled && (mounted || seed) ? { contentFilter } : SKIP, {
     initial: seed ? { key: seed.key, data: seed.data, generatedAt: seed.generatedAt } : undefined,
-    /* A keyed re-read keeps the anonymous picture up meanwhile; a filter change does not. */
-    keepPrevious: contentFilter,
   });
   const featured = read.data ?? null;
   const loading = read.data === undefined && !read.error;

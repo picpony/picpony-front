@@ -225,6 +225,12 @@ export function useSidebarResize(
     // Capture any interrupted transforms and widths before cancelling them. All geometry reads
     // precede the width commit, and all destination reads precede animation writes.
     const before = captureBlocks(content, page);
+    // Sticky chrome stays outside the list budget, even in a long grid. Capture both
+    // slots in case the destination column switches between docked and floating.
+    const sticky = Array.from(content.querySelectorAll<HTMLElement>('[data-sidebar-sticky]'), (element) => ({
+      element,
+      rect: element.getBoundingClientRect(),
+    }));
     cancelMoves(moves.current);
     moves.current = [];
     const heldWidth = Math.max(page.getBoundingClientRect().width, targetWidth);
@@ -233,6 +239,7 @@ export function useSidebarResize(
     page.setAttribute('data-sidebar-resizing', '');
 
     const view = page.getBoundingClientRect();
+    const anchors = sticky.map((anchor) => ({ ...anchor, next: anchor.element.getBoundingClientRect() }));
     const after = before.map((block) => {
       const next = block.element.getBoundingClientRect();
       const computed = getComputedStyle(block.element);
@@ -478,21 +485,44 @@ export function useSidebarResize(
       }
     }
 
-    // The mascot dock (`margin-left: auto` inside `page`) sits at `page`'s right edge, which
-    // overflows the visible `slot` by `heldWidth - slotWidth(t)` while `minWidth` is held.
-    // Because `slotWidth(t) = C - width(t) - marginRight(t)` and mid-flight clicks can leave
-    // `width` and `margin-right` running on distinct CSSTransition clocks, mirror each active
-    // layout track additively on top of the endpoint offset `targetWidth - heldWidth`.
+    // Interruptions can leave width and margin-right on different clocks. Mirror each track
+    // so fixed-size anchors follow the visible slot, not the pre-sized content underneath.
+    const tracks = [widthTrack, marginTrack].filter(
+      (entry): entry is NonNullable<typeof entry> =>
+        entry !== null &&
+        Number.isFinite(entry.start) &&
+        Number.isFinite(entry.end) &&
+        Math.abs(entry.end - entry.start) >= 0.5,
+    );
+    const followSlot = (element: HTMLElement, fraction: number) => {
+      for (const { track, start, end } of tracks) {
+        const trackTiming = track.effect!.getTiming();
+        const animation = element.animate(
+          [{ transform: `translateX(${(end - start) * fraction}px)` }, { transform: 'translateX(0px)' }],
+          {
+            duration: trackTiming.duration,
+            delay: trackTiming.delay,
+            easing: trackTiming.easing,
+            fill: 'both',
+            composite: 'add',
+          },
+        );
+        animation.playbackRate = track.playbackRate;
+        // A second click can precede the first frame of an existing track. Its start
+        // time is still pending, but the replacement follower may start a frame later.
+        const sync = () => {
+          if (track.startTime !== null && animation.playState !== 'idle') animation.startTime = track.startTime;
+        };
+        if (track.startTime !== null) sync();
+        else void track.ready.then(sync, () => {});
+        moves.current.push({ animation, restore: () => {} });
+      }
+    };
+
+    // The mascot sits on the held window rather than the destination-width content.
     const mascotDock = page.querySelector<HTMLElement>('[data-mascot-dock]');
     if (mascotDock) {
       const toX = targetWidth - heldWidth;
-      const tracks = [widthTrack, marginTrack].filter(
-        (entry): entry is NonNullable<typeof entry> =>
-          entry !== null &&
-          Number.isFinite(entry.start) &&
-          Number.isFinite(entry.end) &&
-          Math.abs(entry.end - entry.start) >= 0.5,
-      );
       if (Math.abs(toX) >= 0.5 || tracks.length) {
         const previousTransform = mascotDock.style.transform;
         mascotDock.style.transform = Math.abs(toX) >= 0.5 ? `translateX(${toX}px)` : '';
@@ -501,23 +531,29 @@ export function useSidebarResize(
             mascotDock.style.transform = previousTransform;
           },
         });
-        for (const { track, start, end } of tracks) {
-          const trackTiming = track.effect!.getTiming();
-          const animation = mascotDock.animate(
-            [{ transform: `translateX(${end - start}px)` }, { transform: 'translateX(0px)' }],
-            {
-              duration: trackTiming.duration,
-              delay: trackTiming.delay,
-              easing: trackTiming.easing,
-              fill: 'both',
-              composite: 'add',
-            },
-          );
-          animation.playbackRate = track.playbackRate;
-          if (track.startTime !== null) animation.startTime = track.startTime;
-          moves.current.push({ animation, restore: () => {} });
-        }
+        followSlot(mascotDock, 1);
       }
+    }
+
+    for (const { element, rect, next } of anchors) {
+      if (!next.width) continue;
+      if (element.dataset.sidebarSticky === 'center') {
+        followSlot(element, 0.5);
+        continue;
+      }
+      followSlot(element, 1);
+      // The shop column is centered at its max width. Only the change in the right
+      // gutter travels independently of the slot; a newly docked cart has no prior inset.
+      const insetX = rect.right - next.right - (slotWidth - targetWidth);
+      if (!rect.width || Math.abs(insetX) < 0.5) continue;
+      const animation = element.animate([{ transform: `translateX(${insetX}px)` }, { transform: 'none' }], {
+        duration: blockDuration,
+        easing: timing.easing,
+        fill: 'both',
+        composite: 'add',
+      });
+      syncStart(animation);
+      moves.current.push({ animation, restore: () => {} });
     }
 
     let active = true;

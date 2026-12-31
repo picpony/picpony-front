@@ -49,7 +49,7 @@
 
 /* `lib/tagCategories.ts` composes these by interpolating a hue name, which the source
    scanner cannot see; safelisted here so the reason lives next to the tokens. */
-@source inline("{bg-accent,text-on-accent,bg-on-accent}-{red,orange,yellow,green,teal,blue,indigo,purple,iris,rose,lime,jade,glacier,honey,copper}");
+@source inline("{bg-accent,text-on-accent,bg-on-accent}-{red,orange,yellow,green,teal,blue,indigo,purple,iris,slate,lime,jade,glacier,honey,copper}");
 
 /* ===========================================================================
  * Material 3 colour system
@@ -63,9 +63,8 @@
  * from AOSP's `ColorLightTokens.kt` / `ColorDarkTokens.kt` (v0_210).
  *
  * Tones are plain hex rather than functional colour notations, so the browser's own gamut
- * mapping cannot drift the out-of-gamut ends between engines. The accent scale below is the
- * exception and stays in OKLCH, because an even hue sweep at fixed lightness and chroma is
- * the whole point of that scale.
+ * mapping cannot drift the out-of-gamut ends between engines. Categorical accents use OKLCH
+ * so neighbouring hues can be separated by lightness without increasing chroma.
  *
  * **These are the default theme's 多色 values**, so a visitor with no cookie needs no selector:
  * 多色 is the default 配色方案, and its 单色 counterpart (the second colour, the accent and the
@@ -88,6 +87,7 @@
      quarters of on-primary's contrast against the bar, floored at 4.5:1 (scripts/gen/palette.mjs,
      ASSERTION 19). Everything else that sits on primary keeps on-primary. */
   --md-sys-color-on-primary-variant: #7d1a3c;
+  --md-sys-color-app-bar-loading: #ffe1e5;
   --md-sys-color-primary-container: #ffd9df;
   --md-sys-color-on-primary-container: #3f0017;
 
@@ -290,8 +290,8 @@
   --md-sys-color-media-outline: rgb(var(--md-sys-color-on-media-rgb) / 28%);
 
   /* Categorical pairs for tags and staff roles. Keep the original rating and artist
-     swatches intact. The second set uses its own OKLCH lightness step as well as
-     hue to separate neighbouring colours on small chips and suggestion dots. */
+     swatches intact. The second set uses muted fills and matching ink that also
+     identifies each category on small suggestion dots. */
   --md-sys-color-accent-red: oklch(0.92 0.055 25);
   --md-sys-color-on-accent-red: oklch(0.36 0.095 25);
   --md-sys-color-accent-orange: oklch(0.92 0.055 62);
@@ -309,20 +309,20 @@
   --md-sys-color-accent-purple: oklch(0.92 0.055 315);
   --md-sys-color-on-accent-purple: oklch(0.36 0.095 315);
 
-  --md-sys-color-accent-iris: oklch(0.85 0.08 292);
-  --md-sys-color-on-accent-iris: oklch(0.285 0.11 292);
-  --md-sys-color-accent-rose: oklch(0.85 0.084 349);
-  --md-sys-color-on-accent-rose: oklch(0.285 0.105 349);
-  --md-sys-color-accent-lime: oklch(0.85 0.11 125);
-  --md-sys-color-on-accent-lime: oklch(0.285 0.07 125);
-  --md-sys-color-accent-jade: oklch(0.85 0.09 175);
-  --md-sys-color-on-accent-jade: oklch(0.285 0.052 175);
-  --md-sys-color-accent-glacier: oklch(0.85 0.089 213);
-  --md-sys-color-on-accent-glacier: oklch(0.285 0.049 213);
-  --md-sys-color-accent-honey: oklch(0.85 0.115 78);
-  --md-sys-color-on-accent-honey: oklch(0.285 0.058 78);
-  --md-sys-color-accent-copper: oklch(0.85 0.078 44);
-  --md-sys-color-on-accent-copper: oklch(0.285 0.082 44);
+  --md-sys-color-accent-iris: oklch(0.895 0.034 296);
+  --md-sys-color-on-accent-iris: oklch(0.375 0.055 296);
+  --md-sys-color-accent-slate: oklch(0.875 0.032 248);
+  --md-sys-color-on-accent-slate: oklch(0.37 0.04 248);
+  --md-sys-color-accent-lime: oklch(0.9 0.042 125);
+  --md-sys-color-on-accent-lime: oklch(0.375 0.05 125);
+  --md-sys-color-accent-jade: oklch(0.89 0.034 170);
+  --md-sys-color-on-accent-jade: oklch(0.375 0.044 170);
+  --md-sys-color-accent-glacier: oklch(0.88 0.03 210);
+  --md-sys-color-on-accent-glacier: oklch(0.375 0.04 210);
+  --md-sys-color-accent-honey: oklch(0.9 0.04 80);
+  --md-sys-color-on-accent-honey: oklch(0.375 0.05 80);
+  --md-sys-color-accent-copper: oklch(0.865 0.038 48);
+  --md-sys-color-on-accent-copper: oklch(0.365 0.055 48);
 }
 
 .dark {
@@ -335,6 +335,7 @@
   --md-sys-color-primary: #fdaebe;
   --md-sys-color-on-primary: #65032a;
   --md-sys-color-on-primary-variant: #7d1a3c;
+  --md-sys-color-app-bar-loading: #ffc5d0;
   --md-sys-color-primary-container: #841f40;
   --md-sys-color-on-primary-container: #ffd9df;
   /* The dark ink clears raised and selected containers as well as the page. */
@@ -425,20 +426,20 @@
   --md-sys-color-accent-purple: oklch(0.37 0.075 315);
   --md-sys-color-on-accent-purple: oklch(0.89 0.075 315);
 
-  --md-sys-color-accent-iris: oklch(0.44 0.115 292);
-  --md-sys-color-on-accent-iris: oklch(0.945 0.028 292);
-  --md-sys-color-accent-rose: oklch(0.44 0.11 349);
-  --md-sys-color-on-accent-rose: oklch(0.945 0.032 349);
-  --md-sys-color-accent-lime: oklch(0.44 0.1 125);
-  --md-sys-color-on-accent-lime: oklch(0.945 0.085 125);
-  --md-sys-color-accent-jade: oklch(0.44 0.078 175);
-  --md-sys-color-on-accent-jade: oklch(0.945 0.07 175);
-  --md-sys-color-accent-glacier: oklch(0.44 0.076 213);
-  --md-sys-color-on-accent-glacier: oklch(0.945 0.04 213);
-  --md-sys-color-accent-honey: oklch(0.44 0.085 78);
-  --md-sys-color-on-accent-honey: oklch(0.945 0.046 78);
-  --md-sys-color-accent-copper: oklch(0.44 0.105 44);
-  --md-sys-color-on-accent-copper: oklch(0.945 0.029 44);
+  --md-sys-color-accent-iris: oklch(0.37 0.038 296);
+  --md-sys-color-on-accent-iris: oklch(0.875 0.05 296);
+  --md-sys-color-accent-slate: oklch(0.37 0.036 248);
+  --md-sys-color-on-accent-slate: oklch(0.875 0.045 248);
+  --md-sys-color-accent-lime: oklch(0.37 0.038 125);
+  --md-sys-color-on-accent-lime: oklch(0.875 0.05 125);
+  --md-sys-color-accent-jade: oklch(0.37 0.034 170);
+  --md-sys-color-on-accent-jade: oklch(0.875 0.045 170);
+  --md-sys-color-accent-glacier: oklch(0.37 0.032 210);
+  --md-sys-color-on-accent-glacier: oklch(0.875 0.04 210);
+  --md-sys-color-accent-honey: oklch(0.37 0.038 80);
+  --md-sys-color-on-accent-honey: oklch(0.875 0.05 80);
+  --md-sys-color-accent-copper: oklch(0.37 0.038 48);
+  --md-sys-color-on-accent-copper: oklch(0.875 0.05 48);
 }
 
 /* State-layer opacities — M3's own, from the state token set: hover .08, focus .10,
@@ -978,8 +979,8 @@ body {
   --color-on-accent-purple: var(--md-sys-color-on-accent-purple);
   --color-accent-iris: var(--md-sys-color-accent-iris);
   --color-on-accent-iris: var(--md-sys-color-on-accent-iris);
-  --color-accent-rose: var(--md-sys-color-accent-rose);
-  --color-on-accent-rose: var(--md-sys-color-on-accent-rose);
+  --color-accent-slate: var(--md-sys-color-accent-slate);
+  --color-on-accent-slate: var(--md-sys-color-on-accent-slate);
   --color-accent-lime: var(--md-sys-color-accent-lime);
   --color-on-accent-lime: var(--md-sys-color-on-accent-lime);
   --color-accent-jade: var(--md-sys-color-accent-jade);
@@ -2493,6 +2494,8 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off'])
 [data-tab-pane][data-tab-pane-done],
 [data-image-detail-overlay][data-image-hero-flight] {
   & :is(.m3e-loading-shape, .m3-progress-spin, .m3-progress-arc, .m3-linear-bar, .animate-dot-bounce, .text-shimmer),
+  & .app-bar-wash > span::before,
+  & .app-bar-wash > span::after,
   & .skeleton::after {
     animation-play-state: paused !important;
   }
@@ -3026,6 +3029,89 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
  * closes, so there is no clock to hand the inset over on. */
 [data-dev-banner] + [data-app-bar] {
   padding-top: 0;
+}
+
+/* The full brand surface is the indicator. Keep the ink and seasonal artwork stationary. */
+.app-bar-wash {
+  opacity: 0;
+}
+
+.app-bar-wash > span {
+  position: absolute;
+  inset: 0;
+  background-color: var(--md-sys-color-app-bar-loading);
+}
+
+.app-bar-wash[data-phase='pending'] {
+  opacity: 1;
+  transition: opacity var(--duration-spring-slow-effects) var(--ease-spring-effects);
+}
+
+.app-bar-wash[data-phase='finishing'] {
+  /* A whole band of colour needs the progress spring, not an icon’s exit fade. */
+  transition: opacity calc(var(--motion-base-spring-progress) * var(--motion-scale)) var(--ease-spring-effects);
+}
+
+html:is([data-motion='standard'], [data-motion='custom'][data-motion-feedback='standard']) .app-bar-wash {
+  /* The wave follows the 64dp bar, not the width of the screen. */
+  --wave: 3rem;
+  --sweep: calc(var(--motion-base-sweep) * var(--motion-scale));
+
+  & > span {
+    transform: translateX(calc(-100% - var(--wave) * 0.5));
+  }
+
+  &[data-phase='pending'] > span {
+    transform: translateX(calc(-14% - var(--wave) * 0.5));
+    transition: transform calc(1.75 * var(--sweep)) var(--ease-spring-effects);
+  }
+
+  /* Each half-wave turns at its crest with matching slope and curvature. The two
+   * layers drift in opposite directions, each looping after half the texture.
+   * Overlap the flat fill by 2px to cover subpixel rounding during travel. */
+  &[data-phase] > span::before,
+  &[data-phase] > span::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: calc(100% - 2px);
+    width: var(--wave);
+    height: 400%;
+    background-color: inherit;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 240' preserveAspectRatio='none'%3E%3Cpath d='M0 0H47C47 20 13 40 13 60S47 100 47 120 13 160 13 180 47 220 47 240H0Z'/%3E%3C/svg%3E")
+      no-repeat 0 0 / 100% 100%;
+    animation: app-bar-wave calc(1.75 * var(--sweep)) linear infinite;
+  }
+
+  &[data-phase] > span::after {
+    width: calc(1.25 * var(--wave));
+    height: 300%;
+    opacity: 0.5;
+    animation-direction: reverse;
+    animation-duration: calc(2.25 * var(--sweep));
+    animation-delay: calc(-0.5 * var(--sweep));
+  }
+
+  &[data-phase='finishing'] {
+    transition-delay: var(--duration-spring-layout);
+
+    & > span {
+      transform: translateX(0);
+      transition: transform calc(1.5 * var(--duration-spring-layout)) var(--ease-spring-effects);
+    }
+  }
+}
+
+@keyframes app-bar-wave {
+  to {
+    transform: translateY(-50%);
+  }
+}
+
+@media (forced-colors: active) {
+  .app-bar-progress {
+    display: none;
+  }
 }
 
 /* The home route's floating 图库/论坛 pill covers the bottom of the content whenever it is
@@ -5490,6 +5576,33 @@ a[href] [data-tooltip-anchor] {
   border-start-end-radius: var(--radius-xs);
 }
 
+/* CSS order moves the seams and the two outer ends before the DOM order changes. */
+.m3-sortable-rows {
+  row-gap: 2px;
+}
+
+.m3-sortable-rows > .m3-row {
+  margin-top: 0;
+}
+
+.m3-sortable-rows > .m3-row[data-order-edge] {
+  border-radius: var(--radius-xs);
+}
+
+.m3-sortable-rows > .m3-row[data-order-edge='first'] {
+  border-start-start-radius: var(--radius-lg);
+  border-start-end-radius: var(--radius-lg);
+}
+
+.m3-sortable-rows > .m3-row[data-order-edge='last'] {
+  border-end-start-radius: var(--radius-lg);
+  border-end-end-radius: var(--radius-lg);
+}
+
+.m3-sortable-rows > .m3-row[data-dragging] {
+  border-radius: var(--radius-lg);
+}
+
 /* `DataTable`'s wide grid relies on `grid-template-columns: subgrid` (Chrome 117+); engines
    without subgrid skip the named `table` query container so every `@2xl/table:*` query
    evaluates false and rows remain in the labelled narrow card layout. */
@@ -5565,6 +5678,54 @@ a[href] [data-tooltip-anchor] {
     border-end-start-radius: inherit;
     border-end-end-radius: inherit;
   }
+}
+
+/* The heading flattens into the body as it opens. CSS retargets the painted corners
+   on a reversal or when a pair changes columns, without retiming the controls. */
+.settings-details > button,
+.settings-pair > .m3-row {
+  transition: border-radius calc(var(--motion-base-spring-default-effects) * var(--motion-scale-list))
+    var(--ease-spring-effects);
+}
+
+/* Peer settings continue the outer row’s corners, with only a small seam between them. */
+.settings-pair > .m3-row:first-child {
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+}
+
+.settings-pair > .m3-row:last-child {
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+}
+
+/* In two columns, turn the ordinary vertical seam sideways. */
+@container page (width >= 42rem) {
+  .settings-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 2px;
+  }
+
+  .settings-pair > .m3-row:first-child {
+    border-start-end-radius: var(--radius-xs);
+    border-end-start-radius: inherit;
+  }
+
+  .settings-pair > .m3-row:last-child {
+    margin-top: 0;
+    border-start-end-radius: inherit;
+    border-end-start-radius: var(--radius-xs);
+  }
+}
+
+/* The outer group paints the body, so its bottom corners follow the expanding edge. */
+.settings-details .m3-row {
+  margin-top: 0;
+  background-color: transparent;
+}
+
+.settings-details .settings-pair {
+  column-gap: 0;
 }
 
 /* Full-height controls and their capsule caps derive from the same step. */
@@ -6076,6 +6237,7 @@ button[role='combobox'][data-shape] {
 .m3-option-list {
   --list-fill: var(--md-sys-color-surface-container);
   --list-bleed: 1.5rem;
+  --list-joint: calc(var(--radius-xs) / 2);
   --list-outset: calc(-1 * var(--list-bleed));
 }
 
@@ -6112,24 +6274,35 @@ button[role='combobox'][data-shape] {
   --list-end-radius: var(--radius-xs);
 }
 
+/* Paint the first 4dp on the stationary panel. Split both shadows and the moving
+   backing inside that same-colour band, so subpixel rounding cannot repaint a row
+   of trigger pixels as the plate translates, even at fractional display scales. */
+[data-list-position='below'] {
+  background-image: linear-gradient(var(--list-fill) var(--radius-xs), transparent var(--radius-xs));
+}
+
+[data-list-position='above'] {
+  background-image: linear-gradient(to top, var(--list-fill) var(--radius-xs), transparent var(--radius-xs));
+}
+
 [data-list-position='below']::after {
   top: calc(-1 * var(--list-trigger-height));
   border-radius: var(--list-start-radius) var(--list-end-radius) 0 0;
-  clip-path: inset(var(--list-outset) var(--list-outset) var(--list-bleed));
+  clip-path: inset(var(--list-outset) var(--list-outset) calc(var(--list-bleed) - var(--list-joint)));
 }
 
 [data-list-position='above']::after {
   bottom: calc(-1 * var(--list-trigger-height));
   border-radius: 0 0 var(--list-end-radius) var(--list-start-radius);
-  clip-path: inset(var(--list-bleed) var(--list-outset) var(--list-outset));
+  clip-path: inset(calc(var(--list-bleed) - var(--list-joint)) var(--list-outset) var(--list-outset));
 }
 
 [data-list-position='below'] > [data-list-paint] {
-  clip-path: inset(0 var(--list-outset) var(--list-outset));
+  clip-path: inset(var(--list-joint) var(--list-outset) var(--list-outset));
 }
 
 [data-list-position='above'] > [data-list-paint] {
-  clip-path: inset(var(--list-outset) var(--list-outset) 0);
+  clip-path: inset(var(--list-outset) var(--list-outset) var(--list-joint));
 }
 
 [data-list-surface]::after {

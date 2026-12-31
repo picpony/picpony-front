@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import PicLightbox from '@/components/PicLightbox';
+import OriginalPreview from '@/components/detail/OriginalPreview';
 import { lightboxSlide } from '@/components/lightboxSlide';
 import { SLIDESHOW_LOOKAHEAD } from '@/components/LightboxSlideshow';
 import { showToast } from '@/components/Toast';
@@ -189,11 +190,18 @@ function SingleImage(props: DetailLightboxProps) {
   const slide = lightboxSlide(props.image, false, props.translated);
   const pending = transfer && loaded?.transfer !== transfer;
   const resolved = transfer && loaded?.transfer === transfer ? loaded.src : props.originalSrc;
+  const placeholder = pending ? (
+    <OriginalPreview transfer={transfer} />
+  ) : transfer && !resolved ? (
+    <span className="text-body-m text-on-media" role="status">
+      原图加载失败，请关闭后重试
+    </span>
+  ) : undefined;
   return (
     <PicLightbox
       open
       close={props.close}
-      originalState={pending ? 'loading' : transfer && !resolved ? 'failed' : undefined}
+      slidePlaceholder={placeholder}
       originalSrc={resolved ?? undefined}
       slides={slide ? [slide] : []}
       onDownload={props.onDownload}

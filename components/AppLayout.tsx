@@ -27,6 +27,7 @@ import Logo from './Logo';
 import Avatar from './Avatar';
 import { CountBadge } from './Badge';
 import DevBanner from './DevBanner';
+import AppBarProgress from './AppBarProgress';
 import OfflineBanner from './OfflineBanner';
 import BannerAnnouncementBar from './BannerAnnouncementBar';
 import CompanionHost from './mascot/CompanionHost';
@@ -43,7 +44,8 @@ import { BackgroundLocationProvider, useBackgroundSearchParams } from './Backgro
 import { readDetailBackground, rememberDetailBackground } from '@/lib/detailBackground';
 import { bindResourceRefresh, clearAllResources, SKIP, useResource } from '@/lib/resource';
 import { clearScreenState } from '@/lib/screenState';
-import { sessionUser, unreadCounts } from '@/lib/resources';
+import { sessionUser, tagEntry, tagSuggestions, unreadCounts } from '@/lib/resources';
+import { bindTagGlossaryRefresh } from '@/lib/tagTranslations';
 /* The runtime store only: the engine binds itself where a picture can open, and the shell renders
    on every route — see `lib/hero/runtime.ts`. */
 import type { ImageHeroRuntimeState } from '@/lib/hero/types';
@@ -103,6 +105,7 @@ import {
   mergeSessionUser,
   readToken,
   readUserInfo,
+  removeLegacyDerpiKey,
   updateUserInfo,
   useMediaQuery,
   useSession,
@@ -126,27 +129,13 @@ import { parseSidebarMode, type SidebarMode } from '@/lib/sidebarMode';
  */
 const FULL_PREFETCH = 'full' as NonNullable<Parameters<ReturnType<typeof useRouter>['prefetch']>[1]>['kind'];
 
-/**
- * The account's Derpibooru key, mirrored where the request layer reads it. Outside the component
- * on purpose: the React Compiler cannot lower a conditional inside a try block, and one inside
- * the shell's session effect made it skip the whole shell.
- */
-function mirrorDerpiApiKey(key: unknown) {
-  try {
-    if (typeof key === 'string' && key) localStorage.setItem(LS_KEYS.derpiApiKey, key);
-    else localStorage.removeItem(LS_KEYS.derpiApiKey);
-  } catch {
-    /* Blocked storage: the key stays in the session object, which is where reads go. */
-  }
-}
-
 function SearchBar() {
   const router = useRouter();
   const pathname = usePathname();
   const intent = useIntentPrefetch(() => {
     if (pathname === '/search') return;
     router.prefetch('/search');
-    /* The artwork and the quick tags — what the empty screen shows first. */
+    /* The artwork — what the empty screen shows first. */
     prefetchRoute('/search');
   });
 
@@ -780,6 +769,14 @@ export default function AppLayout({
   /* Coming back to the tab after a while, and coming back online, re-read whatever is on screen —
      underneath it, with no loading state and nothing removed. See `bindResourceRefresh`. */
   useEffect(() => bindResourceRefresh(), []);
+  useEffect(
+    () =>
+      bindTagGlossaryRefresh(() => {
+        tagEntry.invalidate();
+        tagSuggestions.invalidate();
+      }),
+    [],
+  );
 
   /* The animation engine, after the page is on screen: both are needed at the *first
    * interaction*, which is at minimum a user gesture away, so neither belongs in the
@@ -838,6 +835,7 @@ export default function AppLayout({
      and a change in another tab alike. Initial hydration adopts the current token
      without remounting the public SSR content or discarding the login's warm read. */
   useEffect(() => {
+    removeLegacyDerpiKey();
     let previous = readToken();
     const changed = () => {
       const current = readUserInfo();
@@ -849,9 +847,9 @@ export default function AppLayout({
         setSessionEpoch((epoch) => epoch + 1);
       }
       previous = next;
-      mirrorDerpiApiKey(current?.derpiApiKey);
     };
     const onStorage = (event: StorageEvent) => {
+      if (event.key === LS_KEYS.derpiApiKey || event.key === LS_KEYS.userInfo) removeLegacyDerpiKey();
       if (event.key === null || event.key === LS_KEYS.userInfo) changed();
     };
     window.addEventListener('user_info_updated', changed);
@@ -869,7 +867,17 @@ export default function AppLayout({
      The badge also **polls every 60s while the tab is visible** (decision 13): a
      message arriving while the user reads a thread must reach the bell without a
      navigation. `refetchInterval` skips hidden and offline ticks and reads once on return. */
-  const session = useResource(sessionUser, token ? { token } : SKIP);
+  /* A binding changed on another device must also retire an already open private list,
+     including one underneath an image detail. Only refresh account data, not the list itself. */
+  const watchesBinding =
+    backgroundPathname === '/upload' ||
+    backgroundPathname === '/block-groups' ||
+    backgroundPathname === '/favorites' ||
+    backgroundPathname === '/settings' ||
+    (storedUser?.id != null && backgroundPathname === `/user/${storedUser.id}`);
+  const session = useResource(sessionUser, token ? { token } : SKIP, {
+    refetchInterval: watchesBinding ? 60_000 : undefined,
+  });
   const unread = useResource(unreadCounts, token ? { token } : SKIP, { refetchInterval: 60_000 });
 
   /* `/messages` marking a tab read moves this badge with no event and no second request: it
@@ -885,8 +893,8 @@ export default function AppLayout({
   const forumUnread = token ? (unread.data?.forum ?? 0) : 0;
 
   /* Fold the server's answer back into storage. Separate from the read because it is a
-     *write*: `mergeSessionUser` keeps the three client-held fields the server does not return
-     (`token`, `csrfToken`, `derpiApiKey`) and hands the rest over. Guarded on the serialised
+     *write*: `mergeSessionUser` preserves the bearer and CSRF tokens and guards against
+     a credential change that raced this read. Guarded on the serialised
      result so a cache hit does not set an identical object and re-render the whole shell. */
   useEffect(() => {
     const result = session.data;
@@ -1139,6 +1147,7 @@ export default function AppLayout({
             inert={chromeInert || undefined}
             className="relative box-content flex h-16 shrink-0 select-none items-center bg-primary text-on-primary-variant [--touch-floor:48px] pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(6.5rem,env(safe-area-inset-left))] sm:pr-[max(6.5rem,env(safe-area-inset-right))]"
           >
+            <AppBarProgress pathname={pathname} search={liveSearch} covered={detailCovers} />
             <span
               aria-hidden="true"
               className="seasonal-bar pointer-events-none absolute inset-x-0 bottom-0 h-16 overflow-hidden"

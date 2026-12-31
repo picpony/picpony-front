@@ -79,7 +79,7 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_BUILD_ID: BUILD_ID,
     // Freeze even the default so runtime .env files cannot split SSR, BFF and client routing.
-    NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN ?? '',
+    NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: process.env.NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN ?? '',
   },
   experimental: {
     optimizePackageImports: ['react-icons/md'],

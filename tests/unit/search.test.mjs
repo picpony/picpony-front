@@ -17,6 +17,8 @@ const env = installBrowserEnv();
 
 const query = await import('@/lib/searchQuery.ts');
 const state = await import('@/lib/searchState.ts');
+const shortcuts = await import('@/lib/searchShortcuts.ts');
+const { shortcutSelection, toggleShortcut } = await import('@/lib/shortcutSelection.ts');
 const { semanticConfigFrom } = await import('@/app/search/semantic.server.ts');
 const semantic = await import('@/lib/api/semantic.ts');
 const { SEARCH_IMAGE_API } = await import('@/lib/constants.ts');
@@ -48,6 +50,104 @@ test('top-level terms split at commas outside groups and quotes, full-width comm
   assert.equal(query.normalizeSearchText('  小蝶，雨天 ,  '), '小蝶,雨天');
 });
 
+test('shortcut order resolves live groups, appending imports only to the management list', () => {
+  const groups = [1, 2, 3, 4].map((id) => ({ id, name: `group ${id}`, tags: id === 3 ? [] : ['pony'] }));
+  const order = shortcuts.groupIds([4, -1, 4, true, 23, 3, 2.5, 1]);
+  assert.deepEqual(order, [4, 23, 3, 1]);
+  assert.deepEqual(shortcuts.orderedGroups(groups, order), [groups[3], groups[2], groups[0], groups[1]]);
+  assert.deepEqual(shortcuts.orderedGroups(groups, order, true), [groups[3], groups[0]]);
+  assert.deepEqual(shortcuts.orderedGroups(groups, [], true), []);
+  assert.deepEqual(shortcuts.orderedGroups(groups, []), groups);
+  assert.deepEqual(shortcuts.toggleGroupPin(groups, [4, 23, 1], 2), [4, 1, 2]);
+  assert.deepEqual(shortcuts.toggleGroupPin(groups, [4, 23, 1], 4), [1]);
+  assert.deepEqual(shortcuts.quickTags([' Pony ', 'pony', false, 'a,b', 'x'.repeat(300), 'artist:test']), [
+    'pony',
+    'artist:test',
+  ]);
+});
+
+test('shortcut fill preserves filters, quoted terms and negations and never appends duplicates', () => {
+  const draft = 'Pony, -safe, (night OR day), upvotes.gte:10， ';
+  const tags = ['pony', 'safe', 'princess luna (season 1)', 'SAFE'];
+  const fill = shortcuts.fillSearchTags(draft, tags);
+  assert.equal(fill.text, 'Pony, -safe, (night OR day), upvotes.gte:10, safe, "princess luna (season 1)"');
+  assert.deepEqual(fill.added, ['safe', '"princess luna (season 1)"']);
+  assert.equal(shortcuts.fillSearchTags(fill.text, tags).text, fill.text);
+  assert.equal(shortcuts.fillSearchTags('', ['night', 'moon']).text, 'night, moon');
+  assert.equal(shortcuts.fillSearchTags('night, ', ['NIGHT']).text, 'night, ');
+  assert.equal(shortcuts.fillSearchTags('"night"', ['NIGHT']).added.length, 0);
+});
+
+test('shortcut toggles match complete top-level terms and undo only the additions', () => {
+  const draft = '"PoNy", -safe, (night OR day), upvotes.gte:10, "a, b"';
+  const tags = ['pony', 'safe', 'luna (season 1)', 'a"b', 'c\\d'];
+  const initial = shortcutSelection(draft);
+  assert.equal(initial.has(['pony']), true);
+  assert.equal(initial.has(['night']), false);
+  assert.equal(initial.has(['safe']), false);
+  assert.equal(initial.has(tags), false);
+  const { selection, added, prefix } = toggleShortcut(initial, 'group:1', tags);
+  assert.equal(prefix, `${draft}, `);
+  assert.deepEqual(added, ['safe', '"luna (season 1)"', String.raw`"a\"b"`, String.raw`"c\\d"`]);
+  assert.equal(selection.has(tags), true);
+  assert.equal(selection.text, prefix + added.join(', '));
+  const undone = toggleShortcut(selection, 'group:1', tags);
+  assert.equal(undone.selection.text, draft);
+  assert.deepEqual(undone.added, []);
+  assert.equal(
+    toggleShortcut(undone.selection, 'tag:pony', ['pony']).selection.text,
+    '-safe, (night OR day), upvotes.gte:10, "a, b"',
+  );
+});
+
+test('overlapping groups release shared terms only with their last owner, in either order', () => {
+  const first = ['pony', 'sun', 'sky'];
+  const second = ['SUN', 'cloud'];
+  const start = toggleShortcut(shortcutSelection(''), 'tag:pony', ['pony']).selection;
+  const one = toggleShortcut(start, 'group:1', first).selection;
+  const both = toggleShortcut(one, 'group:2', second).selection;
+  assert.equal(both.text, 'pony, sun, sky, cloud');
+  const onlySecond = toggleShortcut(both, 'group:1', first).selection;
+  assert.equal(onlySecond.text, 'pony, sun, cloud');
+  assert.equal(toggleShortcut(onlySecond, 'group:2', second).selection.text, start.text);
+  const onlyFirst = toggleShortcut(both, 'group:2', second).selection;
+  assert.equal(onlyFirst.text, one.text);
+  assert.equal(toggleShortcut(onlyFirst, 'group:1', first).selection.text, start.text);
+});
+
+test('a broken group leaves its surviving terms in the draft before a later group borrows them', () => {
+  const first = toggleShortcut(shortcutSelection(''), 'group:1', ['night', 'moon']).selection;
+  const later = ['night', 'lake'];
+  for (const draft of [
+    toggleShortcut(first, 'tag:moon', ['moon']).selection,
+    shortcutSelection('"Night", -rain', first),
+  ]) {
+    const picked = toggleShortcut(draft, 'group:2', later).selection;
+    assert.equal(picked.text, draft.text + ', lake');
+    assert.equal(toggleShortcut(picked, 'group:2', later).selection.text, draft.text);
+  }
+});
+
+test('tag removal, draft edits and clearing reconcile selected groups without stale claims', () => {
+  const tags = ['pony', 'sun', 'sky'];
+  const other = ['sun', 'cloud'];
+  const one = toggleShortcut(shortcutSelection('Pony'), 'group:1', tags).selection;
+  const both = toggleShortcut(one, 'group:2', other).selection;
+  const partial = toggleShortcut(both, 'tag:sky', ['sky']).selection;
+  assert.equal(partial.has(tags), false);
+  assert.equal(partial.has(other), true);
+  assert.equal(toggleShortcut(partial, 'group:2', other).selection.text, 'Pony');
+
+  const edited = shortcutSelection('Pony, "Sun", sky, -rain', one);
+  assert.equal(toggleShortcut(edited, 'group:1', tags).selection.text, 'Pony, -rain');
+  const incomplete = shortcutSelection('Pony, (night OR');
+  assert.equal(toggleShortcut(incomplete, 'group:1', tags).selection.text, incomplete.text);
+  const cleared = shortcutSelection('', one);
+  assert.equal(cleared.has(tags), false);
+  const typed = shortcutSelection('Pony，sun, sky, -rain', cleared);
+  assert.equal(toggleShortcut(typed, 'group:1', tags).selection.text, '-rain');
+});
+
 test('advanced conditions are parsed out of the query and written back in place, never appended', () => {
   const parsed = query.parseSearchFilters(
     'pony, upvotes.gte:100, Aspect_Ratio.GT: 1, animated:true, created_at.gte:1 weeks ago',
@@ -74,13 +174,6 @@ test('advanced conditions are parsed out of the query and written back in place,
   const kept = query.parseSearchFilters('upvotes.gt:5, -animated:true');
   assert.deepEqual(kept.terms, ['upvotes.gt:5', '-animated:true'], 'conditions the panel cannot express stay terms');
   assert.equal(query.countSearchFilters(kept.filters), 0);
-});
-
-test('quick tags toggle a top-level term, case-insensitively', () => {
-  assert.equal(query.toggleQueryTerm('', 'fluttershy'), 'fluttershy');
-  assert.equal(query.toggleQueryTerm('fluttershy', 'safe'), 'fluttershy, safe');
-  assert.equal(query.toggleQueryTerm('Fluttershy, safe', 'fluttershy'), 'safe');
-  assert.equal(query.queryHasTerm('a, B', 'b'), true);
 });
 
 test('semantic eligibility is the original front end’s: Chinese words and no query syntax', () => {
@@ -394,25 +487,9 @@ test('semanticSearch carries the assistant context and returns the receipt as se
   );
 });
 
-test('feedback posts the proof; quick tags and suggestions read the backend rows', async () => {
+test('feedback posts the proof; suggestions read the backend rows', async () => {
   const calls = stubFetch((url) => {
     if (url.startsWith('/api/v1/search/feedback')) return [201, { success: true, message: '感谢反馈！' }];
-    if (url.startsWith('/api/v1/dictionary/quick-tags')) {
-      return [
-        200,
-        {
-          tags: {
-            rating: [
-              { en: 'safe', cn: '安全', category: 'rating' },
-              { en: 'safe', cn: 'x', category: 'rating' },
-            ],
-            species: [],
-            character: [{ en: 'fluttershy', cn: '未翻译', category: 'character' }],
-            general: [],
-          },
-        },
-      ];
-    }
     const row = { aliases: [], description: '', restricted: false, sensitive: false };
     return [
       200,
@@ -455,11 +532,6 @@ test('feedback posts the proof; quick tags and suggestions read the backend rows
     engine: 'a/b',
   });
   assert.equal(new Headers(calls[0].init.headers).get('Authorization'), 'Bearer user-token');
-
-  const groups = await semantic.getQuickTags();
-  assert.deepEqual(groups.rating, [{ en: 'safe', cn: '安全' }], 'one row per tag');
-  assert.deepEqual(groups.character, [{ en: 'fluttershy', cn: '' }], '未翻译 is no name');
-  assert.deepEqual(groups.species, []);
 
   const rows = await semantic.suggestTags('柔');
   assert.equal(rows.length, 1, 'a sensitive tag is not offered');
@@ -567,4 +639,42 @@ test('image search transports target the unified /api/search/* BFF routes', asyn
   });
   assert.equal(result.total, 1);
   assert.equal(result.images[0].id, 7);
+});
+
+test('D1 public lookup preserves full tag names, does not paginate, and distinguishes errors', async () => {
+  const name = 'oc:Littlepip (alternate) & 100%';
+  const tag = {
+    id: 77,
+    en: name,
+    cn: '小皮',
+    aliases: ['小马'],
+    description: '说明',
+    search_count: 5,
+    category: 'oc',
+    restricted: false,
+    sensitive: false,
+  };
+  const calls = [];
+  let payload = { tag };
+  env.setFetch(async (url, init) => {
+    calls.push(new URL(url, 'https://app.invalid'));
+    assert.equal(new Headers(init.headers).get('authorization'), null);
+    return payload === null
+      ? Response.json({ error: { code: 'BUSY', message: '暂不可用' } }, { status: 503 })
+      : Response.json(payload);
+  });
+  assert.equal((await semantic.lookupTag(name)).id, 77);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].pathname, '/api/v1/dictionary/tags/exact');
+  assert.equal(calls[0].searchParams.get('name'), name);
+  assert(!calls[0].searchParams.has('suggest'));
+  payload = { tag: null };
+  assert.equal(await semantic.lookupTag(name), null);
+  payload = { tag: { ...tag, sensitive: true } };
+  assert.equal(await semantic.lookupTag(name), null);
+  payload = { tag: { ...tag, en: 'littlepip' } };
+  await assert.rejects(semantic.lookupTag(name), { kind: 'invalid' });
+  payload = null;
+  await assert.rejects(semantic.lookupTag(name), { status: 503 });
+  assert.equal(calls.length, 5);
 });

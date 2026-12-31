@@ -1,4 +1,5 @@
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
+import { DERPI_ACCOUNT_READ, type DerpiCredential } from '@/lib/derpiCredential';
 import { randomId } from '@/lib/utils';
 import type { PonyImage } from '@/lib/types/image';
 import type { ProfileFaveFolder } from '@/lib/types/user';
@@ -596,35 +597,20 @@ export interface DerpiFavesPage {
   total: number;
 }
 
-/**
- * The account's Derpibooru favourites (`my:faves`, which only the account's own API key can
- * ask for), newest first — **through the Everything filter**, like every favourites lookup here,
- * so the device's settings are applied after the read and the page can say how many it withheld
- * (C11; the original front end wrote the device's exclusions into the query instead, so that tab
- * and the PicPony one disagreed, R5-024). The key travels in the query as Derpibooru requires.
- */
+/** Rust reads `my:faves` through Everything; the pane filters and counts withheld rows locally. */
 export async function getDerpiFaves(
-  apiKey: string,
+  { token, revision }: DerpiCredential,
   page: number,
   perPage: number,
   signal?: AbortSignal,
 ): Promise<DerpiFavesPage> {
-  const params = new URLSearchParams({
-    q: 'my:faves',
-    page: String(page),
-    per_page: String(perPage),
-    sf: 'created_at',
-    sd: 'desc',
-    key: apiKey,
-    filter_id: String(EVERYTHING_FILTER),
-  });
-  const res = await proxyFetch(`${DERPIBOORU_API_BASE}/search/images?${params}`, {
-    cache: 'no-store',
+  const data = await api<{ images?: unknown; total?: unknown }>('GET', '/me/derpi/favorites', {
+    token,
+    ...DERPI_ACCOUNT_READ,
     signal,
-    requiresKey: true,
+    query: { expected_credential_revision: revision, page, per_page: perPage },
   });
-  const data = await readObject<{ images?: unknown; total?: unknown }>(res);
-  if (!Array.isArray(data.images)) throw new ApiError('invalid');
+  if (!Array.isArray(data?.images)) throw new ApiError('invalid');
   const images = pictureRows(data.images);
   const total = typeof data.total === 'number' && Number.isFinite(data.total) ? Math.max(0, data.total) : images.length;
   return { images, total };

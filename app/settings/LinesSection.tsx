@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from 'react';
 import { MdRefresh } from '@/components/icons/common';
-import { MdSpeed } from '@/components/icons/settings';
+import { MdSpeed, MdTroubleshoot } from '@/components/icons/settings';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
+import ButtonLink from '@/components/ButtonLink';
 import Collapse from '@/components/Collapse';
-import Select from '@/components/Select';
+import Select, { type SelectOption } from '@/components/Select';
 import SwapContent from '@/components/SwapContent';
 import ToggleSwitch from '@/components/ToggleSwitch';
+import { galleryBlock, gallerySchedule, lastGalleryChoice, subscribeGallery } from '@/lib/api/galleryScheduler';
 import { ICON } from '@/lib/icons';
 import { MEDIA_METHOD_LABELS, MEDIA_METHODS } from '@/lib/mediaControl';
 import type { MediaMethod } from '@/lib/mediaRoute';
@@ -40,9 +42,11 @@ import {
   refreshRoutePolicy,
   subscribeRouteState,
 } from '@/lib/route';
+import { modes } from '@/lib/routePlan';
 import { useMediaAcceleration, useMediaMethod } from '@/lib/mediaSizeContext';
-import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
+import { API_RELAY_SETTING, changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import MediaSpeedTest from './MediaSpeedTest';
+import { SettingsDetails, SettingsPair } from './SettingsGroup';
 import { ROW_CLASS, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 
 const MEDIA_METHOD_OPTIONS = MEDIA_METHODS.map((value) => ({ value, label: MEDIA_METHOD_LABELS[value] }));
@@ -63,8 +67,8 @@ const IMAGE_SIZE_OPTIONS: { value: DetailImageSize; label: string }[] = [
 ];
 
 const DETAIL_SIZE_DESCRIPTIONS: Record<DetailImageSize, string> = {
-  medium: '加载更快，点开仍可查看原图',
-  large: '细节更清晰，点开可查看原图',
+  medium: '加载更快，仍可查看原图',
+  large: '更清晰，仍可查看原图',
 };
 
 const SLIDESHOW_SIZE_DESCRIPTIONS: Record<SlideshowImageSize, string> = {
@@ -72,16 +76,19 @@ const SLIDESHOW_SIZE_DESCRIPTIONS: Record<SlideshowImageSize, string> = {
   large: '放映时保留更多细节',
 };
 
-const DETAIL_IMAGE_SHORT_LABELS: Record<DetailImageSize, string> = {
-  medium: '标准 800px',
-  large: '高清 1280px',
+const SIZE_LABELS: Record<GalleryImageSize | DetailImageSize | DetailVideoSize | SlideshowImageSize, string> = {
+  small: '320px',
+  medium: '800px',
+  large: '1280px',
+  full: '原画',
+  follow: '跟随图片',
 };
 
-const DETAIL_VIDEO_SIZE_OPTIONS: { value: DetailVideoSize; label: string }[] = [
+const DETAIL_VIDEO_SIZE_OPTIONS: SelectOption<DetailVideoSize>[] = [
   { value: 'follow', label: '跟随图片规格' },
   { value: 'medium', label: '标准（800px）' },
   { value: 'large', label: '高清（1280px）' },
-  { value: 'full', label: '原画（原始分辨率）' },
+  { value: 'full', label: '原画', supporting: '原始分辨率' },
 ];
 
 const DETAIL_VIDEO_SIZE_DESCRIPTIONS: Record<ResolvedDetailVideoSize, string> = {
@@ -100,16 +107,36 @@ const INITIAL = {
   pinned: null as MediaMethod | null,
 };
 
-/**
- * 性能与加速. The API line in force is not only this user's business: an administrator can pin
- * the whole site (`lib/route.ts`). When pinned, the API switch hides and the section says who
- * decided; 当前线路 still reports what is in use, and 重新检测 re-reads the policy either way.
- *
- * Subscribed rather than read once, because a policy refresh or preference change can move the
- * line while this is open; state plus an effect rather than `useSyncExternalStore`, whose client
- * snapshot is read during hydration and would report the device's real line against server HTML
- * built from the SSR fallback.
- */
+/** A protection hold applies to both the base line and scheduled reads, including across tabs. */
+function GalleryStatus() {
+  const [info, setInfo] = useState('');
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      clearTimeout(timer);
+      const h = galleryBlock();
+      const left = Math.ceil((h.until - Date.now()) / 1000);
+      const p = gallerySchedule()?.plan;
+      const choice = lastGalleryChoice();
+      setInfo(
+        left > 0
+          ? `图库请求已暂停 · ${h.reason} · 剩余 ${left} 秒`
+          : p && p.mode !== 'legacy'
+            ? `公开图库：${modes[p.mode]}${p.shadow ? '（影子模式，仍使用基础线路）' : ''}${choice ? ` · ${choice}` : ''}`
+            : '',
+      );
+      if (left > 0) timer = setTimeout(update, 1000);
+    };
+    update();
+    const unsubscribe = subscribeGallery(update);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, []);
+  return info ? <p className="mb-3 text-body-m text-on-surface-variant wrap-anywhere">{info}</p> : null;
+}
+
 export default function LinesSection() {
   const [lines, setLines] = useState(INITIAL);
   useEffect(() => {
@@ -128,7 +155,7 @@ export default function LinesSection() {
   }, []);
   const [refreshing, setRefreshing] = useState(false);
 
-  const relay = useSyncedSetting('useHongKongRelay');
+  const apiRelayEnabled = useSyncedSetting(API_RELAY_SETTING);
   const accelerated = useMediaAcceleration();
   const method = useMediaMethod();
   const canChoose = accelerated && !lines.pinned;
@@ -146,150 +173,177 @@ export default function LinesSection() {
     setRefreshing(false);
   };
 
-  const forced = lines.apiForced ? 'API 线路已由管理员统一指定' : undefined;
-
   return (
-    <SettingsSection
-      title="性能与加速"
-      icon={<MdSpeed size={ICON.control} />}
-      subtitle={forced}
-      actions={
-        <Button size="xs" variant="tonal" icon={<MdRefresh />} loading={refreshing} onClick={refresh}>
-          重新检测
-        </Button>
-      }
-    >
-      {/* Which line is actually in use — not always what the switch says: an administrator can
-          pin one, and a policy refresh can update it mid-session. The row reports; the switch asks. */}
-      <SettingsRow
-        label="当前线路"
-        badge={
-          lines.apiForced ? (
-            <Badge tone="warning" size="sm">
-              全站强制
-            </Badge>
-          ) : undefined
+    <>
+      <SettingsSection
+        title="加载与画质"
+        icon={<MdSpeed size={ICON.control} />}
+        status={<GalleryStatus />}
+        actions={
+          <Button size="xs" variant="tonal" icon={<MdRefresh />} loading={refreshing} onClick={refresh}>
+            重新检测
+          </Button>
         }
-        supporting={lines.ready ? `API：${lines.api}` : '检测中…'}
-      />
-      {!lines.apiForced && (
-        <SwitchRow
-          label="启用 PicPony API"
-          description="通过 PicPony 获取图库数据，关闭后直连原站"
-          checked={relay}
-          onChange={(on) => changeSyncedSetting('useHongKongRelay', on)}
-        />
-      )}
-      <div className={ROW_CLASS}>
-        <div className="min-w-0 flex-1">
-          <SwapContent contentKey={lines.mediaForced ? (lines.pinned ?? 'forced') : 'local'}>
-            {lines.mediaForced ? (
-              <div className="flex min-h-10 items-center justify-between gap-4">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                  <span className="text-label-l text-on-surface">媒体加速</span>
-                  <Badge tone="primary">{lines.pinned ? '全站指定' : '全站开启'}</Badge>
+      >
+        {lines.apiForced ? (
+          <SettingsRow
+            label="基础线路"
+            badge={
+              <Badge tone="warning" size="sm">
+                全站强制
+              </Badge>
+            }
+            supporting={`API：${lines.api}，已由管理员统一指定`}
+          />
+        ) : (
+          <SwitchRow
+            label="启用 PicPony API"
+            description={
+              lines.ready
+                ? `基础线路：${lines.api}。${apiRelayEnabled ? '关闭后改为直连 Derpibooru' : '开启后改用 PicPony 中转'}`
+                : '正在检测线路…'
+            }
+            checked={apiRelayEnabled}
+            onChange={(on) => changeSyncedSetting(API_RELAY_SETTING, on)}
+          />
+        )}
+        <div className={ROW_CLASS}>
+          <div className="min-w-0 flex-1">
+            <SwapContent contentKey={lines.mediaForced ? (lines.pinned ?? 'forced') : 'local'}>
+              {lines.mediaForced ? (
+                <div className="flex min-h-10 items-center justify-between gap-4">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <span className="text-label-l text-on-surface">媒体加速</span>
+                    <Badge tone="primary">{lines.pinned ? '全站指定' : '全站开启'}</Badge>
+                  </div>
+                  {lines.pinned && (
+                    <output aria-label="媒体加速方式" className="text-label-l text-on-surface">
+                      {MEDIA_METHOD_LABELS[lines.pinned]}
+                    </output>
+                  )}
                 </div>
-                {lines.pinned && (
-                  <output aria-label="媒体加速方式" className="text-label-l text-on-surface">
-                    {MEDIA_METHOD_LABELS[lines.pinned]}
-                  </output>
-                )}
+              ) : (
+                <ToggleSwitch
+                  layout="row"
+                  label="媒体加速"
+                  description="加速大图、高清视频和原图下载"
+                  checked={accelerated}
+                  onChange={changeMediaAcceleration}
+                />
+              )}
+            </SwapContent>
+            <Collapse open={canChoose}>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
+                <span className="text-label-l text-on-surface">媒体加速方式</span>
+                <Select
+                  size="sm"
+                  className="ml-auto"
+                  value={method}
+                  disabled={!canChoose}
+                  onChange={changeMediaMethod}
+                  aria-label="媒体加速方式"
+                  options={MEDIA_METHOD_OPTIONS}
+                />
               </div>
-            ) : (
-              <ToggleSwitch
-                layout="row"
-                label="媒体加速"
-                description="加速大图、高清视频和原图下载"
-                checked={accelerated}
-                onChange={changeMediaAcceleration}
-              />
-            )}
-          </SwapContent>
-          <Collapse open={canChoose}>
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
-              <span className="text-label-l text-on-surface">媒体加速方式</span>
-              <Select
-                size="sm"
-                className="ml-auto"
-                value={method}
-                disabled={!canChoose}
-                onChange={changeMediaMethod}
-                aria-label="媒体加速方式"
-                options={MEDIA_METHOD_OPTIONS}
-              />
-            </div>
-          </Collapse>
+            </Collapse>
+          </div>
         </div>
-      </div>
-      <MediaSpeedTest accelerated={accelerated} method={method} />
-      <SwitchRow
-        label="并行加载"
-        description="分段加载大原图，加快查看和保存"
-        checked={parallel}
-        onChange={changeParallelMedia}
-      />
-      {/* Device-local image clarity presets: stay visible even when an admin pins request lines,
-          and stay off cloud sync so a phone and a desktop can hold independent choices. */}
-      <SettingsRow
-        label="瀑布流图片大小"
-        wrap="sm"
-        supporting={GALLERY_SIZE_DESCRIPTIONS[gallerySize]}
-        action={
-          <Select
-            size="sm"
-            value={gallerySize}
-            onChange={changeGalleryImageSize}
-            aria-label="瀑布流图片大小"
-            options={GALLERY_SIZE_OPTIONS}
-          />
-        }
-      />
-      <SettingsRow
-        label="详情页图片大小"
-        wrap="sm"
-        supporting={DETAIL_SIZE_DESCRIPTIONS[detailSize]}
-        action={
-          <Select
-            size="sm"
-            value={detailSize}
-            onChange={changeDetailImageSize}
-            aria-label="详情页图片大小"
-            options={IMAGE_SIZE_OPTIONS}
-          />
-        }
-      />
-      <SettingsRow
-        label="详情页视频大小"
-        wrap="sm"
-        supporting={
-          detailVideoSize === 'follow'
-            ? `跟随图片：${DETAIL_IMAGE_SHORT_LABELS[detailSize]}`
-            : DETAIL_VIDEO_SIZE_DESCRIPTIONS[detailVideoSize]
-        }
-        action={
-          <Select
-            size="sm"
-            value={detailVideoSize}
-            onChange={changeDetailVideoSize}
-            aria-label="详情页视频大小"
-            options={DETAIL_VIDEO_SIZE_OPTIONS}
-          />
-        }
-      />
-      <SettingsRow
-        label="幻灯片图片大小"
-        wrap="sm"
-        supporting={SLIDESHOW_SIZE_DESCRIPTIONS[slideshowSize]}
-        action={
-          <Select
-            size="sm"
-            value={slideshowSize}
-            onChange={changeSlideshowImageSize}
-            aria-label="幻灯片图片大小"
-            options={IMAGE_SIZE_OPTIONS}
-          />
-        }
-      />
-    </SettingsSection>
+        <SwitchRow
+          label="并行加载"
+          description="分两路加载大原图，开启媒体加速后第二路使用所选线路"
+          checked={parallel}
+          onChange={changeParallelMedia}
+        />
+        <SettingsDetails
+          label="图片与视频画质"
+          summary={
+            <span className="grid grid-cols-2 gap-x-4 tabular-nums @md/page:flex @md/page:flex-wrap">
+              <span>瀑布流 {SIZE_LABELS[gallerySize]}</span>
+              <span>详情 {SIZE_LABELS[detailSize]}</span>
+              <span>视频 {SIZE_LABELS[detailVideoSize]}</span>
+              <span>幻灯片 {SIZE_LABELS[slideshowSize]}</span>
+            </span>
+          }
+        >
+          <SettingsPair>
+            <SettingsRow
+              label="瀑布流图片大小"
+              wrap="2xs"
+              supporting={GALLERY_SIZE_DESCRIPTIONS[gallerySize]}
+              action={
+                <Select
+                  size="sm"
+                  value={gallerySize}
+                  onChange={changeGalleryImageSize}
+                  aria-label="瀑布流图片大小"
+                  options={GALLERY_SIZE_OPTIONS}
+                />
+              }
+            />
+            <SettingsRow
+              label="详情页图片大小"
+              wrap="2xs"
+              supporting={DETAIL_SIZE_DESCRIPTIONS[detailSize]}
+              action={
+                <Select
+                  size="sm"
+                  value={detailSize}
+                  onChange={changeDetailImageSize}
+                  aria-label="详情页图片大小"
+                  options={IMAGE_SIZE_OPTIONS}
+                />
+              }
+            />
+          </SettingsPair>
+          <SettingsPair>
+            <SettingsRow
+              label="详情页视频大小"
+              wrap="2xs"
+              supporting={
+                detailVideoSize === 'follow'
+                  ? `跟随图片：${SIZE_LABELS[detailSize]}`
+                  : DETAIL_VIDEO_SIZE_DESCRIPTIONS[detailVideoSize]
+              }
+              action={
+                <Select
+                  size="sm"
+                  value={detailVideoSize}
+                  onChange={changeDetailVideoSize}
+                  aria-label="详情页视频大小"
+                  options={DETAIL_VIDEO_SIZE_OPTIONS}
+                />
+              }
+            />
+            <SettingsRow
+              label="幻灯片图片大小"
+              wrap="2xs"
+              supporting={SLIDESHOW_SIZE_DESCRIPTIONS[slideshowSize]}
+              action={
+                <Select
+                  size="sm"
+                  value={slideshowSize}
+                  onChange={changeSlideshowImageSize}
+                  aria-label="幻灯片图片大小"
+                  options={IMAGE_SIZE_OPTIONS}
+                />
+              }
+            />
+          </SettingsPair>
+        </SettingsDetails>
+      </SettingsSection>
+
+      <SettingsSection title="诊断" icon={<MdTroubleshoot size={ICON.control} />}>
+        <MediaSpeedTest accelerated={accelerated} method={method} />
+        <SettingsRow
+          label="性能测试"
+          supporting="检测交互与滚动流畅度，并生成测试报告"
+          action={
+            <ButtonLink href="/perf" aria-label="打开性能测试" variant="tonal">
+              打开
+            </ButtonLink>
+          }
+        />
+      </SettingsSection>
+    </>
   );
 }

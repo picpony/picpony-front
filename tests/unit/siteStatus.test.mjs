@@ -56,6 +56,7 @@ test('all accepted status writes expire the shared server tag without consuming 
   const resources = [
     '/admin/routing-policy',
     '/admin/api-route-policy',
+    '/admin/route-scheduler',
     '/admin/maintenance',
     '/admin/translation',
     '/admin/semantic-search',
@@ -78,6 +79,8 @@ test('all accepted status writes expire the shared server tag without consuming 
 test('refusals, failed HTTP, GET and unrelated writes do not invalidate status', async () => {
   const cases = [
     ['/admin/maintenance', 'PUT', 409, JSON.stringify({ error: { code: 'REVISION_CONFLICT', message: 'x' } })],
+    ['/admin/route-scheduler', 'PUT', 409, JSON.stringify({ error: { code: 'ROUTE_CONFLICT', message: 'x' } })],
+    ['/admin/route-scheduler', 'GET', 200, JSON.stringify({ revision: 3, plan: null })],
     ['/admin/maintenance', 'PUT', 503, '<html>failure</html>'],
     ['/admin/maintenance', 'GET', 200, JSON.stringify({ maintenance_mode: false, maintenance_message: '' })],
     ['/me/email', 'PUT', 200, JSON.stringify({})],
@@ -118,6 +121,59 @@ test('the proxy forwards the visitor address it was handed, validated, never as 
   assert.equal(seen[2].get('x-forwarded-for'), null, 'nothing known: nothing forwarded');
 });
 
+test('the gallery gate forwards the validated proxy chain and distinguishes shared from source holds', async () => {
+  const { beforeGallery } = await import('@/lib/galleryGate.server');
+  const incoming = new Headers({
+    'x-real-ip': '10.0.0.1',
+    'x-forwarded-for': 'invalid, 203.0.113.40',
+    authorization: 'Bearer private',
+    cookie: 'auth_bind=private',
+  });
+  const calls = [];
+  let until = 0;
+  globalThis.fetch = async (url, init) => {
+    calls.push([new URL(url).pathname, Object.fromEntries(new Headers(init.headers))]);
+    return Response.json({ now: 1000, until, shared_until: 95_001 });
+  };
+  const shared = await beforeGallery(incoming);
+  assert.equal(shared.status, 429);
+  assert.equal(shared.headers.get('x-picpony-gallery-stop'), 'shared');
+  assert.equal(shared.headers.get('retry-after'), '95');
+  assert.deepEqual(calls[0], [
+    '/api/v1/routing-state',
+    { 'x-real-ip': '10.0.0.1', 'x-forwarded-for': '203.0.113.40, 10.0.0.1' },
+  ]);
+  until = 4000;
+  const source = await beforeGallery(incoming);
+  assert.equal(source.headers.get('x-picpony-gallery-stop'), 'existing');
+  assert.equal(source.headers.get('retry-after'), '3');
+  await beforeGallery();
+  assert.deepEqual(calls[2][1], {}, 'anonymous SSR never forwards a visitor address');
+});
+
+test('anonymous SSR shares only the in-flight protection check and does not outlive the seed budget', async (t) => {
+  const { fetchDerpiSeed, DERPI_SEED_TIMEOUT_MS } = await import('@/lib/derpi.server');
+  let now = 123_000;
+  t.mock.method(Date, 'now', () => now);
+  let checks = 0;
+  const gallery = [];
+  globalThis.fetch = async (url) => {
+    if (new URL(url).pathname === '/api/v1/routing-state') {
+      checks++;
+      if (checks === 2) now += DERPI_SEED_TIMEOUT_MS;
+      return Response.json({ now, until: 0, shared_until: 0 });
+    }
+    gallery.push(url);
+    return Response.json({});
+  };
+  await Promise.all([fetchDerpiSeed('/search/images'), fetchDerpiSeed('/images/featured')]);
+  assert.equal(checks, 1);
+  assert.equal(gallery.length, 2);
+  assert.equal(await fetchDerpiSeed('/images/123'), null);
+  assert.equal(checks, 2);
+  assert.equal(gallery.length, 2);
+});
+
 test('the server reads the Rust bootstrap resource: route policy and maintenance, tagged', async () => {
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -126,6 +182,7 @@ test('the server reads the Rust bootstrap resource: route policy and maintenance
       calls.push(init);
       return Response.json({
         routing_policy: {
+          scheduler: { revision: 12, plan: null },
           policy: {
             api_policy: 'third_party',
             third_party_url: 'https://relay.example.test',
@@ -154,6 +211,7 @@ test('the server reads the Rust bootstrap resource: route policy and maintenance
   };
   const boot = await readSiteBootstrap();
   assert.equal(boot.routePolicy.api, 'third_party');
+  assert.deepEqual(boot.routePolicy.scheduler, { revision: 12, plan: null });
   assert.equal(boot.routePolicy.forceMediaAcceleration, true);
   assert.equal(boot.routePolicy.thirdPartyUrl, 'https://relay.example.test');
   assert.equal(boot.routePolicy.thirdPartyPassApiKey, true, "the pass-key flag is the routing policy's own field");

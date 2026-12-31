@@ -1,3 +1,4 @@
+import { beforeGallery, relayFailure } from '@/lib/galleryGate.server';
 import type { NextRequest } from 'next/server';
 import { PICPONY_RELAY_UPSTREAM, SITE_ORIGIN } from '@/lib/constants';
 import { forwardableResponseHeaders } from '@/lib/proxyHeaders';
@@ -43,6 +44,9 @@ const EXTRA_SKIPPED_HEADERS: ReadonlySet<string> = new Set([
   'access-control-allow-origin',
   'access-control-allow-credentials',
   'vary',
+  'x-picpony-relay',
+  'x-picpony-gallery-stop',
+  'x-picpony-transport',
 ]);
 
 /**
@@ -86,6 +90,8 @@ async function relay(request: NextRequest): Promise<Response> {
   const wait = takeRelay(clientAddress(request.headers));
   if (wait) return rateLimited(wait);
 
+  const paused = await beforeGallery(request.headers);
+  if (paused) return paused;
   const upstream = new URL(PICPONY_RELAY_UPSTREAM);
   upstream.searchParams.set('url', target.toString());
   const xpUser = request.nextUrl.searchParams.get('xp_user');
@@ -115,7 +121,9 @@ async function relay(request: NextRequest): Promise<Response> {
   } catch {
     /* A dead line, reported as one. `proxyFetch` treats 502 as a retryable transient
        failure, matching what it would have concluded from a network throw. */
-    return sandboxJsonError(502, 'RELAY_UNAVAILABLE', 'PicPony API 线路不可用');
+    return sandboxJsonError(502, 'RELAY_UNAVAILABLE', 'PicPony API 线路不可用', {
+      'X-PicPony-Transport': 'unavailable',
+    });
   }
 
   /* A redirect is not passed on: the browser's own fetch would follow it straight to
@@ -123,6 +131,8 @@ async function relay(request: NextRequest): Promise<Response> {
      a 403 with no CORS headers, the line reading as dead for an obscure reason.
      Reported as a bad upstream instead, which `proxyFetch` treats as a retryable
      transient failure. */
+  const blocked = await relayFailure(response);
+  if (blocked) return blocked;
   if (response.status >= 300 && response.status < 400) {
     void response.body?.cancel().catch(() => {});
     return sandboxJsonError(502, 'RELAY_REDIRECT', 'PicPony API 线路返回了重定向');

@@ -11,10 +11,7 @@ import { createTsLoader, loadTsModule } from '../helpers/vmLoader.mjs';
 requireTypeStripping('dataBoundaries.test');
 installNextStubs();
 
-const env = installBrowserEnv({
-  raf: 'queue',
-  routePolicy: { api: 'direct' },
-});
+const env = installBrowserEnv({ galleryState: true, raf: 'queue', routePolicy: { api: 'direct' } });
 
 const query = await import('@/lib/searchQuery.ts');
 const client = await import('@/lib/api/client.ts');
@@ -254,7 +251,7 @@ test('Derpibooru image comments always pass the Everything filter so restricted 
   assert.equal(new URL(query.withDerpiContentFilter(tagSearch, 'developer')).searchParams.has('filter_id'), false);
 });
 
-test('user ids, featured keys and explicit search sorts cannot append URL parameters', async () => {
+test('user ids and explicit search sorts cannot append URL parameters, and featured reads are anonymous', async () => {
   const urls = [];
   env.setFetch(async (url) => {
     const target = new URL(String(url), 'https://app.invalid');
@@ -293,9 +290,8 @@ test('user ids, featured keys and explicit search sorts cannot append URL parame
   await picpony.getUserProfile('583672');
   assert.equal(urls.at(-1).pathname, '/api/v1/users/583672');
   assert.equal(urls.at(-1).search, '');
-  const key = 'secret&filter_id=0#fragment';
-  await derpi.getFeatured(key);
-  assert.equal(urls.at(-1).searchParams.get('key'), key);
+  await derpi.getFeatured();
+  assert.equal(urls.at(-1).searchParams.has('key'), false);
   assert.equal(urls.at(-1).searchParams.has('filter_id'), false);
   await client.fetchDerpiImages('https://derpibooru.org/api/v1/json', {
     query: 'pony',
@@ -358,11 +354,26 @@ test('request cancellation interrupts a retry delay without another fetch', asyn
   assert.equal(released, true);
 });
 
-test('featured resources partition two account API keys and forum errors never become empty lists', async () => {
-  assert.notEqual(
-    catalogue.featuredImage.keyOf({ apiKey: 'key-a' }),
-    catalogue.featuredImage.keyOf({ apiKey: 'key-b' }),
+test('featured reads share an anonymous cache but pin the requested upstream filter', async () => {
+  const urls = [];
+  env.setFetch(async (url) => {
+    urls.push(new URL(url));
+    return json({ image: { id: 42 } });
+  });
+  const featured = catalogue.featuredImage;
+  assert.equal(featured.keyOf({}), featured.keyOf({ contentFilter: 'safe' }));
+  env.values.set(LS_KEYS.contentFilter, 'developer');
+  assert.notEqual(featured.keyOf({}), featured.keyOf({ contentFilter: 'safe' }));
+  await featured.read({ contentFilter: 'safe' });
+  await featured.read({});
+  assert.deepEqual(
+    urls.map((url) => url.searchParams.get('filter_id')),
+    [null, '56027'],
   );
+  assert.ok(urls.every((url) => !url.searchParams.has('key')));
+});
+
+test('forum errors never become empty lists', async () => {
   /* The Rust backend's failure: a non-2xx `{"error":{code,message}}` — a typed ApiError, never rows. */
   env.setFetch(async () => json({ error: { code: 'UPSTREAM_FAILURE', message: 'upstream failure' } }, { status: 502 }));
   await assert.rejects(
@@ -496,13 +507,95 @@ test('Derpi upload requests retain their filter snapshot while the shared route 
   );
 });
 
+test('only the current owner can list private uploads, without creating a public identity', async (t) => {
+  t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'direct' }));
+  route.applySavedRoutePolicy({
+    global_api_route_policy: 'third_party',
+    global_api_third_party_url: 'https://mirror.invalid',
+    global_api_third_party_pass_api_key: false,
+  });
+  const owner = {
+    id: 7,
+    token: 'owner-token',
+    upstream_credential_status: 'key_verified',
+    upstream_credential_revision: 0,
+  };
+  env.values.set(LS_KEYS.userInfo, JSON.stringify(owner));
+  env.values.set(LS_KEYS.activeHiddenTags, JSON.stringify(['blocked']));
+  env.values.set(LS_KEYS.banAnthro, 'true');
+  env.values.set(LS_KEYS.onlyPony, 'true');
+  const profile = { id: 7, upstream_identity: null, visibility: { showUploads: true } };
+  catalogue.userProfile.seed({ id: '7' }, profile, Date.now());
+  catalogue.userProfile.seed({ id: '8' }, { ...profile, id: 8 }, Date.now());
+  const args = { id: '7', page: 2, perPage: 12, token: owner.token, fp: catalogue.browsingFingerprint() };
+  const mine = { ...args, ownerRevision: owner.upstream_credential_revision };
+  const urls = [];
+  env.setFetch(async (url, init) => {
+    urls.push(new URL(url, 'https://app.invalid'));
+    assert.equal(new Headers(init.headers).get('authorization'), `Bearer ${owner.token}`);
+    assert.equal(init.cache, 'no-store');
+    blockFilters.installPublicBlacklist([94]);
+    return json({
+      total: 23,
+      images: [
+        { id: 91, tags: ['safe', 'pony'], uploader_id: 20, uploader: 'Not identity evidence' },
+        { id: 92, tags: ['explicit', 'pony'] },
+        { id: 93, tags: ['safe', 'pony', 'Blocked'] },
+        { id: 94, tags: ['safe', 'pony'] },
+        { id: 95, tags: ['safe'] },
+        { id: 96, tags: ['safe', 'pony', 'anthro'] },
+        { id: 97, tags: ['safe', 'pony', 'nightmare fuel'] },
+      ],
+    });
+  });
+  const uploads = catalogue.userUploads;
+  assert.equal((await uploads.read(args)).binding, 'unbound', 'ordinary prefetch stays public');
+  assert.equal(urls.length, 0);
+  const result = await uploads.read(mine);
+  assert.equal(result.totalPages, 2);
+  assert.deepEqual(
+    result.uploads.map((row) => row.id),
+    [91],
+  );
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0].origin, 'https://app.invalid');
+  assert.equal(urls[0].pathname, '/api/v1/me/derpi/uploads');
+  assert.deepEqual(Object.fromEntries(urls[0].searchParams), {
+    expected_credential_revision: '0',
+    page: '2',
+    per_page: '12',
+  });
+  assert.equal(catalogue.userProfile.peek({ id: '7' }).data.upstream_identity, null);
+  assert.equal((await uploads.read({ ...args, token: null })).binding, 'unbound');
+  assert.equal((await uploads.read({ ...args, token: 'visitor' })).uploads.length, 0);
+  await assert.rejects(uploads.read({ ...mine, id: '8' }), { kind: 'invalid' });
+  await assert.rejects(uploads.read({ ...mine, token: 'visitor' }), { kind: 'invalid' });
+  await assert.rejects(uploads.read({ ...mine, ownerRevision: 1 }), { kind: 'invalid' });
+  env.values.set(LS_KEYS.userInfo, JSON.stringify({ ...owner, upstream_credential_revision: 1 }));
+  await assert.rejects(uploads.read({ ...mine, page: 3 }), { kind: 'invalid' });
+  assert.notEqual(uploads.keyOf(mine), uploads.keyOf({ ...mine, ownerRevision: 1 }));
+  assert.equal(urls.length, 1, 'no private request for a visitor or stale credential');
+});
+
 test('every catalogue read forwards its AbortSignal through its real API adapter', async () => {
+  const credential = { token: 'fake', revision: 4 };
+  env.values.set(
+    LS_KEYS.userInfo,
+    JSON.stringify({
+      id: 2,
+      token: credential.token,
+      upstream_credential_status: 'verified',
+      upstream_credential_revision: credential.revision,
+    }),
+  );
   const cases = [
     [catalogue.homeFeed, { page: 2, sort: 'score', fp: 'safe|-|d|-|' }],
     [catalogue.searchFeed, { query: 'pony', page: 1, sortDir: 'desc' }],
-    [catalogue.featuredImage, { apiKey: 'fake-key' }],
+    [catalogue.featuredImage, {}],
     [catalogue.favePictures, { ids: [1] }],
-    [catalogue.derpiFaves, { apiKey: 'fake-key', page: 1 }],
+    [catalogue.derpiFaves, { ...credential, page: 1 }],
+    [catalogue.derpiFilters, credential],
+    [catalogue.derpiFilterTags, { ...credential, id: 1 }],
     [catalogue.forumPosts, { page: 1 }],
     [catalogue.forumThread, { id: '1', page: 1 }],
     [catalogue.userProfile, { id: '1' }],
@@ -844,6 +937,48 @@ test('the /api/v1 proxy streams request bodies, keeps the session cookie over HT
   assert.equal(fetched.init.signal.aborted, true);
   const secure = await v1.GET(request('https://app.invalid/api/v1/me'), context(['me']));
   assert.match(secure.headers.get('Set-Cookie'), /Secure/);
+});
+
+test('the offline illustration works without a network and its absence cannot break the fallback document', async () => {
+  const art = '/img/caicai/offline.svg';
+  assert.ok(readRepoFile('public/offline.html').includes(art));
+  const location = new URL('https://app.invalid/sw.js?v=test');
+  const cached = new Map();
+  const handlers = new Map();
+  let missing = true;
+  const cache = {
+    async add(path) {
+      if (missing && path === art) throw new Error('missing artwork');
+      cached.set(path, new Response(readRepoFile('public' + path)));
+    },
+  };
+  vm.runInNewContext(readRepoFile('public/sw.js'), {
+    URL,
+    Response,
+    self: { location, addEventListener: (name, handler) => handlers.set(name, handler) },
+    caches: {
+      open: async () => cache,
+      match: async (request) => cached.get(new URL(request.url ?? request, location).pathname),
+    },
+    fetch: async () => {
+      throw new Error('offline');
+    },
+  });
+  function dispatch(name, request) {
+    let response;
+    const capture = (promise) => {
+      response = promise;
+    };
+    handlers.get(name)({ request, waitUntil: capture, respondWith: capture });
+    return response;
+  }
+  await dispatch('install');
+  const navigation = { url: location.origin + '/tasks', method: 'GET', mode: 'navigate', headers: new Headers() };
+  assert.match(await (await dispatch('fetch', navigation)).text(), /当前处于离线状态/);
+  missing = false;
+  await dispatch('install');
+  const illustration = await dispatch('fetch', new Request(location.origin + art));
+  assert.match(await illustration.text(), /^<svg/);
 });
 
 test('blocked CacheStorage cannot break a successful static chunk request', async () => {
@@ -1402,19 +1537,12 @@ test('clearing server filters during an in-flight read cannot restore the old ru
 test('OtherTab refreshes real statistics and saves text without changing maintenance mode', async () => {
   let state;
   let statusValue = { maintenanceMode: true, maintenanceMessage: 'old text' };
-  let translationValue = {
-    translate_enabled: true,
-    image_translation_provider: 'extension',
-    queue: { pending: 1, translating: 0, completed: 5, failed: 2 },
-  };
   let statusError;
   let statsError = 'statistics unavailable';
   const maintenanceWrites = [];
   let statsRefreshes = 0;
   let statusRefreshes = 0;
-  const translateWrites = [];
   const publishedStatus = [];
-  let acceptTranslation = false;
   let patched;
   const toasts = [];
   const element = (type, props) => ({ type, props: props ?? {} });
@@ -1439,13 +1567,6 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
     '@/components/Input': { Textarea: 'Textarea' },
     '@/lib/icons': { ICON: {} },
     '@/lib/format': { formatCount: String, formatDateTime: String },
-    '@/lib/resources': {
-      translateSwitch: {
-        write: (_args, value) => {
-          translateWrites.push(value);
-        },
-      },
-    },
     '@/lib/siteStatus': {
       publishSavedSiteStatus: (value) => {
         publishedStatus.push(value);
@@ -1464,10 +1585,6 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
         maintenanceWrites.push(values);
         return {};
       },
-      adminToggleTranslate: async () => {
-        if (!acceptTranslation) throw new Error('拒绝');
-        return { already_applied: false };
-      },
     },
     './SectionHeader': componentStub('SectionHeader'),
     './RefreshButton': componentStub('RefreshButton'),
@@ -1479,13 +1596,6 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
           statusValue = patched;
         },
       },
-      translationQuery: {
-        name: 'translation',
-        peek: () => ({ data: translationValue }),
-        write: (_token, value) => {
-          translationValue = typeof value === 'function' ? value(translationValue) : value;
-        },
-      },
     },
     './queries': {
       defineAdminQuery: (name) => ({ name, write: () => {} }),
@@ -1495,37 +1605,28 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
         message: message && message !== title ? message : undefined,
       }),
       useAdminQuery: (resource) =>
-        resource.name === 'translation'
+        resource.name === 'site-status'
           ? {
-              data: translationValue,
-              error: translationValue ? undefined : 'not loaded',
+              data: statusValue,
+              error: statusError,
               loading: false,
               refreshing: false,
               retryable: true,
-              refresh: () => {},
-            }
-          : resource.name === 'site-status'
-            ? {
-                data: statusValue,
-                error: statusError,
-                loading: false,
-                refreshing: false,
-                retryable: true,
-                refresh: () => {
-                  assert.ok(patched, 'the accepted write must be patched before refresh');
-                  statusRefreshes += 1;
-                },
-              }
-            : {
-                data: undefined,
-                error: statsError,
-                loading: false,
-                refreshing: false,
-                retryable: true,
-                refresh: () => {
-                  statsRefreshes += 1;
-                },
+              refresh: () => {
+                assert.ok(patched, 'the accepted write must be patched before refresh');
+                statusRefreshes += 1;
               },
+            }
+          : {
+              data: undefined,
+              error: statsError,
+              loading: false,
+              refreshing: false,
+              retryable: true,
+              refresh: () => {
+                statsRefreshes += 1;
+              },
+            },
     },
     './useAdminMutation': {
       useAdminMutation: () => ({
@@ -1552,15 +1653,12 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
   }
   let tree = exports.default({ token: 'fake' });
   const switches = find(tree, (node) => node.type === 'ToggleSwitch');
-  assert.equal(switches.length, 2);
+  assert.equal(switches.length, 1);
   assert.ok(
     switches.every((node) => node.props.disabled === false),
     'statistics failure cannot disable loaded status controls',
   );
-  assert.ok(
-    JSON.stringify(tree).includes('翻译队列：排队 1 · 翻译中 0 · 已完成 5 · 失败 2'),
-    'the queue is shown from GET /admin/translation',
-  );
+  assert.ok(!JSON.stringify(tree).includes('翻译队列'));
   const textarea = find(tree, (node) => node.type === 'Textarea')[0];
   textarea.props.onChange({ target: { value: 'saved independently' } });
   tree = exports.default({ token: 'fake' });
@@ -1580,17 +1678,7 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
   const refresh = find(tree, (node) => node.type === 'RefreshButton' && node.props.label === '刷新统计')[0];
   refresh.props.onClick();
   assert.equal(statsRefreshes, 1);
-  find(tree, (node) => node.type === 'ToggleSwitch')[1].props.onChange(false);
-  for (let i = 0; i < 6; i++) await flush();
-  assert.equal(translateWrites.length, 0, 'a translate write the backend has not accepted publishes nothing');
-  acceptTranslation = true;
-  find(tree, (node) => node.type === 'ToggleSwitch')[1].props.onChange(false);
-  for (let i = 0; i < 6; i++) await flush();
-  assert.deepEqual(translateWrites, [false], 'an acknowledged change reaches mounted image details at once');
-  assert.equal(translationValue.translate_enabled, false, "and the console's own read is corrected in place");
-  assert.equal(translationValue.queue.failed, 2);
   statusValue = undefined;
-  translationValue = undefined;
   statusError = 'not loaded';
   tree = exports.default({ token: 'fake' });
   assert.equal(
@@ -1603,19 +1691,14 @@ test('OtherTab refreshes real statistics and saves text without changing mainten
 
 /* Review P1-F17: a typed tag search is literal, a long count list is batched, and an existing
    glossary entry past the fuzzy search's first page is still found. */
-test('tag search escapes query syntax, tag counts batch past 50, and an exact entry on page 2 exists', async () => {
+test('tag search escapes query syntax, tag counts batch past 50, and glossary existence uses a single indexed read', async () => {
   const seen = [];
   env.setFetch(async (input) => {
     const url = String(input instanceof Request ? input.url : input);
     seen.push(url);
-    if (url.includes('/api/v1/dictionary/tags')) {
-      const params = new URL(url, 'https://app.invalid').searchParams;
-      const page = Number(params.get('page'));
-      const tags =
-        page === 1
-          ? Array.from({ length: Number(params.get('limit')) }, (_, i) => ({ en: `pony ${i}` }))
-          : [{ en: 'Pony' }];
-      return json({ tags, total: tags.length });
+    if (url.includes('/api/v1/editor/dictionary/tags/exact')) {
+      const name = new URL(url, 'https://app.invalid').searchParams.get('name');
+      return json({ tag: name === 'pony' ? { en: 'Pony', id: 4, revision: 0 } : null });
     }
     if (url.includes('search/tags')) {
       const inner = url.includes('url=') ? new URL(url, 'https://app.invalid').searchParams.get('url') : url;
@@ -1637,11 +1720,19 @@ test('tag search escapes query syntax, tag counts batch past 50, and an exact en
   assert.equal(Object.keys(counts).length, 120, 'no name past the 50th is lost');
 
   seen.length = 0;
-  assert.equal(await admin.checkTagExists('fixture', 'pony'), true, 'the exact entry on page 2 is found');
-  assert.equal(seen.filter((url) => url.includes('/api/v1/dictionary/tags')).length, 2);
+  assert.equal(
+    await admin.checkTagExists('fixture', 'pony'),
+    true,
+    'the exact entry is found independently of page rank',
+  );
+  assert.equal(seen.filter((url) => url.includes('/api/v1/editor/dictionary/tags/exact')).length, 1);
   seen.length = 0;
   assert.equal(await admin.checkTagExists('fixture', 'absent'), false);
-  assert.equal(seen.filter((url) => url.includes('/api/v1/dictionary/tags')).length, 2, 'a short page ends the search');
+  assert.equal(
+    seen.filter((url) => url.includes('/api/v1/editor/dictionary/tags/exact')).length,
+    1,
+    'one indexed read confirms absence',
+  );
 });
 
 test('P2-F7: one parser for the upstream origin, failing loudly on a malformed override', () => {

@@ -251,6 +251,15 @@ export function onPrimaryVariant(
   return best;
 }
 
+/** Shift the whole bar six tones away from its fixed ink. Near white or
+ * black, turn inward instead: clipping to the endpoint would erase the progress. */
+function appBarLoading(fill: string, ink: string) {
+  const { hue, chroma, tone } = hctOf(fill);
+  const step = tone > hctOf(ink).tone ? 6 : -6;
+  const next = tone + step;
+  return hexFromHct(hue, chroma, next < 6 || next > 94 ? tone - step : next);
+}
+
 export interface BrandTones {
   /** `primary`, light scheme. */
   light: string;
@@ -541,6 +550,8 @@ type ToneSpec =
   | 'on-primary-dark'
   | 'on-primary-variant-light'
   | 'on-primary-variant-dark'
+  | 'app-bar-loading-light'
+  | 'app-bar-loading-dark'
   | 'ink-light'
   | 'ink-dark'
   | 'on-ink-light'
@@ -553,9 +564,7 @@ export type Role = readonly [token: string, slot: Slot, light: ToneSpec, dark: T
  * Verbatim from AOSP's generated `ColorLightTokens.kt` / `ColorDarkTokens.kt`
  * (VERSION v0_210); only the roles this app declares are listed, plus three of its
  * own on the `selection` slot and `surface-raised` on `neutral` (N100 light / N30 dark).
- * Six entries are names rather than tones — `primary` and `on-primary` are literal
- * hexes, and `on-primary-variant`, `primary-ink`, `on-primary-ink` and `secondary-ink`
- * are solved against contrast or ramp chroma.
+ * Named entries use the actual brand fills or their derived tones instead of fixed ramp steps.
  */
 export const ROLES: readonly Role[] = [
   // token,                     slot,             light,             dark
@@ -563,6 +572,7 @@ export const ROLES: readonly Role[] = [
   ['on-primary', 'primary', 'on-primary-light', 'on-primary-dark'],
   /* The app bar's own ink, a step quieter than `on-primary`: see `onPrimaryVariant`. */
   ['on-primary-variant', 'primary', 'on-primary-variant-light', 'on-primary-variant-dark'],
+  ['app-bar-loading', 'primary', 'app-bar-loading-light', 'app-bar-loading-dark'],
   ['primary-container', 'primary', 90, 30],
   ['on-primary-container', 'primary', 10, 90],
   ['inverse-primary', 'primary', 80, 40],
@@ -776,6 +786,8 @@ export function deriveTheme(
     'on-primary-dark': brand.onPrimaryDark,
     'on-primary-variant-light': brand.onPrimaryVariantLight,
     'on-primary-variant-dark': brand.onPrimaryVariantDark,
+    'app-bar-loading-light': appBarLoading(light, brand.onPrimaryVariantLight),
+    'app-bar-loading-dark': appBarLoading(dark, brand.onPrimaryVariantDark),
     'ink-light': brand.inkLight,
     'ink-dark': brand.inkDark,
     'on-ink-light': brand.onPrimaryInkLight,

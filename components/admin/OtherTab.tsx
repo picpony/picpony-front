@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { MdBarChart, MdSave, MdTranslate, MdWarning } from 'react-icons/md';
+import { MdBarChart, MdSave, MdWarning } from 'react-icons/md';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import AdminMetric from './AdminMetric';
@@ -12,16 +12,15 @@ import Skeleton from '@/components/Skeleton';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import { showToast } from '@/components/Toast';
 import { useConfirm } from '@/components/ConfirmDialog';
-import { formatCount, formatDateTime } from '@/lib/format';
+import { formatDateTime } from '@/lib/format';
 import { ICON } from '@/lib/icons';
-import { translateSwitch } from '@/lib/resources';
 import { publishSavedSiteStatus } from '@/lib/siteStatus';
 import * as adminApi from '@/lib/api/admin';
 import { collectSiteStats } from '@/lib/api/adminSiteTools';
 import SectionHeader from './SectionHeader';
 import RefreshButton from './RefreshButton';
 import { defineAdminQuery, retryError, useAdminQuery } from './queries';
-import { siteStatusQuery as statusQuery, translationQuery } from './sharedQueries';
+import { siteStatusQuery as statusQuery } from './sharedQueries';
 import { useAdminMutation } from './useAdminMutation';
 import type { AdminPanelProps } from './registry';
 
@@ -61,27 +60,12 @@ function RowSkeleton({ icon, label, description }: { icon: ReactNode; label: str
 }
 
 const MAINTENANCE_COPY = '开启后，普通用户与访客仅可见维护提示页面；管理员仍可正常访问网站。';
-const TRANSLATE_COPY = '控制图片详情中的「一键翻译」。关闭后，用户将无法发起新的图片翻译。';
 
-/**
- * 其他功能: the site's two switches and its statistics.
- *
- * The switches state only what is known: until the status document has been read, each row is
- * its own shape with a placeholder where the switch goes (R9-029: both used to show 关 under an
- * 80px bar, and 图片翻译 then flipped on when the read landed). Their copy says what each switch
- * does in this front end — the maintenance screen (`MaintenanceScreen`, rendered by the root
- * layout) and the picture detail's translate control (R9-027, R9-028).
- */
+/** Maintenance mode and public statistics. */
 export default function OtherTab({ token }: AdminPanelProps) {
   const status = useAdminQuery(statusQuery, token);
   const statistics = useAdminQuery(statsQuery, token);
   const maintenanceMutation = useAdminMutation(token);
-  const translateMutation = useAdminMutation(token);
-  /* The switch and the queue come from the console's `GET /admin/translation`; an accepted save
-     corrects both it and the public switch the picture detail reads (`translateSwitch`). */
-  const translation = useAdminQuery(translationQuery, token);
-  const translateEnabled = translation.data?.translate_enabled ?? null;
-  const queue = translation.data?.queue;
   const syncMutation = useAdminMutation(token);
   const { confirmThen, confirmDialog } = useConfirm();
   const [draft, setDraft] = useState<string | null>(null);
@@ -131,24 +115,6 @@ export default function OtherTab({ token }: AdminPanelProps) {
       '确定要开启维护模式吗？访客和普通用户打开页面时将只能看到维护提示，无法使用网站。',
       () => commitMaintenance(true),
       { tone: 'filled' },
-    );
-  };
-
-  const toggleTranslate = (enabled: boolean) => {
-    void translateMutation.run(
-      () => adminApi.adminToggleTranslate(token, { translate_enabled: enabled }),
-      () => showToast(enabled ? '已开启图片翻译' : '已关闭图片翻译', 'success'),
-      '图片翻译设置保存失败',
-      {
-        onCommitted: () => {
-          if (translationQuery.peek(token).data)
-            translationQuery.write(token, (previous) => ({
-              ...previous!,
-              translate_enabled: enabled,
-            }));
-          translateSwitch.write({}, enabled);
-        },
-      },
     );
   };
 
@@ -221,41 +187,6 @@ export default function OtherTab({ token }: AdminPanelProps) {
                 <Skeleton className="h-10 w-32 rounded-full" delay={80} />
               </div>
             </div>
-          ) : null}
-        </Card>
-        <Card variant="elevated">
-          {translateEnabled !== null ? (
-            <ToggleSwitch
-              layout="row"
-              checked={translateEnabled}
-              onChange={toggleTranslate}
-              disabled={translateMutation.busy}
-              label={
-                <span className="flex items-center gap-2">
-                  <MdTranslate size={ICON.control} aria-hidden="true" /> 图片翻译
-                </span>
-              }
-              description={TRANSLATE_COPY}
-            />
-          ) : translation.error ? (
-            <ErrorRetry
-              size="inline"
-              {...retryError('图片翻译状态加载失败', translation.error)}
-              onRetry={translation.retryable ? translation.refresh : undefined}
-            />
-          ) : (
-            <RowSkeleton
-              icon={<MdTranslate size={ICON.control} aria-hidden="true" />}
-              label="图片翻译"
-              description={TRANSLATE_COPY}
-            />
-          )}
-          {queue ? (
-            <p className="mt-3 text-body-s text-on-surface-variant tabular-nums">
-              {`翻译队列：排队 ${formatCount(queue.pending)} · 翻译中 ${formatCount(queue.translating)} · 已完成 ${formatCount(queue.completed)} · 失败 ${formatCount(queue.failed)}`}
-            </p>
-          ) : !translation.error ? (
-            <Skeleton className="mt-3 h-4.5 w-72 max-w-full" delay={40} />
           ) : null}
         </Card>
       </section>

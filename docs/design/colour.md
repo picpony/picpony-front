@@ -16,6 +16,7 @@ Palette derivation, token use, focus and forced-colour behaviour. Shape and elev
 | `primary` + `on-primary` | Filled controls, active pagination, checked switches and brand containers |
 | `primary-ink` + `on-primary-ink` | Brand-coloured marks on a surface and foreground drawn on them (such as checked checkboxes) |
 | `on-primary-variant` | App-bar icons and wordmark only |
+| `app-bar-loading` | Full-height loading fill under the app-bar artwork, icons and wordmark |
 | `secondary-container` pair | Tonal controls and committed selections |
 | `secondary-ink` | High-chroma ink in `secondary-container`'s hue family, for secondary-container and anticipatory press ripples |
 | `chip-selected` pair | Selected filter chips |
@@ -37,7 +38,9 @@ Use HCT for M3 tonal palettes. The categorical `accent-*` scale remains in OKLCH
 
 Use [tagCategories](../../lib/tagCategories.ts) for the paired `accent-*` chip and badge colours and the matching suggestion dots. Resolve the original tag, never its translated label. Ratings and explicit namespaces take precedence over a dictionary match on the bare name. General and unknown tags keep the neutral surface. A selected filter chip uses the checked `chip-selected` pair instead of its resting category colour.
 
-Keep rating and artist colours stable. OC, character, species, origin, official content, fan content and error tags use separate hue pairs. `bun run colors` checks `ACCENT_HUES` against the Tailwind safelist, aliases and both CSS schemes. Each pair needs 4.5:1 text contrast. Containers and suggestion dots each require at least ΔE00 6 between colours.
+Keep rating and artist colours stable. OC, character, species, origin, official content, fan content and error tags use distinct low-chroma pairs. Vary lightness as well as hue to separate neighbouring colours, such as slate for characters and blue for artists.
+
+`bun run colors` checks `ACCENT_HUES` against the Tailwind safelist, aliases and both CSS schemes. Each pair needs 4.5:1 text contrast. Containers and suggestion dots each require at least ΔE00 6 between colours.
 
 ## Built-in themes and harmony
 
@@ -70,7 +73,7 @@ Built-in source hues and guide citations live beside `THEMES`. Use the character
 
 Both limited palettes support light and dark schemes and `mono` harmony. The [`节日装饰` / `节日装饰与飘雪` switch](../../components/PaletteSwatches.tsx) controls one shared preference (`COOKIE_KEYS.festiveEffects` / `LS_KEYS.festiveEffects`, synced as `themeFestiveEffects`; see [Data requests](../data-requests.md)). Only a selected, available edition exposes the switch.
 
-- In multi-hue mode, brand chrome, commands, links, level badges, avatar placeholders and section icons keep `primary`. Tonal actions and navigation containers keep `secondary-container`. Both editions use their own `tertiary` for active marks, selected controls, tabs, slider and progress fills, and matching ripples. Favourites, likes and selected filter chips use the `tertiary-container` pair. Checked switches, selection discs, active pages and featured badges use the `tertiary` pair in light mode and the `tertiary-container` pair in dark mode. For the active page number in light mode, tint the state layer and ripple with `on-tertiary-container` to preserve text contrast. These assignments are independent of the decoration switch and yield to system colours in forced-colour mode. Monochrome uses the ordinary palette roles.
+- In multi-hue mode, brand chrome, commands, links, level badges, avatar placeholders and section icons keep `primary`. Tonal actions and navigation containers keep `secondary-container`. Both editions use their own `tertiary` for active marks, selected controls, tabs, slider and progress fills, and matching ripples. Favourites, likes, search pins and selected filter chips use the `tertiary-container` pair. Checked switches, selection discs, active pages and featured badges use the `tertiary` pair in light mode and the `tertiary-container` pair in dark mode. For the active page number in light mode, tint the state layer and ripple with `on-tertiary-container` to preserve text contrast. These assignments are independent of the decoration switch and yield to system colours in forced-colour mode. Monochrome uses the ordinary palette roles.
 - Decorations require the matching `data-palette`, no `data-festive="off"` and no forced colours. A 64 dp app bar places a [landscape](../../public/img/seasonal/) and a [pendant](../../components/SeasonalPendant.tsx) in its outside margins below the safe area. The spacer between scheme and search carries non-interactive tonal shapes, independent of the wordmark diamond. The print scales with that space rather than the viewport. A small seal repeats on expanded drawer dividers and the splash frame; the active drawer row has a leading pin. The icon rail omits both accents.
 - Below 40 rem, one landscape replaces the three app-bar ornaments. Keep the far bank low and separate from the cabin doorway and pavilion bays. An opaque foreground covers the foot of the scene; apply the shared tint to the whole mask, not to overlapping slopes. The focal point sits between the scheme and search buttons so the bell and unread badge stay clear.
 - The footer repeat uses `primary-ink` on an isolated `.site-footer::before`, above the surface and below the content. All ornaments are non-interactive. Only Christmas adds [ambient motion](../motion.md#ambient-seasonal-motion).
@@ -108,6 +111,7 @@ Built-ins, `sky` phases and custom themes must meet the same 4.5:1 text contrast
 | --- | --- |
 | `on-primary` | Share white if it clears both fills. Otherwise lower P20 as needed. If no single ink clears both fills, solve each scheme separately. |
 | `on-primary-variant` | Target 75% of `on-primary` contrast against each scheme’s `primary`, never below 4.5:1 or above `on-primary`. Cap near-white tint at C22. |
+| `app-bar-loading` | Keep the hue and chroma of `primary`. Shift its tone by six away from `on-primary-variant`, reversing the step if it would fall outside T6–94. The same ink must clear 4.5:1 on both fills. |
 | `primary-ink` | Target 4.6:1 against N90 in light and N30 in dark. Verify at least 4.5:1 against `surface`, `surface-container-highest` and `secondary-container`. |
 | `on-primary-ink` | Solve against each scheme’s `primary-ink` using the same white or dark ramp rule. |
 
@@ -124,9 +128,11 @@ The generator compares actual library palettes at the used tones. Do not replace
 | Family | Meaning |
 | --- | --- |
 | `secondary*` | Character's second colour; broad selections and tracks |
-| `tertiary*` | Small accents: selected favourite/like, level meter and status glyph |
+| `tertiary*` | Small accents: likes, favourites, tag groups pinned to search, level meter and status glyph |
 | `focus`, `chip-selected` | TonalSpot secondary in both harmony modes, except for [seasonal chip selections](#seasonal-editions) |
 | Default-theme neutrals | Mascot coat hues on the shared neutral ladders |
+
+Personal marks such as likes, favourites and the pin on a tag group row use `IconButton selectedTone="tertiary"`. Keep the resting icon neutral and use the `tertiary-container` pair when marked. Both states use `ripple-tertiary`. The pin marks a saved choice; the shortcut it creates is still a filter chip.
 
 Second colours may coincide between characters. Keep their documented sources rather than inventing separation.
 

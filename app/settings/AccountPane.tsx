@@ -25,7 +25,9 @@ import {
   type UpstreamCredential,
 } from '@/lib/api/picpony';
 import { apiErrorMessage, isAborted } from '@/lib/api/errors';
-import { readToken, writeDerpiApiKey, type StoredUserInfo } from '@/lib/hooks';
+import { readToken, readUserInfo } from '@/lib/hooks';
+import { apiKeyVerified, NO_INTERACTION_HINT } from '@/lib/derpiCredential';
+import { userProfile, userUploads } from '@/lib/resources';
 import { ICON } from '@/lib/icons';
 import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
@@ -35,29 +37,37 @@ import EmailDialog, { type EmailStep } from './EmailDialog';
 import PasswordDialog from './PasswordDialog';
 import ProfileDialog, { profileOf } from './ProfileDialog';
 import UsernameDialog from './UsernameDialog';
+import { SettingsDetails, SettingsPair } from './SettingsGroup';
 import { RowButton, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 import { emailVerified, pendingEmailChange, saveAccountFields, text, useAccount, type Account } from './useAccount';
 import AssistantSettings from '@/components/assistant/AssistantSettings';
 
 type DialogKind = 'username' | 'password' | 'email' | 'profile' | 'apikey';
 
-/**
- * The account's Derpibooru identity as the session keeps it, from the backend's credential record:
- * a verified binding names its owner, anything else names nobody. `derpiApiKey` is the device's own
- * copy, which the backend never sends back — it is set when this device binds a key and cleared
- * when the binding ends.
- */
-function credentialFields(credential: UpstreamCredential): Partial<StoredUserInfo> {
+/** Keep the private session and the public upload grid in sync after a binding changes. */
+function saveCredential(token: string, credential: UpstreamCredential) {
+  const current = readUserInfo();
+  if (!current || current.token !== token || (current.upstream_credential_revision ?? 0) > credential.revision)
+    return false;
   const { identity } = credential;
-  return {
-    upstream_identity:
-      identity.status === 'verified' && identity.id !== null ? { id: identity.id, name: identity.name ?? '' } : null,
-  };
-}
-
-/** `abcd••••••••wxyz` — the key's ends, enough to recognise it, never the whole. */
-function maskKey(key: string): string {
-  return key.length > 8 ? `${key.slice(0, 4)}${'•'.repeat(8)}${key.slice(-4)}` : '•'.repeat(key.length);
+  const upstream =
+    identity.status === 'verified' && identity.id !== null ? { id: identity.id, name: identity.name ?? '' } : null;
+  saveAccountFields(token, {
+    upstream_credential_status: credential.has_key ? identity.status : 'unbound',
+    upstream_credential_revision: credential.revision,
+    upstream_binding_revision: credential.binding_revision,
+    upstream_identity: upstream,
+  });
+  if (
+    current.id &&
+    (current.upstream_identity?.id !== upstream?.id || current.upstream_identity?.name !== upstream?.name)
+  ) {
+    const args = { id: String(current.id) };
+    const profile = userProfile.peek(args).data;
+    if (profile) userProfile.write(args, { ...profile, upstream_identity: upstream });
+    userUploads.invalidate();
+  }
+  return true;
 }
 
 /**
@@ -69,7 +79,7 @@ export default function AccountPane() {
   if (!account) {
     return <SignInRequired size="pane" description="登录后可管理个人主页、账户安全与隐私" />;
   }
-  return <AccountSections account={account} />;
+  return <AccountSections key={account.token} account={account} />;
 }
 
 function AccountSections({ account }: { account: Account }) {
@@ -82,39 +92,45 @@ function AccountSections({ account }: { account: Account }) {
   const email = text(record.email);
   const verified = emailVerified(record);
   const emailChange = pendingEmailChange(record);
-  const apiKey = text(record.derpiApiKey);
 
-  /* The key's binding is the backend's (`GET /me/upstream-credential`): whether a key is stored, its
-     hint, and whose account it was verified to be. The stored session only knows the key itself if
-     this device bound it. */
-  const [credential, setCredential] = useState<UpstreamCredential | null>(null);
+  /* The account snapshot can advance in another tab before this pane finishes its read. */
+  const [snapshot, setCredential] = useState<UpstreamCredential | null>(null);
+  const credential = snapshot && snapshot.revision >= (record.upstream_credential_revision ?? 0) ? snapshot : null;
   const [credentialError, setCredentialError] = useState<unknown>(null);
-  const [credentialReads, setCredentialReads] = useState(0);
   useEffect(() => {
+    if (credential) return;
     const controller = new AbortController();
     getUpstreamCredential(token, controller.signal)
       .then((value) => {
-        if (readToken() !== token) return;
+        if (controller.signal.aborted || !saveCredential(token, value)) return;
         setCredential(value);
         setCredentialError(null);
-        saveAccountFields(token, credentialFields(value));
-        if (!value.has_key) writeDerpiApiKey(token, null);
       })
       .catch((error) => {
         if (!isAborted(error) && readToken() === token) setCredentialError(error);
       });
     return () => controller.abort();
-  }, [token, credentialReads]);
-  const rereadCredential = () => setCredentialReads((n) => n + 1);
-  const adoptCredential = (value: UpstreamCredential) => {
-    setCredential(value);
-    saveAccountFields(token, credentialFields(value));
-    if (!value.has_key) writeDerpiApiKey(token, null);
+  }, [token, credential, record.upstream_credential_revision]);
+  const rereadCredential = () => {
+    setCredentialError(null);
+    setCredential(null);
   };
-  const bound = credential ? credential.has_key : apiKey !== '';
-  const identified = credential?.identity.status === 'verified';
-  const derpiName = credential?.identity.name ?? '';
-  const keyLabel = apiKey ? maskKey(apiKey) : (credential?.key_hint ?? '');
+  const adoptCredential = (value: UpstreamCredential) => {
+    if (saveCredential(token, value)) setCredential(value);
+    else if (readToken() === token) rereadCredential();
+  };
+  const keyStatus = credential?.identity.status ?? record.upstream_credential_status;
+  const bound = credential?.has_key ?? (keyStatus != null && keyStatus !== 'unbound');
+  const keyVerified = apiKeyVerified(keyStatus);
+  const invalid = keyStatus === 'invalid';
+  const derpiName = credential?.identity.name ?? record.upstream_identity?.name ?? '';
+  const keyDescription = invalid
+    ? '该 API Key 已失效或没有访问权限，请更换'
+    : keyStatus === 'key_verified'
+      ? NO_INTERACTION_HINT
+      : keyStatus === 'verified'
+        ? `Derpibooru 账号：${derpiName}`
+        : '请点「核验」确认 API Key 有效';
   const profile = profileOf(record);
   /* A field the stored session does not hold is unknown until the read answers — shown as a
      placeholder while it loads and as unreadable if it failed, never as "not set". */
@@ -220,7 +236,7 @@ function AccountSections({ account }: { account: Account }) {
     showToast(apiErrorMessage(error, fallback), 'error');
   };
 
-  /** 核验: the backend asks Derpibooru whose the stored key is, and records what it says — including "nobody". */
+  /** Recheck the stored key without copying it to this device. */
   const verifyIdentity = async () => {
     if (keyBusy || !credential) return;
     setKeyBusy('verify');
@@ -228,10 +244,13 @@ function AccountSections({ account }: { account: Account }) {
       const next = await verifyUpstreamCredential(token, credential.revision);
       if (readToken() !== token) return;
       adoptCredential(next);
-      if (next.identity.status === 'verified') showToast(`已核验，Derpibooru 账号为 ${next.identity.name}`, 'success');
-      else if (next.identity.status === 'no_activity')
-        showToast('该账号暂无上传或评论，无法确认 Derpibooru 用户名', 'info');
-      else showToast('该 API Key 已失效或没有访问权限，请重新绑定', 'error');
+      if (next.identity.status === 'key_verified') {
+        showToast(NO_INTERACTION_HINT, 'info');
+      } else if (next.identity.status === 'verified') {
+        showToast(`已核验，Derpibooru 账号为 ${next.identity.name}`, 'success');
+      } else if (next.identity.status === 'invalid') {
+        showToast('该 API Key 已失效或没有访问权限，请更换', 'error');
+      } else showToast('暂时无法确认 API Key 是否有效', 'info');
     } catch (error) {
       credentialFailed(error, '核验失败');
     } finally {
@@ -266,6 +285,14 @@ function AccountSections({ account }: { account: Account }) {
   const showPosts = useSyncedSetting('showPosts');
   const showComments = useSyncedSetting('showComments');
   const hideIpLocation = useSyncedSetting('hideIpLocation');
+  const visibleOnProfile = [
+    showUploads && '上传',
+    showFaves && '公开收藏夹',
+    showPosts && '帖子',
+    showComments && '评论',
+  ]
+    .filter(Boolean)
+    .join('、');
 
   const placeholder = <Skeleton aria-hidden="true" className="mt-1 h-3.5 w-32 rounded-xs" />;
   const unreadable = '无法读取';
@@ -284,114 +311,113 @@ function AccountSections({ account }: { account: Account }) {
       )}
 
       <SettingsSection title="个人主页" icon={<MdPerson size={ICON.control} />}>
-        <SettingsRow
-          label="头像"
-          wrap="sm"
-          supporting="JPG、PNG 或 WebP，不超过 5 MB（裁剪后保存为静态图片）"
-          leading={
-            <div className="relative shrink-0">
-              <Avatar size={56} src={avatar} name={username} />
-              {uploading === 'avatar' && (
-                <div className="bg-media-plate text-on-media absolute inset-0 flex items-center justify-center rounded-full">
-                  <Spinner tone="inherit" />
-                </div>
-              )}
-            </div>
-          }
-          action={
-            <RowButton
-              label="更换头像"
-              icon={<MdPhotoCamera />}
-              onClick={() => avatarInput.current?.click()}
-              loading={uploading === 'avatar'}
-              collapse={false}
-            >
-              更换
-            </RowButton>
-          }
-        />
-        <SettingsRow
-          label="主页横幅"
-          supporting="宽高比 4:1，不超过 10 MB"
-          wrap="sm"
-          leading={
-            <div className="bg-surface-container-high text-on-surface-variant relative grid aspect-[4/1] w-28 shrink-0 place-items-center overflow-hidden rounded-sm @sm/row:w-32">
-              {!banner && <MdImage size={ICON.control} aria-hidden="true" />}
-              {banner && (
-                /* The picture covers the plate only when it is its own layer: a grid child would
+        <SettingsPair>
+          <SettingsRow
+            label="用户名"
+            supporting={unknown('username') ? placeholder : username || unreadable}
+            action={
+              <RowButton
+                label="修改用户名"
+                icon={<EditGlyph />}
+                onClick={() => show('username')}
+                disabled={!username}
+                collapse={false}
+              >
+                修改
+              </RowButton>
+            }
+          />
+          <SettingsRow
+            label="个人资料"
+            supporting={
+              unknown('bio') ? (
+                placeholder
+              ) : (
+                <span className="line-clamp-1">{profile.bio || '简介、性别、生日与种族'}</span>
+              )
+            }
+            action={
+              <RowButton
+                id="settings-profile"
+                label="编辑个人资料"
+                icon={<EditGlyph />}
+                onClick={() => show('profile')}
+                collapse={false}
+              >
+                编辑
+              </RowButton>
+            }
+          />
+        </SettingsPair>
+        <SettingsPair>
+          <SettingsRow
+            label="头像"
+            supporting="JPG、PNG 或 WebP，限 5 MB，保存为静态图"
+            leading={
+              <div className="relative shrink-0">
+                <Avatar size={56} src={avatar} name={username} />
+                {uploading === 'avatar' && (
+                  <div className="bg-media-plate text-on-media absolute inset-0 flex items-center justify-center rounded-full">
+                    <Spinner tone="inherit" />
+                  </div>
+                )}
+              </div>
+            }
+            action={
+              <RowButton
+                label="更换头像"
+                icon={<MdPhotoCamera />}
+                onClick={() => avatarInput.current?.click()}
+                loading={uploading === 'avatar'}
+                collapse={false}
+              >
+                更换
+              </RowButton>
+            }
+          />
+          <SettingsRow
+            label="主页横幅"
+            supporting="4:1，限 10 MB"
+            leading={
+              <div className="bg-surface-container-high text-on-surface-variant relative grid aspect-[4/1] w-20 shrink-0 place-items-center overflow-hidden rounded-sm @xs/row:w-24 @sm/row:w-32">
+                {!banner && <MdImage size={ICON.control} aria-hidden="true" />}
+                {banner && (
+                  /* The picture covers the plate only when it is its own layer: a grid child would
                    take a second row and leave the placeholder glyph above it. */
-                <div className="absolute inset-0">
-                  <FadeInImage
-                    key={banner}
-                    src={getAssetUrl(banner)}
-                    alt="主页横幅"
-                    fill
-                    sizes={MEDIA_SIZES.accountPreview}
-                    className="object-cover"
-                  />
-                </div>
-              )}
-              {uploading === 'banner' && (
-                <div className="bg-media-plate text-on-media absolute inset-0 flex items-center justify-center">
-                  <Spinner tone="inherit" />
-                </div>
-              )}
-            </div>
-          }
-          action={
-            <RowButton
-              label="更换横幅"
-              icon={<MdImage />}
-              onClick={() => bannerInput.current?.click()}
-              loading={uploading === 'banner'}
-              collapse={false}
-            >
-              更换
-            </RowButton>
-          }
-        />
-        <SettingsRow
-          label="用户名"
-          supporting={unknown('username') ? placeholder : username || unreadable}
-          action={
-            <RowButton
-              label="修改用户名"
-              icon={<EditGlyph />}
-              onClick={() => show('username')}
-              disabled={!username}
-              collapse={false}
-            >
-              修改
-            </RowButton>
-          }
-        />
-        <SettingsRow
-          label="个人资料"
-          supporting={
-            unknown('bio') ? (
-              placeholder
-            ) : (
-              <span className="line-clamp-1">{profile.bio || '简介、性别、生日与种族'}</span>
-            )
-          }
-          action={
-            <RowButton label="编辑个人资料" icon={<EditGlyph />} onClick={() => show('profile')} collapse={false}>
-              编辑
-            </RowButton>
-          }
-        />
+                  <div className="absolute inset-0">
+                    <FadeInImage
+                      key={banner}
+                      src={getAssetUrl(banner)}
+                      alt="主页横幅"
+                      fill
+                      sizes={MEDIA_SIZES.accountPreview}
+                      className="object-cover"
+                    />
+                  </div>
+                )}
+                {uploading === 'banner' && (
+                  <div className="bg-media-plate text-on-media absolute inset-0 flex items-center justify-center">
+                    <Spinner tone="inherit" />
+                  </div>
+                )}
+              </div>
+            }
+            action={
+              <RowButton
+                label="更换横幅"
+                icon={<MdImage />}
+                onClick={() => bannerInput.current?.click()}
+                loading={uploading === 'banner'}
+                collapse={false}
+              >
+                更换
+              </RowButton>
+            }
+          />
+        </SettingsPair>
       </SettingsSection>
 
-      <SettingsSection title="账户安全" icon={<MdLock size={ICON.control} />}>
-        <SettingsRow
-          label="密码"
-          supporting="修改后需要重新登录"
-          action={
-            <RowButton label="修改密码" icon={<EditGlyph />} onClick={() => show('password')} collapse={false}>
-              修改
-            </RowButton>
-          }
-        />
+      <SettingsSection title="账户安全与绑定" icon={<MdLock size={ICON.control} />}>
         <SettingsRow
           label="邮箱"
           wrap={emailChange ? 'md' : undefined}
@@ -424,6 +450,7 @@ function AccountSections({ account }: { account: Account }) {
                 </RowButton>
               )}
               <RowButton
+                id="settings-email"
                 ref={emailAction}
                 label={email ? '更换邮箱' : '绑定邮箱'}
                 icon={<EditGlyph />}
@@ -439,28 +466,32 @@ function AccountSections({ account }: { account: Account }) {
             </>
           }
         />
-      </SettingsSection>
-
-      <SettingsSection title="Derpibooru 账号" icon={<MdLink size={ICON.control} />}>
         <SettingsRow
-          label="API Key"
+          label="密码"
+          supporting="修改后需要重新登录"
+          action={
+            <RowButton label="修改密码" icon={<EditGlyph />} onClick={() => show('password')} collapse={false}>
+              修改
+            </RowButton>
+          }
+        />
+        <SettingsRow
+          label="Derpibooru API Key"
           wrap={bound ? 'lg' : undefined}
           badge={
             bound ? (
-              <Badge tone={identified ? 'success' : 'warning'} size="sm">
-                {identified ? '已核验' : '未核验'}
+              <Badge tone={keyVerified ? 'success' : 'warning'} size="sm">
+                {keyStatus === 'key_verified' ? '已绑定' : keyVerified ? '已核验' : invalid ? '已失效' : '未核验'}
               </Badge>
             ) : undefined
           }
           supporting={
             credential === null && credentialError === null
               ? placeholder
-              : credential === null && !apiKey
+              : credential === null
                 ? unreadable
                 : bound
-                  ? identified
-                    ? `Derpibooru 账号：${derpiName}`
-                    : `${keyLabel}，尚未确认所属账号`
+                  ? keyDescription
                   : '绑定后可同步 Derpibooru 的屏蔽与过滤设置'
           }
           action={
@@ -471,7 +502,7 @@ function AccountSections({ account }: { account: Account }) {
               <>
                 <RowButton
                   key="verify"
-                  label="核验身份"
+                  label="核验 API Key"
                   icon={<MdVerifiedUser />}
                   onClick={verifyIdentity}
                   loading={keyBusy === 'verify'}
@@ -520,19 +551,29 @@ function AccountSections({ account }: { account: Account }) {
       </SettingsSection>
 
       <SettingsSection title="隐私" icon={<MdShield size={ICON.control} />}>
-        <SwitchRow label="公开我的上传" checked={showUploads} onChange={(v) => changeSyncedSetting('showUploads', v)} />
-        <SwitchRow
-          label="公开我的收藏"
-          description="仅在开启后于个人主页显示公开收藏夹"
-          checked={showFaves}
-          onChange={(v) => changeSyncedSetting('showFaves', v)}
-        />
-        <SwitchRow label="公开我的帖子" checked={showPosts} onChange={(v) => changeSyncedSetting('showPosts', v)} />
-        <SwitchRow
-          label="公开我的评论"
-          checked={showComments}
-          onChange={(v) => changeSyncedSetting('showComments', v)}
-        />
+        <SettingsDetails label="个人主页公开内容" summary={visibleOnProfile || '上传、收藏、帖子和评论均不展示'}>
+          <SettingsPair>
+            <SwitchRow
+              label="公开我的上传"
+              checked={showUploads}
+              onChange={(v) => changeSyncedSetting('showUploads', v)}
+            />
+            <SwitchRow
+              label="公开我的收藏"
+              description="仅在开启后于个人主页显示公开收藏夹"
+              checked={showFaves}
+              onChange={(v) => changeSyncedSetting('showFaves', v)}
+            />
+          </SettingsPair>
+          <SettingsPair>
+            <SwitchRow label="公开我的帖子" checked={showPosts} onChange={(v) => changeSyncedSetting('showPosts', v)} />
+            <SwitchRow
+              label="公开我的评论"
+              checked={showComments}
+              onChange={(v) => changeSyncedSetting('showComments', v)}
+            />
+          </SettingsPair>
+        </SettingsDetails>
         <SwitchRow
           label="隐藏 IP 属地"
           checked={hideIpLocation}
@@ -607,7 +648,6 @@ function AccountSections({ account }: { account: Account }) {
           key={opens.apikey}
           open={open === 'apikey'}
           token={token}
-          current={apiKey}
           bound={bound}
           revision={credential?.revision ?? 0}
           onSaved={adoptCredential}

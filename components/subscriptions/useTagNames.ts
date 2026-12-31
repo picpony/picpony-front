@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { LS_KEYS } from '@/lib/constants';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { loadTagTranslations, peekTagGlossary, tagTranslationKey } from '@/lib/tagTranslations';
+import { useGlossaryEpoch } from '@/lib/useGlossaryEpoch';
 
 /**
  * How long a name may be waited for before the tag shows as itself. The dictionary normally
@@ -87,9 +88,18 @@ export function useTagLabels(tags: readonly string[], { categories: needCategori
   const enabled = useSyncedSetting('showChineseTags');
   // Semantic chips still need their category in English. Name-only consumers skip the read.
   const lookup = enabled || needCategories ? tags : [];
+  const epoch = useGlossaryEpoch(lookup.length > 0);
   const key = lookup.join('\n');
-  const [answers, setAnswers] = useState<Record<string, string | null>>({});
+  const [known, setKnown] = useState<{
+    epoch: number;
+    answers: Record<string, string | null>;
+    categories: Record<string, string>;
+  }>({ epoch, answers: {}, categories: {} });
   const [waited, setWaited] = useState(NOTHING_WAITED);
+  if (known.epoch !== epoch) {
+    setKnown({ epoch, answers: {}, categories: {} });
+    setWaited(NOTHING_WAITED);
+  }
   /* A lookup in memory once the cache has been parsed, so it is simply read on every render. A
      cached miss ("the dictionary has none") is an answer too, so it is never waited for. */
   const { translations: peeked, categories } = peekTagGlossary(lookup);
@@ -98,23 +108,40 @@ export function useTagLabels(tags: readonly string[], { categories: needCategori
     if (key === '') return;
     let live = true;
     const asked = key.split('\n');
-    const timer = window.setTimeout(() => {
+    const finishWait = () => {
       if (live) setWaited((previous) => new Set([...previous, ...asked.map(tagTranslationKey)]));
-    }, NAME_WAIT_MS);
-    void loadTagTranslations(asked).then((names) => {
+    };
+    const timer = window.setTimeout(finishWait, NAME_WAIT_MS);
+    void loadTagTranslations(asked, (names, colours) => {
+      if (!live) return;
+      setKnown((previous) => {
+        if (previous.epoch !== epoch) return previous;
+        // A zero TTL still delivers a name and category to this read.
+        const categories = { ...previous.categories };
+        for (const name of Object.keys(names)) {
+          if (colours[name]) categories[name] = colours[name];
+          else delete categories[name];
+        }
+        return { epoch, answers: { ...previous.answers, ...names }, categories };
+      });
+    }).then(() => {
       if (!live) return;
       window.clearTimeout(timer);
-      setAnswers((previous) => ({ ...previous, ...names }));
+      // A failed request is not a cached miss, but must also end the placeholder.
+      finishWait();
     });
     return () => {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [key]);
+  }, [key, epoch]);
 
   return {
-    nameOf: (tag: string) => tagNameOf(tag, { enabled, peeked, answers, waited }),
-    categoryOf: (tag: string) => categories[tagTranslationKey(tag)],
+    nameOf: (tag: string) => tagNameOf(tag, { enabled, peeked, answers: known.answers, waited }),
+    categoryOf: (tag: string) => {
+      const key = tagTranslationKey(tag);
+      return Object.hasOwn(peeked, key) ? categories[key] : known.categories[key];
+    },
   };
 }
 

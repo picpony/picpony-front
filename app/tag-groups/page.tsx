@@ -21,7 +21,14 @@ import { readToken, readUserInfo, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
 import { shareableGroups, tagGroups } from '@/lib/resources';
+import { orderedGroups, toggleGroupPin } from '@/lib/searchShortcuts';
 import { SHARED_BY_PARAM } from '@/lib/searchState';
+import {
+  changeShortcutSettings,
+  readSyncedSetting,
+  useAccountSettingsReady,
+  useSyncedSetting,
+} from '@/lib/settingsSync';
 import { settle } from '@/lib/settle';
 import { cn, copyText } from '@/lib/utils';
 import TagGroupRow, { tagGroupSearchHref } from './TagGroupRow';
@@ -45,7 +52,11 @@ export default function TagGroupsPage() {
   const { token, ready } = useSession();
   const { confirm, confirmDialog } = useConfirm();
   const read = useResource(tagGroups, token ? { token } : SKIP);
-  const groups = read.data;
+  const order = useSyncedSetting('tagGroupOrder');
+  const pinned = useSyncedSetting('searchGroupIds');
+  const preferencesReady = useAccountSettingsReady(token);
+  const groups = read.data && orderedGroups(read.data, preferencesReady ? order : []);
+  const ids = preferencesReady ? (groups?.map((group) => group.id) ?? []) : [];
   const count = groups?.length ?? 0;
   const full = count >= MAX_TAG_GROUPS;
 
@@ -66,6 +77,23 @@ export default function TagGroupsPage() {
   const [hadRows, setHadRows] = useState(false);
   if (!hadRows && groups && groups.length > 0) setHadRows(true);
   const emptyAfterRows = hadRows && groups !== undefined && groups.length === 0;
+
+  const saveOrder = (next: number[]) => {
+    if (!token || readToken() !== token || !preferencesReady) return;
+    if (!changeShortcutSettings({ tagGroupOrder: next }))
+      showToast('无法保存标签组顺序，请检查浏览器存储权限', 'error');
+  };
+
+  const togglePin = (id: number) => {
+    if (!token || !groups || readToken() !== token || !preferencesReady) return;
+    const current = readSyncedSetting('searchGroupIds');
+    const remove = current.includes(id);
+    if (!changeShortcutSettings({ searchGroupIds: toggleGroupPin(groups, current, id) })) {
+      showToast('无法保存快捷标签，请检查浏览器存储权限', 'error');
+      return;
+    }
+    showToast(remove ? '已从搜索页移除' : '已添加到搜索页', 'success');
+  };
 
   const openEditor = useCallback((group: TagGroup | null) => {
     setDraft(draftOf(group));
@@ -125,8 +153,13 @@ export default function TagGroupsPage() {
           /* The user's removal: the list places a focus the confirmation has not returned yet. */
           presence.current?.claimFocus([group.id]);
           writeGroups(token, (list) => list.filter((item) => item.id !== group.id));
+          const cleaned = changeShortcutSettings({
+            tagGroupOrder: readSyncedSetting('tagGroupOrder').filter((id) => id !== group.id),
+            searchGroupIds: readSyncedSetting('searchGroupIds').filter((id) => id !== group.id),
+          });
           tagGroups.expire({ token });
-          showToast('已删除标签组', 'success');
+          if (cleaned) showToast('已删除标签组', 'success');
+          else showToast('标签组已删除，但无法更新本地快捷标签', 'warning');
         } else {
           showToast(apiErrorMessage(deleted.error, '删除失败'), 'error');
         }
@@ -257,12 +290,16 @@ export default function TagGroupsPage() {
         {(entries, ref) => (
           /* Positioned for the empty state, which leaves where it stood as the first row arrives. */
           <div ref={listBox} className="relative">
-            <ul ref={ref}>
+            <ul ref={ref} className="m3-sortable-rows relative flex flex-col">
               {entries.map(({ item: group, key, leaving }) => (
                 <TagGroupRow
                   key={key}
                   data-presence-key={key}
                   group={group}
+                  ids={ids}
+                  pinned={preferencesReady && pinned.includes(group.id)}
+                  onPin={preferencesReady ? togglePin : undefined}
+                  onOrder={saveOrder}
                   sharing={!leaving && sharing === group.id}
                   deleting={leaving || deleting.has(group.id)}
                   onShare={share}

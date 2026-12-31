@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import ErrorRetry from '@/components/ErrorRetry';
+import StatusIllustration from '@/components/StatusIllustration';
 
 /**
  * Route-level error boundary. Without one, a throw fell through to Next's default
@@ -24,6 +25,7 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
   return (
     <ErrorRetry
       fill
+      icon={<StatusIllustration artwork="page-error" />}
       title="页面加载失败"
       message={
         error.digest ? (

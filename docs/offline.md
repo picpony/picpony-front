@@ -11,6 +11,7 @@ Non-GET requests return without `respondWith`, leaving writes to the browser's n
 | Request | Policy |
 | --- | --- |
 | Documents and navigations | Network only; on failure serve `/offline.html` |
+| `/img/caicai/offline.svg` | Precache separately from the offline document; cache first within the static cache generation |
 | `/_next/static/*` | Cache first, with network fallback |
 | `/_next/image` | Cache first, FIFO 500, unversioned cache (no background revalidation) |
 | `/api/*`, `/s/*`, `/companions/ponies-frame`, RSC payloads | Do not intercept (bypassed ahead of navigation handling) |

@@ -1,6 +1,6 @@
 import type { ProfileUser } from '@/lib/types/user';
 import { isProfileId } from '@/lib/profiles';
-import { cacheSeconds, createServerMemo } from '@/lib/serverMemo';
+import { cache } from 'react';
 import { upstreamOrigin } from '@/lib/upstream.server';
 
 /**
@@ -21,9 +21,6 @@ import { upstreamOrigin } from '@/lib/upstream.server';
  */
 
 const TIMEOUT_MS = 2500;
-/** Matches `userProfile`'s own TTL in `lib/resources.ts`, so both sides share one clock. */
-const REVALIDATE_S = 300;
-
 /**
  * The upstream origin, overridable: the harness stubs the backend by pointing
  * `PICPONY_UPSTREAM_ORIGIN` at a fixture server, and a hardcoded origin would reach past it — a
@@ -40,40 +37,29 @@ export interface ProfileSeed {
 /** The backend's answer that the user does not exist. */
 export const PROFILE_MISSING = 'missing';
 
-/**
- * A process-local memo, and this is the read that needed the *promise* form: `generateMetadata`
- * and the page render concurrently, so a memo that only records a resolved value lets both miss
- * and both fetch. `createServerMemo` coalesces them (see `lib/serverMemo.ts`). Capped, because
- * unlike the team roster there is one of these per user. A not-found is retained like a record
- * (for the TTL); a failure is not retained at all.
- */
-export const readUserProfile = createServerMemo({
-  ttlMs: REVALIDATE_S * 1000,
-  max: 16,
-  keyOf: (id: string) => id,
-  load: async (id: string): Promise<ProfileSeed | typeof PROFILE_MISSING | null> => {
-    if (!isProfileId(id)) return PROFILE_MISSING;
-    try {
-      const res = await fetch(`${UPSTREAM_ORIGIN}/api/v1/users/${encodeURIComponent(id)}`, {
-        next: { revalidate: cacheSeconds(REVALIDATE_S) },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      /* The backend answers an unknown id with 404 `USER_NOT_FOUND`; that is its answer, not a
+/** Share metadata and page reads within one render, never across credential changes. */
+export const readUserProfile = cache(async (id: string): Promise<ProfileSeed | typeof PROFILE_MISSING | null> => {
+  if (!isProfileId(id)) return PROFILE_MISSING;
+  try {
+    const res = await fetch(`${UPSTREAM_ORIGIN}/api/v1/users/${encodeURIComponent(id)}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    /* The backend answers an unknown id with 404 `USER_NOT_FOUND`; that is its answer, not a
          fault. */
-      if (res.status === 404) {
-        void res.body?.cancel().catch(() => {});
-        return PROFILE_MISSING;
-      }
-      if (!res.ok) return null;
-      const data = (await res.json()) as { user: ProfileUser };
+    if (res.status === 404) {
+      void res.body?.cancel().catch(() => {});
+      return PROFILE_MISSING;
+    }
+    if (!res.ok) return null;
+    const data = (await res.json()) as { user: ProfileUser };
 
-      /* The key is `userProfile.keyOf({ id })`, the bare id, spelled rather than imported:
+    /* The key is `userProfile.keyOf({ id })`, the bare id, spelled rather than imported:
          importing `lib/resources` would pull the whole client catalogue into the server bundle
          for one expression. If the key ever changes, this stops matching and the page falls back
          to a client read — the right direction to fail in. */
-      return { key: id, data: data.user, generatedAt: Date.now() };
-    } catch {
-      return null;
-    }
-  },
+    return { key: id, data: data.user, generatedAt: Date.now() };
+  } catch {
+    return null;
+  }
 });

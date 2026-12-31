@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { flush, installBrowserEnv, plain, readRepoFile } from '../helpers/env.mjs';
-import { createReactHarness, loadTsModule } from '../helpers/vmLoader.mjs';
+import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('profiles.test');
 
@@ -424,6 +424,82 @@ test('the profile seed: the record, not-found for the backend’s 404 or an impo
 });
 
 // --- lib/resources.ts ----------------------------------------------------------------------------
+
+test('private profile uploads isolate their sequence and keep the pager after filtering a whole page', async (t) => {
+  const hooks = createReactHarness();
+  t.after(() => hooks.dispose());
+  const sequence = await import('@/lib/imageSequence');
+  const { useDerpiListKey } = loadTsModule('lib/resources.ts', {
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      '@/lib/resource': { defineResource: () => ({}) },
+      '@/lib/imageSequence': sequence,
+    },
+  });
+  let user = { id: 1, token: 'session-a', upstream_credential_status: 'key_verified', upstream_credential_revision: 0 };
+  const profile = P();
+  let args;
+  const data = { binding: 'bound', total: 21, totalPages: 2, uploads: [{ id: 42 }] };
+  const { default: Pane } = loadTsModule('app/user/[id]/UploadsPane.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      './ProfilePaneStates': { useVisited: () => true },
+      '@/lib/hooks': { useSession: () => ({ user }) },
+      '@/lib/profiles': profiles,
+      '@/lib/derpiCredential': await import('@/lib/derpiCredential'),
+      '@/lib/resources': { useDerpiListKey, useBrowsingFingerprint: () => 'safe', userUploads: {} },
+      '@/lib/resource': {
+        useResource: (_, next) => {
+          args = next;
+          return { data };
+        },
+      },
+      '@/lib/screenState': { useScreenPage: () => ({ page: 1, turnPage() {} }) },
+      '@/lib/imageSequence': sequence,
+      '@/lib/listReveal': { useListReveal() {} },
+      '@/lib/format': { formatCount: String },
+    },
+  });
+  const render = async () => {
+    const draw = () =>
+      Pane({ id: '1', profile, own: user?.id === 1, token: user?.token ?? null, ready: true, active: true });
+    hooks.render(draw);
+    const tree = hooks.render(draw);
+    await hooks.effects();
+    return tree;
+  };
+  const open = async () => {
+    const tree = await render();
+    assert.equal(args.ownerRevision, user.upstream_credential_revision);
+    const grid = findElement(tree, (node) => node.props?.listKey).props;
+    assert.ok(!grid.listKey.includes(user.token));
+    assert.equal(grid.listKey, grid.sequence.key);
+    assert.equal(sequence.activeImageSequence(), null);
+    sequence.openFromSequence(grid.sequence);
+    return grid.listKey;
+  };
+  const first = await open();
+  user = { ...user, token: 'session-b' };
+  const second = await open();
+  assert.notEqual(first, second);
+  user = { ...user, upstream_credential_revision: 1 };
+  assert.notEqual(second, await open());
+  data.uploads = [];
+  const withheld = await render();
+  assert.ok(findElement(withheld, (node) => node.props?.title === '本页没有可显示的图片'));
+  assert.equal(findElement(withheld, (node) => node.props?.onPageChange).props.totalPages, 2);
+  data.binding = 'unbound';
+  for (const visitor of [{ ...user, id: 2 }, null]) {
+    user = visitor;
+    const tree = await render();
+    assert.equal(args.ownerRevision, undefined);
+    assert.equal(sequence.activeImageSequence(), null);
+    assert.equal(tree.props.title, '暂无上传记录');
+    assert.equal(tree.props.action, undefined);
+  }
+});
 
 test('the profile reads forward their AbortSignal through their real adapters', async () => {
   const cases = [

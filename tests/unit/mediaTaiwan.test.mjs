@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 
 requireTypeStripping('mediaTaiwan.test');
-const { createMediaQuota, TAIWAN_MONTHLY_BYTES } = await import('@/lib/mediaQuota.server');
-const { createTaiwanRelay } = await import('../../workers/taiwan-media.ts');
+const { createMediaQuota, REMOTE_RELAY_MONTHLY_BYTES } = await import('@/lib/mediaQuota.server');
+const { createRemoteMediaRelay } = await import('../../workers/taiwan-media.ts');
 
 const site = { Origin: 'https://dev.picpony.top' };
 const file = '/img/view/2014/8/18/702641.png';
@@ -18,16 +18,16 @@ const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/js
 async function fixture(t) {
   const root = resolve('.workbuddy');
   mkdirSync(root, { recursive: true });
-  const state = mkdtempSync(join(root, 'test-taiwan-'));
-  const quota = createMediaQuota(state, Date.now, TAIWAN_MONTHLY_BYTES);
-  const server = createTaiwanRelay(quota, token);
+  const state = mkdtempSync(join(root, 'test-remote-relay-'));
+  const quota = createMediaQuota(state, Date.now, REMOTE_RELAY_MONTHLY_BYTES);
+  const server = createRemoteMediaRelay(quota, token);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
     quota.close();
-    assert.ok(state.startsWith(join(root, 'test-taiwan-')));
+    assert.ok(state.startsWith(join(root, 'test-remote-relay-')));
     rmSync(state, { recursive: true, force: true });
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -49,7 +49,7 @@ async function fixture(t) {
   return { request, control, quota, calls };
 }
 
-test('Taiwan validates callers and preflights before making any request or reservation', async (t) => {
+test('the remote relay validates callers and preflights before making any request or reservation', async (t) => {
   const { request, control, calls } = await fixture(t);
   assert.equal((await request(path)).status, 403);
   assert.equal((await request(path, { Authorization: 'Bearer ' + 'b'.repeat(64) })).status, 403);
@@ -73,7 +73,7 @@ test('Taiwan validates callers and preflights before making any request or reser
   assert.equal((await (await control()).json()).usedBytes, 0);
 });
 
-test('Taiwan debits both directions, exposes valid ranges and stops at its independent 300 GB cap', async (t) => {
+test('the remote relay debits both directions, exposes valid ranges and stops at its independent 300 GB cap', async (t) => {
   const { request, control, quota, calls } = await fixture(t);
   const { usedBytes, limitBytes, version, untilMs } = await (await control()).json();
   assert.equal(usedBytes, 0);

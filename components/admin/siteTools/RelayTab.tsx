@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useBackgroundSearchParams } from '@/components/BackgroundLocation';
 import Button from '@/components/Button';
 import DataTable from '@/components/DataTable';
 import SectionHeading from '@/components/SectionHeading';
@@ -221,7 +222,9 @@ function RelayErrors({ token }: { token: string }) {
         />
         <RefreshButton onClick={read.refresh} label="刷新日志" loading={read.refreshing} />
       </div>
-      <AdminNote>{read.data?.available === false ? '尚无错误日志。' : '仅展示最近 5,000 条原站错误记录。'}</AdminNote>
+      <AdminNote>
+        {read.data?.available === false ? '尚无错误日志。' : '仅展示最近 5,000 条 Derpibooru 错误记录。'}
+      </AdminNote>
       <AdminListAnchor>
         <DataTable
           rows={read.data?.rows ?? []}
@@ -231,7 +234,7 @@ function RelayErrors({ token }: { token: string }) {
           loading={read.loading}
           {...tableError(read.isPrevious ? `中转日志第 ${args.page} 页加载失败` : '中转日志加载失败', read.message)}
           onRetry={read.retry}
-          empty="暂无原站错误记录"
+          empty="暂无 Derpibooru 错误记录"
           columns={[
             {
               key: 'reason',
@@ -239,14 +242,14 @@ function RelayErrors({ token }: { token: string }) {
               primary: true,
               width: 'minmax(0, 2fr)',
               className: 'wrap-anywhere',
-              render: (r) => r.reason || (r.status === null ? '未收到原站响应' : `原站返回 ${r.status}`),
+              render: (r) => r.reason || (r.status === null ? '未收到 Derpibooru 响应' : `Derpibooru 返回 ${r.status}`),
             },
             {
               key: 'status',
               header: '状态',
               width: 'auto',
               className: 'tabular-nums',
-              render: (r) => `原站 ${r.status ?? '—'} · 中转 ${r.relay ?? '—'}`,
+              render: (r) => `Derpibooru ${r.status ?? '—'} · 中转 ${r.relay ?? '—'}`,
             },
             {
               key: 'target',
@@ -288,8 +291,9 @@ const tabs = [
   { value: 'relay-checks', label: '线路检测' },
 ];
 function RelayTab({ token }: AdminPanelProps) {
-  const [active, setActive] = useState('relay-config');
-  const [visited, setVisited] = useState(new Set(['relay-config']));
+  const initial = useBackgroundSearchParams().get('view') === 'errors' ? 'relay-errors' : 'relay-config';
+  const [active, setActive] = useState<string>(initial);
+  const [visited, setVisited] = useState(new Set([initial]));
   return (
     <div className="space-y-4">
       <SectionHeader section="relay" />
@@ -304,9 +308,7 @@ function RelayTab({ token }: AdminPanelProps) {
         }}
       />
       <TabPanes value={active}>
-        <TabPane value="relay-config">
-          <RelayConfig token={token} />
-        </TabPane>
+        <TabPane value="relay-config">{visited.has('relay-config') && <RelayConfig token={token} />}</TabPane>
         <TabPane value="relay-stats">{visited.has('relay-stats') && <RelayStats token={token} />}</TabPane>
         <TabPane value="relay-errors">{visited.has('relay-errors') && <RelayErrors token={token} />}</TabPane>
         <TabPane value="relay-checks">{visited.has('relay-checks') && <ServiceChecks token={token} />}</TabPane>

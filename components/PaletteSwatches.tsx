@@ -5,12 +5,12 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { MdImage, MdPalette } from '@/components/icons/common';
 import { MdColorize } from '@/components/icons/settings';
 
+import { ROW_STACK_CLASS, SettingsRow, SwitchRow } from '@/app/settings/SettingsRow';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import PaletteTileFace, { tileRippleStyle } from '@/components/PaletteTileFace';
 import SeasonalPendant, { type Season } from '@/components/SeasonalPendant';
 import Select from '@/components/Select';
-import ToggleSwitch from '@/components/ToggleSwitch';
 import { showToast } from '@/components/Toast';
 import {
   CHRISTMAS_PALETTE,
@@ -180,7 +180,7 @@ const labelClass = (selected: boolean) => cn('truncate px-1', selected ? 'text-l
  * glyph and stays reachable inside the radiogroup; activating it opens the colour picker directly
  * rather than leaving a dead disabled tile.
  */
-export default function PaletteSwatches({ className }: { className?: string }) {
+export default function PaletteSwatches() {
   const idPrefix = useId();
   const active = usePalette();
   const scheme = useScheme();
@@ -349,12 +349,12 @@ export default function PaletteSwatches({ className }: { className?: string }) {
   };
 
   return (
-    <div className={cn('flex w-full flex-col gap-4', className)}>
+    <>
       {/* Measure the settings column rather than the viewport so sidebar mode changes re-flow the
           grid cleanly. Active limited-edition themes occupy a featured showcase row above the
           twelve regular cards (which fill 3, 4 or 6 columns evenly at every breakpoint with zero
           orphans), all inside one radiogroup for unified roving focus and arrow navigation. */}
-      <div className="@container w-full">
+      <div className={ROW_STACK_CLASS} data-palette-block="">
         <div role="radiogroup" aria-label="主题配色" className="flex flex-wrap gap-3">
           {visibleLimited.map((palette, index) => {
             const selected = palette.id === active;
@@ -564,25 +564,22 @@ export default function PaletteSwatches({ className }: { className?: string }) {
       </div>
 
       {limitedSelected && (
-        <div className="border-outline-variant border-t pt-4">
-          <ToggleSwitch
-            layout="row"
-            checked={festiveEffects}
-            onChange={commitFestiveEffects}
-            label={active === CHRISTMAS_PALETTE ? '节日装饰与飘雪' : '节日装饰'}
-            description={
-              festiveEffects && active === CHRISTMAS_PALETTE && ambientTier !== 'standard'
-                ? ambientTier === 'reduced'
-                  ? '装饰动效已减弱，不播放飘雪动画'
-                  : '装饰动效已关闭，仅保留静态装饰'
-                : '关闭后，所有节日主题仅保留配色'
-            }
-          />
-        </div>
+        <SwitchRow
+          checked={festiveEffects}
+          onChange={commitFestiveEffects}
+          label={active === CHRISTMAS_PALETTE ? '节日装饰与飘雪' : '节日装饰'}
+          description={
+            festiveEffects && active === CHRISTMAS_PALETTE && ambientTier !== 'standard'
+              ? ambientTier === 'reduced'
+                ? '装饰动效已减弱，不播放飘雪动画'
+                : '装饰动效已关闭，仅保留静态装饰'
+              : '关闭后，所有节日主题仅保留配色'
+          }
+        />
       )}
 
       {skySelected && (
-        <div className="border-outline-variant @container flex flex-col gap-3 border-t pt-4">
+        <div className={ROW_STACK_CLASS}>
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <p className="text-label-l text-on-surface">天空时段</p>
@@ -619,70 +616,64 @@ export default function PaletteSwatches({ className }: { className?: string }) {
         </div>
       )}
 
-      {/* 配色方案, as a row: label and its line at the leading edge, the choice at the
-          trailing edge. Under the tiles because it changes what they show. The rules on
-          either side are structural — drawn in every state. */}
-      <div className="border-outline-variant flex items-center gap-4 border-t pt-4">
-        <div className="min-w-0 flex-1">
-          <p className="text-label-l text-on-surface">配色方案</p>
-          <p className="text-body-s text-on-surface-variant mt-0.5">{HUES_DESCRIPTION}</p>
-        </div>
-        <Select
-          size="sm"
-          value={hues}
-          aria-label="配色方案"
-          onChange={(value) => changePaletteHues(value as PaletteHues)}
-          options={[
-            { value: 'multi', label: '多色' },
-            { value: 'mono', label: '单色' },
-          ]}
-        />
-      </div>
+      <SettingsRow
+        label="配色方案"
+        supporting={HUES_DESCRIPTION}
+        action={
+          <Select
+            size="sm"
+            value={hues}
+            aria-label="配色方案"
+            onChange={(value) => changePaletteHues(value as PaletteHues)}
+            options={[
+              { value: 'multi', label: '多色' },
+              { value: 'mono', label: '单色' },
+            ]}
+          />
+        }
+      />
 
-      {/* The control, as a row: name at the leading edge, control at the trailing
-          edge. The rule above it separates the colours that are given from the one you
-          set, and is drawn in every state. */}
-      <div className="border-outline-variant flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t pt-4">
-        <div className="min-w-0 flex-auto">
-          <p className="text-label-l text-on-surface">自定义颜色</p>
-          <p className="text-body-s text-on-surface-variant mt-0.5">
+      <SettingsRow
+        label="自定义颜色"
+        wrap="md"
+        supporting={
+          <>
             {customSeed ? <span className="font-mono tabular-nums">{customSeed}</span> : '未设置'}
             {/* The 副色相 only means something under 多色, and only once a colour exists. */}
             {customSeed && <span className="mono:hidden">{` · 副色相 ${accentName(customAccent)}`}</span>}
-          </p>
-        </div>
-        {/* Two ways in, side by side, because they are two different questions:
-            name a colour, or find one in a picture. Each opens its own dialog;
-            both end at `confirmCustom`. */}
-        <div className="ml-auto flex max-w-full flex-wrap justify-end gap-2">
-          <Button
-            ref={(node) => {
-              triggers.current.image = node;
-            }}
-            variant="text"
-            icon={<MdImage />}
-            onPointerEnter={() => warmDialog('image')}
-            onPointerDown={() => warmDialog('image')}
-            onFocus={() => warmDialog('image')}
-            onClick={() => openPicker('image')}
-          >
-            从图片取色
-          </Button>
-          <Button
-            ref={(node) => {
-              triggers.current.hex = node;
-            }}
-            variant="tonal"
-            icon={<MdColorize />}
-            onPointerEnter={() => warmDialog('hex')}
-            onPointerDown={() => warmDialog('hex')}
-            onFocus={() => warmDialog('hex')}
-            onClick={() => openPicker('hex')}
-          >
-            选择颜色
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+        action={
+          <>
+            <Button
+              ref={(node) => {
+                triggers.current.image = node;
+              }}
+              variant="text"
+              icon={<MdImage />}
+              onPointerEnter={() => warmDialog('image')}
+              onPointerDown={() => warmDialog('image')}
+              onFocus={() => warmDialog('image')}
+              onClick={() => openPicker('image')}
+            >
+              从图片取色
+            </Button>
+            <Button
+              ref={(node) => {
+                triggers.current.hex = node;
+              }}
+              variant="tonal"
+              icon={<MdColorize />}
+              onPointerEnter={() => warmDialog('hex')}
+              onPointerDown={() => warmDialog('hex')}
+              onFocus={() => warmDialog('hex')}
+              onClick={() => openPicker('hex')}
+            >
+              选择颜色
+            </Button>
+          </>
+        }
+      />
 
       {picker.opens.hex > 0 && (
         <ColorPicker
@@ -706,6 +697,6 @@ export default function PaletteSwatches({ className }: { className?: string }) {
           onPick={(spec) => confirmCustom(spec, 'image')}
         />
       )}
-    </div>
+    </>
   );
 }

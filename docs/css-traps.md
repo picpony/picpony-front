@@ -43,6 +43,7 @@ Stylesheets must stay within the Chrome 109, Firefox 115 ESR and Safari 16.4 flo
 - Do not emit unguarded `:has()` selectors (Firefox 121+). Drive form and control states with sibling combinators or data attributes, or gate progressive enhancements inside `@supports selector(:has(*))`.
 - Pair `content-visibility: hidden` (Firefox 125+ / Safari 18+) with `@supports not (content-visibility: hidden)` setting `display: none`.
 - Do not emit unguarded directional `touch-action` tokens (`pan-up`, `pan-down`, `pan-left`, `pan-right`; Chromium-only), `overflow-clip-margin` (unsupported in Safari 16.4–18.x), `zoom` (Firefox 126+), `scrollbar-gutter` (Safari 18.2+), `@container style(...)`, `backdrop-filter: url(...)`, or `var()` inside `::backdrop`.
+- Prefer literal backdrop filters on prefix-only WebKit. It can accept `-webkit-backdrop-filter: blur(4px)` but discard the same computed value from `var()`. The compatibility suite checks a built literal and compares the composed utility to a separate native control.
 
 ## Whitespace
 

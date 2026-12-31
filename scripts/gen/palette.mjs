@@ -645,6 +645,7 @@ const PAIRS = [
   ['primary', 'surface-container-highest', 4.5, 'report'],
   ['on-primary', 'primary', 4.5, 'floor'],
   ['on-primary-variant', 'primary', 4.5, 'floor'],
+  ['on-primary-variant', 'app-bar-loading', 4.5, 'floor'],
   ['primary-ink', 'surface', 4.5, 'floor'],
   ['primary-ink', 'surface-container-highest', 4.5, 'floor'],
   ['primary-ink', 'secondary-container', 4.5, 'floor'],

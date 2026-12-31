@@ -108,12 +108,15 @@ async function readGlossary(tags: string[], deadline: number): Promise<TagGlossa
       return null;
     }
     /* An untranslated tag is absent from `translations` (`dictionary::translations`). */
-    const { translations, categories } = (await res.json()) as TagGlossary;
+    const { translations, categories, cache_policy } = (await res.json()) as TagGlossary;
+    if (!translations || typeof translations !== 'object' || Array.isArray(translations)) return null;
     return {
       translations: Object.fromEntries(
         keys.map((key) => [key, typeof translations[key] === 'string' ? translations[key] : null]),
       ),
       categories: categories ?? {},
+      cache_policy,
+      fetchedAt: Date.now(),
     };
   } catch {
     return null;

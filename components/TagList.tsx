@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import Button from '@/components/Button';
+import IconButton from '@/components/IconButton';
+import { MdInfoOutline } from 'react-icons/md';
 import Chip from '@/components/Chip';
 import EmptyState from '@/components/EmptyState';
 import FollowHeight from '@/components/FollowHeight';
@@ -64,6 +66,7 @@ interface TagListProps {
   tags: string[] | undefined;
   /** Keep only the regular heading on screen while values wait for publication. */
   pending?: boolean;
+  glossaryEpoch: number;
   visibleTagLimits: VisibleTagLimits;
   /**
    * The glossary's Chinese names as far as they are known (keys as `tagTranslationKey` makes
@@ -117,16 +120,13 @@ function TagChip({
 }
 
 /**
- * How long after the list appears (or its chips change) late names still apply at once: long
- * enough for the browser's cache to answer (a microtask and the two frames publication waits),
- * short enough that a glossary read from the network does not re-flow a list somebody is reading
- * — that one waits until the list is off screen. Measured: at a second, a direct load's late
- * names were a layout shift.
+ * Allow a normal network lookup to finish after first paint or an explicit glossary refresh.
+ * Slower answers wait until the chips are off screen to avoid reflow under the reader.
  */
-const SETTLE_MS = 300;
+const SETTLE_MS = 1500;
 
-function labelOf(name: string, translations: Record<string, string | null> | undefined): string {
-  const translation = translations?.[tagTranslationKey(name)];
+function labelOf(name: string, translations: Record<string, string | null> | undefined, prefix = ''): string {
+  const translation = translations?.[tagTranslationKey(prefix + name)];
   return typeof translation === 'string' && translation ? translation : name;
 }
 
@@ -135,13 +135,13 @@ function buildSectionLayoutKey(
   remaining: number,
   translations: Record<string, string | null> | undefined,
   counts: Record<string, number | null> | undefined,
-  includeCounts: boolean,
+  prefix: string,
 ): string {
   let key = String(remaining);
   for (let i = 0; i < visible.length; i += 1) {
     const tag = visible[i]!;
-    key += `\0${labelOf(tag, translations)}`;
-    if (includeCounts) {
+    key += `\0${labelOf(tag, translations, prefix)}`;
+    if (!prefix) {
       const count = counts?.[tag];
       if (typeof count === 'number') key += `\x01${count}`;
     }
@@ -173,6 +173,7 @@ function navigateToTagSearch(prefixedTag: string) {
 export default function TagList({
   tags,
   pending = false,
+  glossaryEpoch: epoch,
   visibleTagLimits,
   translations,
   categories,
@@ -185,7 +186,7 @@ export default function TagList({
 
   /* Which chips, and in which mode: switching names or counts on or off is a new set, not a late
      arrival — it applies at once. */
-  const chipSet = `${visibleTagLimits.imageId}|${visibleTagLimits.artists}|${visibleTagLimits.ocs}|${visibleTagLimits.regular}|${tags?.length ?? 0}|${translations ? 'cn' : 'en'}|${counts ? 'n' : '-'}|${pending}`;
+  const chipSet = `${epoch}|${visibleTagLimits.imageId}|${visibleTagLimits.artists}|${visibleTagLimits.ocs}|${visibleTagLimits.regular}|${tags?.length ?? 0}|${translations ? 'cn' : 'en'}|${counts ? 'n' : '-'}|${pending}`;
   const [offscreen, setOffscreen] = useState(false);
   const [settledFor, setSettledFor] = useState<string | null>(null);
   const settling = settledFor !== chipSet;
@@ -235,7 +236,7 @@ export default function TagList({
           ? 'empty'
           : pending
             ? 'pending'
-            : buildSectionLayoutKey(visible, remaining, appliedTranslations, appliedCounts, section.key === 'regular');
+            : buildSectionLayoutKey(visible, remaining, appliedTranslations, appliedCounts, section.prefix);
         return {
           section,
           colors: section.category ? tagCategoryChip(section.category) : undefined,
@@ -258,16 +259,31 @@ export default function TagList({
           ) : (
             <>
               <div className="flex flex-wrap gap-2">
-                {visible.map((tag) => (
-                  <TagChip
-                    key={tag}
-                    tag={tag}
-                    label={labelOf(tag, appliedTranslations)}
-                    count={isRegular ? appliedCounts?.[tag] : undefined}
-                    colors={colors ?? tagChipColors(tag, categories?.[tagTranslationKey(tag)])}
-                    onClick={() => (section.prefix ? navigateToTagSearch(section.prefix + tag) : onTagClick(tag))}
-                  />
-                ))}
+                {visible.map((tag) => {
+                  const full = section.prefix + tag;
+                  const chip = (
+                    <TagChip
+                      key={tag}
+                      tag={tag}
+                      label={labelOf(tag, appliedTranslations, section.prefix)}
+                      count={isRegular ? appliedCounts?.[tag] : undefined}
+                      colors={colors ?? tagChipColors(tag, categories?.[tagTranslationKey(full)])}
+                      onClick={() => (section.prefix ? navigateToTagSearch(full) : onTagClick(full))}
+                    />
+                  );
+                  if (!section.prefix) return chip;
+                  return (
+                    <span key={tag} className="inline-flex min-w-0 max-w-full items-center gap-1">
+                      {chip}
+                      <IconButton
+                        icon={<MdInfoOutline />}
+                        size="sm"
+                        aria-label={'查看词条 ' + full}
+                        onClick={() => onTagClick(full)}
+                      />
+                    </span>
+                  );
+                })}
               </div>
               {remaining > 0 && (
                 <Button

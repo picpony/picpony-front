@@ -398,6 +398,15 @@ function prepareTabRun(
       ? Math.max(0, Math.ceil(origin + scroller.clientHeight - (scroller.scrollHeight - panel.offsetHeight)))
       : 0;
 
+  // The wide strip’s horizontal mask also clips at its bottom. When the grid shrinks,
+  // cover the visible window even from the shorter pane: a cold pane can fill after
+  // the press and become the taller one on reversal. Keep offset restores clipped.
+  const maskBleed =
+    edge && view && sizeToDestination && offsetY === 0
+      ? Math.min(view.height, Math.max(0, view.bottom - Math.min(outgoing.bottom, incoming.bottom)))
+      : 0;
+  let restoreMaskBox: (() => void) | undefined;
+
   /* Measure both panes at their natural sizes above, but do not let a taller off-screen
      destination extend the scroll range while the finger is down. Cap the *group* when
      controls follow it: their own translation already compensates for the taller grid.
@@ -434,6 +443,7 @@ function prepareTabRun(
     panel.removeEventListener('pointerup', onLift, true);
   };
   const land = (reversed: boolean) => {
+    restoreMaskBox?.();
     const staying = reversed ? leaving : entering;
     const going = reversed ? entering : leaving;
     /* Played back to the start: the offset goes back to where the reader left it, in the
@@ -523,6 +533,7 @@ function prepareTabRun(
     },
     abandon: () => {
       handle.cancel();
+      restoreMaskBox?.();
       release();
       if (activeTabRun === record) activeTabRun = null;
     },
@@ -545,6 +556,15 @@ function prepareTabRun(
   const go = () => {
     if (sizeToDestination) {
       panel.style.minHeight = minimum ? `${minimum}px` : '';
+      if (maskBleed) {
+        const { paddingBottom, marginBottom, minHeight } = panel.style;
+        panel.style.paddingBottom = `${maskBleed}px`;
+        panel.style.marginBottom = `${-maskBleed}px`;
+        if (minimum) panel.style.minHeight = `${minimum + maskBleed}px`;
+        restoreMaskBox = () => {
+          Object.assign(panel.style, { paddingBottom, marginBottom, minHeight });
+        };
+      }
       panel.setAttribute('data-tab-sizing', '');
     }
     if (offsetY !== 0) panel.style.overflowY = 'clip';

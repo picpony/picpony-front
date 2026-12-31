@@ -5,6 +5,7 @@
  * See docs/request-lines.md.
  */
 
+import { acceptSchedule } from '@/lib/scheduleState';
 import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
 import { isMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
 import type { SeasonalThemePublic, SiteStatusResponse, WebsiteRoutingPolicy } from '@/lib/types/site';
@@ -34,9 +35,9 @@ const API_LINE_LABELS: Record<ApiLine, string> = {
 // --- The user's own line preference -----------------------------------------
 
 /** Read straight from `localStorage` per call, like `getBrowsingSettings` does. */
-function readUseHongKongRelay(): boolean {
+function readApiRelayPreference(): boolean {
   try {
-    return localStorage.getItem(LS_KEYS.useHongKongRelay) !== 'false';
+    return localStorage.getItem(LS_KEYS.useApiRelay) !== 'false';
   } catch {
     return true;
   }
@@ -137,6 +138,7 @@ function boundedWait(load: Promise<void>): Promise<void> {
 declare global {
   interface Window {
     __picponyRoutePolicy?: {
+      scheduler?: import('./routePlan').Schedule;
       api?: string;
       thirdPartyUrl?: string;
       thirdPartyPassApiKey?: boolean;
@@ -167,6 +169,7 @@ function adoptInlinePolicy(): Promise<void> | null {
   if (Array.isArray(inline.blacklist)) installPublicBlacklist(inline.blacklist);
   if (Array.isArray(inline.seasonalThemes)) installSeasonalThemes(inline.seasonalThemes);
   if (!inline.api) return null;
+  acceptSchedule(inline.scheduler);
   applyRoutePolicy({
     global_api_route_policy: inline.api,
     global_api_third_party_url: inline.thirdPartyUrl,
@@ -220,8 +223,7 @@ export function applySavedRoutePolicy(patch: Partial<SiteStatusResponse>): void 
 /**
  * `GET /api/v1/routing-policy` → the internal policy record. The backend has already sanitised
  * it (`Website::safe`): `auto` is a real value (the client picks the line, as it does without a
- * policy), and the visitor's API key travels to a third-party line only when
- * `third_party_pass_api_key` says so.
+ * policy). The legacy pass-through flag does not apply to server-held account credentials.
  */
 export function routePolicyFromWire(data: WebsiteRoutingPolicy): SiteStatusResponse {
   return {
@@ -273,6 +275,7 @@ async function loadRoutePolicy(needsBootstrap: boolean): Promise<void> {
   const data = await publicJson<WebsiteRoutingPolicy>('/routing-policy');
   // A slow blocklist must not hold a valid forced line past the policy deadline.
   if (generation === policyReadGeneration && typeof data?.policy?.api_policy === 'string') {
+    acceptSchedule(data.scheduler);
     applyRoutePolicy(routePolicyFromWire(data));
   }
   await rules;
@@ -305,14 +308,12 @@ export function syncLinePrefs() {
   emit();
 }
 
-export function resolveApiLine(requiresKey = false): ApiLine {
+export function resolveApiLine(): ApiLine {
   /* The window test comes first: the relay line is a browser-relative URL that Node's
      `fetch` rejects outright, and a *forced* `picpony_api` would otherwise slip past it. */
   if (typeof window === 'undefined') return 'direct';
-  // Never send account-only reads anonymously or attach their key to an untrusted mirror.
-  if (requiresKey && policy.api === 'third_party' && !policy.thirdPartyPassApiKey) return 'picpony_api';
   if (policy.api !== 'auto') return policy.api;
-  return readUseHongKongRelay() ? 'picpony_api' : 'direct';
+  return readApiRelayPreference() ? 'picpony_api' : 'direct';
 }
 
 /** The active API line label `/settings` shows. */
@@ -389,7 +390,7 @@ export function buildApiLineUrl(url: string, line: ApiLine): string {
   }
 }
 
-/** Non-read requests cannot use the read relay. Publication has its own /api/upload/submit path. */
+/** Non-read requests cannot use the read relay. Publication has its own /api/v1/me/derpi/images path. */
 export function applyApiLineToWrite(url: string): string {
   /* A write is the key's whole point: a third-party line that is not trusted with keys would strip
      it and turn every write into a certain 401 (review P2-O1). Such a write goes to Derpibooru

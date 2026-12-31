@@ -84,7 +84,19 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
   const canMessage = ready && profile !== undefined && user !== null && !own;
   /* The default tab stays on public data, so the server and every viewer choose the same one. */
   const tab = pickedTab ?? (profile ? defaultProfileTab(profile) : 'uploads');
-  const shown = own && profile ? withVisibility(profile, ownerVisibility) : profile;
+  const shown =
+    own && profile
+      ? withVisibility(
+          {
+            ...profile,
+            upstream_identity:
+              user?.upstream_credential_status === undefined
+                ? profile.upstream_identity
+                : (user.upstream_identity ?? null),
+          },
+          ownerVisibility,
+        )
+      : profile;
 
   return (
     <>

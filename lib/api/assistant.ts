@@ -7,6 +7,7 @@ import {
   parseState,
   parseTurnProjection,
   positiveId,
+  str,
   uuid,
   type AssistantClientCall,
   type AssistantCompactingState,
@@ -487,23 +488,47 @@ export const saveAssistantReceipt = (token: string, receipt: AssistantReceipt) =
     json: { task_id: receipt.task_id, call_id: receipt.call_id, result: receipt },
   });
 
-/** `DELETE /me/assistant/conversations/{id}/messages/{message}` — CAS on the conversation revision. */
+export interface AssistantDeleteResult {
+  revision: number;
+  removed: number;
+  deletedMessageIds: string[];
+  deletedTurnId: string | null;
+}
+
+const nonNegativeInt = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/**
+ * `DELETE /me/assistant/conversations/{id}/messages/{message}` — CAS on the conversation revision.
+ * Resolves and atomically removes the whole turn containing `messageId`, returning the updated
+ * revision, deleted turn UUID, and visible deleted message UUIDs.
+ */
 export async function deleteAssistantMessage(
   token: string,
   conversationId: string,
   expectedRevision: number,
   messageId: string,
-): Promise<{ revision: number }> {
-  const data = await call<{ revision?: number }>(
-    'DELETE',
-    `/me/assistant/conversations/${seg(conversationId)}/messages/${seg(messageId)}`,
-    token,
-    {
-      json: { expected_revision: expectedRevision },
-      idempotencyKey: randomId(),
-    },
-  );
-  return { revision: typeof data.revision === 'number' ? data.revision : expectedRevision };
+): Promise<AssistantDeleteResult> {
+  const data = await call<{
+    revision?: unknown;
+    current_revision?: unknown;
+    removed?: unknown;
+    deleted_turn_id?: unknown;
+    deleted_message_ids?: unknown;
+  }>('DELETE', `/me/assistant/conversations/${seg(conversationId)}/messages/${seg(messageId)}`, token, {
+    json: { expected_revision: expectedRevision },
+    idempotencyKey: randomId(),
+  }).catch(refusal);
+  const revision = nonNegativeInt(data.current_revision) ?? nonNegativeInt(data.revision) ?? expectedRevision;
+  const deletedMessageIds = Array.isArray(data.deleted_message_ids)
+    ? data.deleted_message_ids.flatMap((item) => {
+        const parsed = uuid(item) || str(item, 128).trim();
+        return parsed ? [parsed] : [];
+      })
+    : [messageId];
+  const removed = nonNegativeInt(data.removed) ?? deletedMessageIds.length;
+  const deletedTurnId = uuid(data.deleted_turn_id) || null;
+  return { revision, removed, deletedMessageIds, deletedTurnId };
 }
 /** `DELETE /me/assistant/conversations/{id}/messages` — clears the history and cancels an active turn. */
 export async function clearAssistantHistory(

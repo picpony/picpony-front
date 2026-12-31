@@ -10,13 +10,13 @@ from runtime import launch_browser, output_dir, parse_runner_args
 EDGE = 'https://derpicdn.muyni.dpdns.org'
 CDN = 'https://derpicdn.net'
 RELAY = '/api/media'
-TAIWAN = os.environ.get('NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN', '').rstrip('/')
+REMOTE_RELAY = os.environ.get('NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN', '').rstrip('/')
 WORKER_LABEL = 'Cloudflare'
 RELAY_LABEL = '香港中转'
-TAIWAN_LABEL = '台湾中转'
+REMOTE_RELAY_LABEL = '台湾中转'
 SAMPLE = '/img/view/2014/8/18/702641.png'
-LINES = [CDN, EDGE, RELAY] + ([TAIWAN] if TAIWAN else [])
-LABELS = ['原站直连', WORKER_LABEL, RELAY_LABEL] + ([TAIWAN_LABEL] if TAIWAN else [])
+LINES = [CDN, EDGE, RELAY] + ([REMOTE_RELAY] if REMOTE_RELAY else [])
+LABELS = ['Derpibooru 直连', WORKER_LABEL, RELAY_LABEL] + ([REMOTE_RELAY_LABEL] if REMOTE_RELAY else [])
 ROUNDS = 3
 
 
@@ -59,10 +59,10 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         else:
             media.append((line, path, request.resource_type))
         if line == failed_line:
-            if line in (RELAY, TAIWAN):
+            if line in (RELAY, REMOTE_RELAY):
                 headers['X-Media-Quota'] = 'exhausted'
                 headers['Access-Control-Expose-Headers'] = 'X-Media-Quota'
-            request_route.fulfill(status=429 if line in (RELAY, TAIWAN) else 503, body='Unavailable', headers=headers)
+            request_route.fulfill(status=429 if line in (RELAY, REMOTE_RELAY) else 503, body='Unavailable', headers=headers)
             return
 
         body = fixtures.png(3000)
@@ -92,7 +92,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         hints = page.locator('link[rel=preconnect]').evaluate_all(
             '(links) => links.map(l => new URL(l.href).origin)'
         )
-        expected = [CDN, line] if line in (EDGE, TAIWAN) else [CDN]
+        expected = [CDN, line] if line in (EDGE, REMOTE_RELAY) else [CDN]
         assert sorted(h for h in hints if h in LINES) == sorted(expected), hints
         expected_attempts = [line, CDN] if line == failed_line else [line]
         delivered = expected_attempts[-1]
@@ -111,16 +111,29 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
             # Hold the lazy viewer code. The confirmed original must start without the viewer DOM.
             held = []
             chunks = '**/_next/static/chunks/*.js*'
-            page.route(chunks, lambda route: held.append(route))
+            # Finish held handlers before removing the route: Playwright may
+            # otherwise auto-continue pending requests during unregistration.
+            released = []
+            def hold_chunk(route):
+                held.append(route.request.url)
+                page.wait_for_function('() => window.__releaseViewer === true', timeout=10000)
+                route.continue_()
+                released.append(route.request.url)
+
+            page.route(chunks, hold_chunk)
             try:
                 with page.expect_request('**/3000/full.png', timeout=5000):
                     zoom.click()
                 expect(page.locator('.yarl__slide_image')).to_have_count(0)
                 assert held, 'Expected a cold viewer chunk'
             finally:
-                page.unroute(chunks)
-                for chunk in held:
-                    chunk.continue_()
+                page.evaluate('window.__releaseViewer = true')
+                for _ in range(200):
+                    if len(released) == len(held):
+                        break
+                    page.wait_for_timeout(20)
+                assert len(released) == len(held)
+                page.unroute(chunks, hold_chunk)
         else:
             zoom.click()
         source = delivered + '/img/2024/1/1/3000/full.png'
@@ -196,7 +209,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     expect(parallel).to_be_checked()
     expect(method).to_have_count(0)
     expect(selector).to_be_disabled()
-    expect(row).to_contain_text('当前：原站直连')
+    expect(row).to_contain_text('当前：Derpibooru 直连')
     switch.click()
     expect(switch).to_be_checked()
     expect(method).to_be_visible()
@@ -221,7 +234,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     expect(parallel).to_be_checked()
     expect(switch).not_to_be_checked()
     assert page.evaluate("localStorage.getItem('picpony_parallel_media')") is None
-    expect(row).to_contain_text('当前：原站直连')
+    expect(row).to_contain_text('当前：Derpibooru 直连')
     detail(CDN)
     page.goto(base + '/settings', wait_until='networkidle')
     expect(parallel).to_be_checked()
@@ -229,15 +242,15 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     # A site pin overrides the default, without opting this device into acceleration.
     check_pin('relay', RELAY_LABEL)
     check_preferences(False, None)
-    if TAIWAN:
-        check_pin('taiwan', TAIWAN_LABEL)
+    if REMOTE_RELAY:
+        check_pin('taiwan', REMOTE_RELAY_LABEL)
         check_preferences(False, None)
     check_pin('worker', WORKER_LABEL)
     check_preferences(False, None)
     apply_policy(False, 'relay')  # A stale pin does nothing when force is false.
     expect(switch).not_to_be_checked()
     expect(method).to_have_count(0)
-    expect(row).to_contain_text('当前：原站直连')
+    expect(row).to_contain_text('当前：Derpibooru 直连')
     check_preferences(False, None)
 
     # The old boolean-only policy still leaves the user a choice.
@@ -252,26 +265,37 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     start = row.get_by_role('button', name='开始测速')
     meter = row.get_by_role('progressbar', name='媒体测速进度')
     status = row.get_by_role('status')
-    cost = '四条线路各测 3 轮，共约 64.5 MB' if TAIWAN else '三条线路各测 3 轮，共约 48.4 MB'
+    cost = '四条线路各测 3 轮，共约 64.5 MB' if REMOTE_RELAY else '三条线路各测 3 轮，共约 48.4 MB'
     expect(start).to_have_accessible_description(cost)
     expect(row).to_contain_text(cost)
     held = []
-    page.route('**' + SAMPLE, lambda route: held.append(route))
+    probe_released = []
+    def hold_probe(route):
+        held.append(route.request.url)
+        page.wait_for_function('() => window.__releaseProbe === true', timeout=10000)
+        route.abort()
+        probe_released.append(True)
+
+    page.route('**' + SAMPLE, hold_probe)
     with page.expect_request('**' + SAMPLE) as first_request:
         start.click()
     expect(meter).to_be_visible()
     urls = [(base + line if line == RELAY else line) + SAMPLE for line in LINES]
     first = first_request.value.url
     expect(status).to_contain_text(f'第 1/{ROUNDS} 轮 · 正在测试：{LABELS[urls.index(first)]}')
-    assert [r.request.url for r in held] == [first], 'Only the current full probe may start'
+    assert held == [first], 'Only the current full probe may start'
     row.get_by_role('button', name='取消测速').click()
     expect(start).to_be_visible()
     expect(meter).to_have_count(0)
     expect(status).to_have_text('')
     expect(row.locator('dl')).to_have_count(0)
-    page.unroute('**' + SAMPLE)
-    for request in held:
-        request.abort()
+    page.evaluate('window.__releaseProbe = true')
+    for _ in range(200):
+        if probe_released:
+            break
+        page.wait_for_timeout(20)
+    assert probe_released
+    page.unroute('**' + SAMPLE, hold_probe)
     start.click()
     again = row.get_by_role('button', name='重新测速')
     expect(again).to_be_visible(timeout=15000)
@@ -309,7 +333,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     apply_policy(False)
     expect(switch).not_to_be_checked()
     expect(method).to_have_count(0)
-    expect(row).to_contain_text('当前：原站直连')
+    expect(row).to_contain_text('当前：Derpibooru 直连')
     check_preferences(False, 'relay')
     switch.click()
     expect(switch).to_be_checked()
@@ -346,16 +370,16 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     failed_line = None
     detail(RELAY)
     page.goto(base + '/settings', wait_until='networkidle')
-    if TAIWAN:
-        select_method(RELAY_LABEL, TAIWAN_LABEL)
+    if REMOTE_RELAY:
+        select_method(RELAY_LABEL, REMOTE_RELAY_LABEL)
         check_preferences(True, 'taiwan')
-        detail(TAIWAN)
-        failed_line = TAIWAN
-        detail(TAIWAN)
+        detail(REMOTE_RELAY)
+        failed_line = REMOTE_RELAY
+        detail(REMOTE_RELAY)
         failed_line = None
         page.goto(base + '/settings', wait_until='networkidle')
         check_preferences(True, 'taiwan')
-    select_method(TAIWAN_LABEL if TAIWAN else RELAY_LABEL, WORKER_LABEL)
+    select_method(REMOTE_RELAY_LABEL if REMOTE_RELAY else RELAY_LABEL, WORKER_LABEL)
     check_preferences(True, None)
     expect(parallel).to_be_checked()
     parallel.click()

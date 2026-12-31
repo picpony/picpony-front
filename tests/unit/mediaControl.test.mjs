@@ -6,7 +6,7 @@ import { loadTsModule } from '../helpers/vmLoader.mjs';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 requireTypeStripping('mediaControl.test');
 // The injected SQLite writer is loaded in Node, outside the per-request proxy VM.
-process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN = 'https://taiwan-media.invalid';
+process.env.NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN = 'https://media-relay.invalid';
 const { createMediaQuota } = await import('@/lib/mediaQuota.server');
 
 const ADMIN = '/admin/api-route-policy';
@@ -24,7 +24,7 @@ const policy = {
   force_media_acceleration: true,
 };
 
-function fixture(t, taiwan = false) {
+function fixture(t, withRemoteRelay = false) {
   const base = resolve('.workbuddy');
   mkdirSync(base, { recursive: true });
   const state = mkdtempSync(join(base, 'test-media-control-'));
@@ -66,17 +66,17 @@ function fixture(t, taiwan = false) {
     },
     globals: {
       process: {
-        env: taiwan
+        env: withRemoteRelay
           ? {
-              NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'https://taiwan-media.invalid',
-              PICPONY_TAIWAN_MEDIA_TOKEN: 'a'.repeat(64),
+              NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: 'https://media-relay.invalid',
+              PICPONY_MEDIA_RELAY_TOKEN: 'a'.repeat(64),
             }
-          : { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'off' },
+          : { NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: 'off' },
       },
       fetch: async (url, init) => {
         const call = new Request(url, init);
         captures.push(call);
-        if (call.url === 'https://taiwan-media.invalid/_picpony/traffic')
+        if (call.url === 'https://media-relay.invalid/_picpony/traffic')
           return config.remote ? Response.json(config.remote) : new Response(null, { status: 503 });
         if (call.url.endsWith(PUBLIC))
           return Response.json({ policy: { api_policy: 'auto', force_media_acceleration: config.forced } });
@@ -191,7 +191,7 @@ test('deployment file belongs only to the direct origin, never an overridden med
     loadTsModule('lib/taiwanMedia.server.ts', {
       globals: {
         process: {
-          env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: origin },
+          env: { NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: origin },
           getBuiltinModule: () => ({
             readFileSync(path) {
               assert.equal(path, '/etc/picpony-front/taiwan-media.token');
@@ -207,16 +207,16 @@ test('deployment file belongs only to the direct origin, never an overridden med
         },
       },
     });
-  assert.equal(await setup('https://test.invalid').taiwanTraffic(), null);
-  assert.equal(await setup('off').taiwanTraffic(), null);
+  assert.equal(await setup('https://test.invalid').remoteRelayTraffic(), null);
+  assert.equal(await setup('off').remoteRelayTraffic(), null);
   assert.equal(reads, 0);
-  assert.equal((await setup(undefined).taiwanTraffic()).usedBytes, 42);
+  assert.equal((await setup(undefined).remoteRelayTraffic()).usedBytes, 42);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://api.picponycdn.top:14705/_picpony/traffic');
   assert.equal(calls[0].headers.get('authorization'), `Bearer ${credential}`);
 });
 
-test('unrelated saves do not wait for a Taiwan read; panel refresh requests it once', async (t) => {
+test('unrelated saves do not wait for a remote read; panel refresh requests it once', async (t) => {
   const { captures, put, run, config, patch } = fixture(t, true);
   config.remote = { untilMs: patch.untilMs, version: 9, usedBytes: 17, limitBytes: 300e9 };
   assert.equal((await put()).status, 200);
@@ -226,7 +226,7 @@ test('unrelated saves do not wait for a Taiwan read; panel refresh requests it o
   assert.equal(captures[2].method, 'GET');
 });
 
-test('Taiwan management is server-only and updates just once, after an accepted policy and ledger revision', async (t) => {
+test('remote relay management is server-only and updates just once, after an accepted policy and ledger revision', async (t) => {
   const { patch, run, put, captures, config, quota } = fixture(t, true);
   const remote = { untilMs: patch.untilMs, version: 4, usedBytes: 17, limitBytes: 300e9 };
   config.remote = remote;
@@ -265,24 +265,24 @@ test('Taiwan management is server-only and updates just once, after an accepted 
   assert.equal(captures.length, 8);
 });
 
-test('a bad remote reading cannot erase Hong Kong; a failed Taiwan edit reports uncertainty, without retry', async (t) => {
+test('a bad remote reading preserves the local meter; failed remote edits report uncertainty without retry', async (t) => {
   const { run, put, patch, config, captures } = fixture(t, true);
-  const taiwan = { version: 3, untilMs: patch.untilMs, limitBytes: 300e9 };
+  const remoteMeter = { version: 3, untilMs: patch.untilMs, limitBytes: 300e9 };
   for (const bad of [
     null,
-    { ...taiwan, limitBytes: -1 },
-    { ...taiwan, method: 'relay' },
-    { ...taiwan, usage: { from: 0, to: 0, extra: true } },
+    { ...remoteMeter, limitBytes: -1 },
+    { ...remoteMeter, method: 'relay' },
+    { ...remoteMeter, usage: { from: 0, to: 0, extra: true } },
   ]) {
     assert.equal((await put({ ...patch, taiwan: bad })).status, 400);
   }
   assert.equal(captures.length, 0);
-  config.remote = { ...taiwan, usedBytes: -1 };
+  config.remote = { ...remoteMeter, usedBytes: -1 };
   const { media_control } = await (await run()).json();
   assert.equal(media_control.limitBytes, 100e9);
   assert.equal(media_control.taiwan, null);
-  config.remote = { ...taiwan, usedBytes: 10 }; // A stale snapshot is not a receipt.
-  const saved = await put({ ...patch, taiwan });
+  config.remote = { ...remoteMeter, usedBytes: 10 }; // A stale snapshot is not a receipt.
+  const saved = await put({ ...patch, taiwan: remoteMeter });
   assert.equal(saved.status, 409);
   assert.equal((await saved.json()).error.code, 'MEDIA_UNCONFIRMED');
   assert.equal(captures.length, 4);

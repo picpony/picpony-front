@@ -4,7 +4,7 @@ import { usePathname } from 'next/navigation';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MdCloudUpload, MdKey, MdStarBorder } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
-import { derpiFaves, faveFolders } from '@/lib/resources';
+import { derpiFaves, faveFolders, isCurrentDerpiCredential, useDerpiListKey } from '@/lib/resources';
 import { useScreenPage } from '@/lib/screenState';
 import { createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
@@ -14,6 +14,7 @@ import { freshIndex, importFavourites } from '@/lib/favoritesActions';
 import { resolveDefaultFolder, settled } from '@/lib/favorites';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { readToken, useSession } from '@/lib/hooks';
+import { apiKeyPrompt, derpiCredential } from '@/lib/derpiCredential';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import Button from '@/components/Button';
@@ -47,7 +48,7 @@ function importSentence(
 }
 
 /**
- * Derpibooru — the account's favourites on Derpibooru itself (`my:faves`, read with its API key),
+ * Derpibooru — the account's favourites on Derpibooru itself (`my:faves`, read by PicPony),
  * through the device's content settings like every list here (C11, R5-024): the page says how many
  * it withheld. A missing key is its own state, pointing at the binding in 账户.
  *
@@ -57,16 +58,12 @@ function importSentence(
  */
 export default function DerpiPane({ token, active }: { token: string; active: boolean }) {
   const { user, ready } = useSession();
-  const apiKey = ready
-    ? typeof user?.derpiApiKey === 'string' && user.derpiApiKey
-      ? user.derpiApiKey
-      : null
-    : undefined;
-  const { page, setPage, turnPage } = useScreenPage('favorites:derpi', token);
-  const read = useResource(derpiFaves, apiKey ? { apiKey, page } : SKIP, {
-    keepPrevious: apiKey ?? '',
-  });
+  const owner = ready && user?.token === token ? user : null;
+  const credential = useMemo(() => derpiCredential(owner), [owner]);
   const rules = useDeviceRules();
+  const listKey = useDerpiListKey('fave-derpi', credential, rules.fp);
+  const { page, setPage, turnPage } = useScreenPage('favorites:derpi', JSON.stringify([token, credential?.revision]));
+  const read = useResource(derpiFaves, credential ? { ...credential, page } : SKIP, { keepPrevious: listKey });
 
   const data = read.data;
   const shown = useMemo(
@@ -87,12 +84,11 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
   const [pane, setPane] = useState<HTMLDivElement | null>(null);
   const [rows, setRows] = useState<HTMLDivElement | null>(null);
   const failureRef = useRef<HTMLDivElement>(null);
-  const listKey = `fave-derpi:${token}:${rules.fp}`;
 
   const readPage = useCallback(
     async (target: number) => {
-      if (!apiKey) return [];
-      const result = await derpiFaves.read({ apiKey, page: target });
+      if (!credential) return [];
+      const result = await derpiFaves.read({ ...credential, page: target });
       return rules
         .withhold(
           result.images,
@@ -100,20 +96,20 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
         )
         .images.map((image) => image.id);
     },
-    [apiKey, rules],
+    [credential, rules],
   );
   const reveal = useListReveal(readPage, page, setPage, () => pane);
   const images = shown?.images;
   const sequence = useMemo(
     () =>
-      apiKey && images && images.length > 0
+      credential && images && images.length > 0
         ? createPagedSequence({
             key: listKey,
             page: dataPage,
             current: { ids: images.map((image) => image.id), previews: images, totalPages },
             pageSize: PER_PAGE,
             fetchPage: async (target) => {
-              const result = await derpiFaves.read({ apiKey, page: target });
+              const result = await derpiFaves.read({ ...credential, page: target });
               const kept = rules.withhold(
                 result.images,
                 result.images.map((image) => image.id),
@@ -127,18 +123,18 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
             reveal,
           })
         : undefined,
-    [apiKey, images, dataPage, totalPages, listKey, rules, reveal],
+    [credential, images, dataPage, totalPages, listKey, rules, reveal],
   );
 
   /* ---- 导入本页到云端 ---- */
-  const folderRead = useResource(faveFolders, active ? { token } : SKIP);
+  const folderRead = useResource(faveFolders, active && credential ? { token } : SKIP);
   const folders = folderRead.data?.folders ?? [];
   const stored = useSyncedSetting('defaultFaveFolder');
   const { progress, begin, step, stop, end } = useProgressRun();
   const pathname = usePathname();
   const scope =
-    active && pathname === '/favorites' && apiKey && !read.isPrevious && images?.length
-      ? JSON.stringify([token, apiKey, page, rules.fp, images.map((image) => image.id)])
+    active && pathname === '/favorites' && credential && !read.isPrevious && images?.length
+      ? JSON.stringify([listKey, page, images.map((image) => image.id)])
       : null;
   // A retained pane can leave and return to the very same page before freshIndex answers.
   // Invalidate the check and its confirmation by identity, never a write already in progress.
@@ -158,13 +154,14 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
   const importIds = pending?.ids ?? null;
 
   const startImport = async () => {
-    if (!scope || !images || importRef.current || progress || readToken() !== token) return;
+    if (!scope || !images || importRef.current || progress || !credential || !isCurrentDerpiCredential(credential))
+      return;
     const request = { scope, ids: null };
     setImport(request);
     const outcome = await settled(freshIndex(token));
     if (importRef.current !== request) return;
     setImport(null);
-    if (readToken() !== token) return;
+    if (!isCurrentDerpiCredential(credential)) return;
     if (!outcome.ok) {
       showToast(apiErrorMessage(outcome.error, '收藏加载失败'), 'error');
       return;
@@ -178,7 +175,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
   /* The confirm turns into the run in place (`ImportDialog`, M1-010); the dialog closes once the
      run is over — after its meter has landed, when it went to the end (M1-007). */
   const runImport = async (folderId: number) => {
-    if (!importIds || importRef.current !== pending || readToken() !== token) return;
+    if (!importIds || importRef.current !== pending || !credential || !isCurrentDerpiCredential(credential)) return;
     const controller = begin('正在导入到云端收藏', '正在导入', importIds.length);
     if (!controller) return;
     const outcome = await settled(
@@ -200,16 +197,14 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
 
   const defaultFolderId = folders.length > 0 ? resolveDefaultFolder(folders, stored).id : stored.id;
 
-  if (apiKey === undefined) {
-    return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载账号信息…" />;
-  }
-  if (apiKey === null) {
+  if (!credential) {
+    const prompt = apiKeyPrompt(owner?.upstream_credential_status, '绑定后可查看你在 Derpibooru 的收藏');
+    if (!prompt) return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载账号信息…" />;
     return (
       <EmptyState
         size="pane"
         icon={<MdKey size={ICON.display} />}
-        title="需要绑定 API Key"
-        description="绑定后可查看你在 Derpibooru 的收藏"
+        {...prompt}
         action={
           <ButtonLink href={settingsHref('account')} variant="tonal">
             前往设置
@@ -289,7 +284,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
           currentPage={page}
           totalPages={totalPages}
           onPageChange={turnPage}
-          onPrefetchPage={(next) => derpiFaves.prefetch({ apiKey, page: next })}
+          onPrefetchPage={(next) => derpiFaves.prefetch({ ...credential, page: next })}
           disabled={turning}
         />
       )}
