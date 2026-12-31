@@ -138,7 +138,8 @@ const MAX_WIDTHS = {
   xl: 'max-w-xl',
   '2xl': 'max-w-2xl',
   '4xl': 'max-w-4xl',
-  fit: 'max-w-fit',
+  // The inline-size container cannot size itself from its children. Captcha: w-78 + px-6 on both sides.
+  fit: 'max-w-90',
 } as const;
 
 export default function Modal({

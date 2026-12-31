@@ -29,12 +29,16 @@ def check(browser, base, auth_paths, scenario, touch=False):
         service_workers='block',
     )
     pending, errors, loaded = [], [], []
+    challenges = []
     released = False
 
     def route_request(route):
         url = route.request.url
         if not url.startswith(base + '/'):
             route.fulfill(status=204, body='')
+        elif urlparse(url).path == '/api/v1/auth/challenges':
+            challenges.append(url)
+            route.fulfill(status=429, json={'error': {'code': 'RATE_LIMITED', 'message': '请求过于频繁'}})
         elif urlparse(url).path == '/api/v1/announcements/latest':
             route.fulfill(
                 status=200,
@@ -100,6 +104,19 @@ def check(browser, base, auth_paths, scenario, touch=False):
             expect(username).to_be_focused()
         username.fill('A fresh flow')
         expect(username).to_have_value('A fresh flow')
+        if scenario == 'arrive':
+            dialog.locator('input[name=password]').fill('local-fixture-only')
+            dialog.get_by_role('button', name='登录', exact=True).click()
+            guard = page.get_by_role('dialog', name='安全验证', exact=True)
+            expect(guard.get_by_text('暂时无法验证', exact=True)).to_be_visible()
+            art = guard.locator('img[src*="/img/caicai/guard/cooldown.webp"]')
+            expect(art).to_be_visible()
+            art.evaluate('img => img.decode()')
+            box = art.bounding_box()
+            assert box and box['width'] >= 240 and abs(box['width'] - 2 * box['height']) <= 1
+            guard.get_by_role('button', name='取消', exact=True).click()
+            expect(guard).not_to_be_visible()
+            assert len(challenges) == 1
         dialog.get_by_role('button', name='关闭', exact=True).click()
         expect(dialog).not_to_be_visible()
         assert not errors, errors
@@ -193,7 +210,8 @@ def main():
             'ok': True,
             'checks': [
                 'deferred-auth-chunk', 'loading-escape', 'loading-back',
-                'loading-replacement', 'mouse-focus', 'touch-focus', 'bound-account-without-device-key',
+                'loading-replacement', 'mouse-focus', 'touch-focus', 'captcha-cooldown-layout',
+                'bound-account-without-device-key',
             ],
         })
     )

@@ -46,6 +46,13 @@ unknown algorithms, missing Web Crypto or failed automatic verification switch t
 slider. HTTP 429 stops automatic retries. A login rejected for an invalid proof reopens
 a slider, not an automatic attempt. Never resubmit a protected action on a timeout.
 
+The decorative WebP files in `public/img/caicai/guard/` are separate from the
+server's private puzzle backgrounds and stickers. Browser verification shows
+the confirmation during its existing feedback interval. A rate limit shows
+the hourglass; a slider failure that needs user intervention shows the puzzle
+illustration. Automatic resets keep the puzzle area available for the next
+challenge. Artwork loading never gates verification or retries.
+
 ## Transport and adapters
 
 [lib/api/http.ts](../lib/api/http.ts) owns transport:

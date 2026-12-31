@@ -9,8 +9,8 @@ import { SPRING_MS } from '@/lib/spring';
 import type { CaptchaChallenge } from '@/lib/types/captcha';
 import { cn } from '@/lib/utils';
 import Button from './Button';
+import CaptchaArtwork from './CaptchaArtwork';
 import ErrorRetry from './ErrorRetry';
-import { MdErrorOutline } from './icons/common';
 import { MdCheckCircle, MdOutlineShield } from './icons/shell';
 import { MediaLoadingPlaceholder } from './LoadingIndicator';
 import Modal from './Modal';
@@ -52,37 +52,41 @@ function BrowserFeedback({ step, active }: { step: BrowserStep; active: boolean 
   return (
     <div className="flex w-78 max-w-full flex-col gap-4">
       <div className="relative grid aspect-2/1 w-full place-items-center overflow-hidden rounded-md bg-surface-container-highest">
-        {limited ? (
-          <MdErrorOutline size={ICON.display} aria-hidden="true" className="animate-fade-in text-error" />
-        ) : image === 'failed' ? (
-          <MdOutlineShield size={ICON.display} aria-hidden="true" className="text-primary-ink" />
-        ) : (
-          <>
-            <MediaLoadingPlaceholder
-              variant="contained"
-              size="md"
-              paused={!active}
-              settled={verified || image === 'ready'}
-              className="rounded-md bg-surface-container-highest"
-            />
-            {step.photo && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={step.photo}
-                width={310}
-                height={155}
-                alt="小马插画"
-                draggable={false}
-                onLoad={() => setImage('ready')}
-                onError={() => setImage('failed')}
-                className={cn(
-                  'absolute inset-0 h-full w-full object-contain transition-opacity spring-default-effects',
-                  image === 'ready' ? 'opacity-100' : 'opacity-0',
-                )}
+        {step.kind === 'checking' &&
+          (image === 'failed' ? (
+            <MdOutlineShield size={ICON.display} aria-hidden="true" className="text-primary-ink" />
+          ) : (
+            <>
+              <MediaLoadingPlaceholder
+                variant="contained"
+                size="md"
+                paused={!active}
+                settled={image === 'ready'}
+                className="rounded-md bg-surface-container-highest"
               />
-            )}
-          </>
-        )}
+              {step.photo && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={step.photo}
+                  width={310}
+                  height={155}
+                  alt="小马插画"
+                  draggable={false}
+                  onLoad={() => setImage('ready')}
+                  onError={() => setImage('failed')}
+                  className={cn(
+                    'absolute inset-0 h-full w-full object-contain transition-opacity spring-default-effects',
+                    image === 'ready' ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
+              )}
+            </>
+          ))}
+        {limited ? (
+          <CaptchaArtwork kind="cooldown" />
+        ) : step.photo || verified ? (
+          <CaptchaArtwork kind="verified" visible={verified} />
+        ) : null}
       </div>
       <div
         role="status"

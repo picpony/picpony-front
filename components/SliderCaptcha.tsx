@@ -11,6 +11,7 @@ import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { SPRING_MS } from '@/lib/spring';
 import { ICON } from '@/lib/icons';
 import Spinner from './Spinner';
+import CaptchaArtwork, { type CaptchaArtworkKind } from './CaptchaArtwork';
 import { MediaLoadingPlaceholder } from './LoadingIndicator';
 import ErrorRetry from './ErrorRetry';
 
@@ -29,7 +30,7 @@ type SliderStep =
   | { kind: 'dragging'; challenge: CaptchaChallenge }
   | { kind: 'verifying'; challenge: CaptchaChallenge; x: number; trace: CaptchaPoint[] }
   | { kind: 'resetting'; challenge: CaptchaChallenge; error: string }
-  | { kind: 'failed'; title: string; error: string; retry: boolean };
+  | { kind: 'failed'; artwork: Exclude<CaptchaArtworkKind, 'verified'>; title: string; error: string; retry: boolean };
 
 const puzzleWidth = 310;
 const puzzleHeight = 155;
@@ -37,6 +38,7 @@ const pieceSize = 50;
 const maxSliderX = puzzleWidth - pieceSize;
 const brokenPicture: SliderStep = {
   kind: 'failed',
+  artwork: 'retry',
   title: '验证码加载失败',
   error: '图片无法显示，请重新获取验证码',
   retry: true,
@@ -62,6 +64,7 @@ export default function SliderCaptcha({ onVerify, active, initial, hint }: Slide
   const ready = step.kind === 'ready' || step.kind === 'dragging';
   const loading = step.kind === 'loading' || step.kind === 'decoding';
   const verifying = step.kind === 'verifying';
+  const failed = step.kind === 'failed';
   const error = 'error' in step ? step.error : undefined;
   const instruction = 'hint' in step ? step.hint : undefined;
 
@@ -120,15 +123,16 @@ export default function SliderCaptcha({ onVerify, active, initial, hint }: Slide
     });
   }, []);
 
-  // The box and the track are always drawn, so they are measured from the first frame.
+  // Re-measure when the retry control gives the track its space back.
   useLayoutEffect(() => {
+    if (failed) return;
     measureLayout();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measureLayout);
     if (containerRef.current) observer.observe(containerRef.current);
     if (trackRefElement.current) observer.observe(trackRefElement.current);
     return () => observer.disconnect();
-  }, [measureLayout]);
+  }, [measureLayout, failed]);
 
   // A new geometry, or a new piece: repaint the current position into it.
   useLayoutEffect(() => {
@@ -211,6 +215,7 @@ export default function SliderCaptcha({ onVerify, active, initial, hint }: Slide
           if (step.kind === 'verifying') snapBack();
           setStep({
             kind: 'failed',
+            artwork: limited ? 'cooldown' : 'retry',
             title: limited ? '暂时无法验证' : step.kind === 'loading' ? '验证码加载失败' : '验证未完成',
             error,
             retry: isRetryable(err),
@@ -394,16 +399,7 @@ export default function SliderCaptcha({ onVerify, active, initial, hint }: Slide
             )}
           </div>
         )}
-        {step.kind === 'failed' && (
-          <div className="bg-surface-container-highest flex h-full w-full items-center justify-center rounded-md">
-            <ErrorRetry
-              size="inline"
-              title={step.title}
-              onRetry={step.retry ? retry : undefined}
-              retryLabel="重新获取验证码"
-            />
-          </div>
-        )}
+        {failed && <CaptchaArtwork kind={step.artwork} />}
         {loading && (
           <MediaLoadingPlaceholder
             variant="contained"
@@ -420,6 +416,7 @@ export default function SliderCaptcha({ onVerify, active, initial, hint }: Slide
            the knob still hides the fill under it — a translucent knob showed the fill
            through it as a stray green disc. */
         className={cn(
+          failed && 'hidden',
           'relative w-full h-10 pointer-coarse:h-12 bg-surface-container-highest rounded-full border border-outline-variant touch-none',
           !ready && 'disabled-content',
         )}
@@ -443,13 +440,26 @@ export default function SliderCaptcha({ onVerify, active, initial, hint }: Slide
           <MdArrowForward size={ICON.control} aria-hidden="true" />
         </div>
       </div>
-      <p
-        role="status"
-        aria-atomic="true"
-        className={cn('text-body-s text-center', error ? 'text-error' : 'text-on-surface-variant')}
-      >
-        {error ?? (verifying ? '正在验证…' : (instruction ?? (loading ? '正在加载验证码…' : '拖动拼图对齐缺口')))}
-      </p>
+      {failed ? (
+        <div role="status" aria-atomic="true" className="w-full">
+          <ErrorRetry
+            size="inline"
+            title={step.title}
+            message={step.error}
+            onRetry={step.retry ? retry : undefined}
+            retryLabel="重新获取验证码"
+            entrance={false}
+          />
+        </div>
+      ) : (
+        <p
+          role="status"
+          aria-atomic="true"
+          className={cn('text-body-s text-center', error ? 'text-error' : 'text-on-surface-variant')}
+        >
+          {error ?? (verifying ? '正在验证…' : (instruction ?? (loading ? '正在加载验证码…' : '拖动拼图对齐缺口')))}
+        </p>
+      )}
     </div>
   );
 }
