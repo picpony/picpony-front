@@ -1,9 +1,10 @@
+import { guardGallery, guardRelay, restricted, scheduled } from './galleryScheduler';
 import { LS_KEYS } from '@/lib/constants';
 import { buildSearchQueryFrom, parseContentFilter, parseSortField, withDerpiContentFilter } from '@/lib/searchQuery';
 import { defaultSearchSort, searchSort } from '@/lib/searchState';
 import { currentBlockFilters, currentPublicBlacklist } from '@/lib/blockFilters';
 import { ApiError, toApiError } from './errors';
-import { deadlineSignal } from './http';
+import { deadlineSignal, waitForShared } from './http';
 import { applyApiLineToWrite, buildApiLineUrl, ensureRoutePolicy, resolveApiLine } from '@/lib/route';
 
 /**
@@ -117,7 +118,7 @@ function getSortParams(isSearch: boolean): string {
 
 /** In-place attempts per request on the active API line. */
 const MAX_ATTEMPTS = 3;
-const RETRY_STATUSES = [500, 502, 503, 504];
+const RETRY_STATUSES = [502, 503, 504];
 export const DERPI_ATTEMPT_DEADLINE_MS = 12_000;
 export const DERPI_TOTAL_BUDGET_MS = 25_000;
 
@@ -139,36 +140,15 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-/** One caller leaving must stop waiting without aborting the shared policy read for others. */
-function waitForRoutePolicy(signal?: AbortSignal | null): Promise<void> {
-  signal?.throwIfAborted();
-  const ready = ensureRoutePolicy();
-  if (!signal) return ready;
-  return new Promise((resolve, reject) => {
-    const cancel = () => reject(signal.reason);
-    signal.addEventListener('abort', cancel, { once: true });
-    ready.then(
-      () => {
-        signal.removeEventListener('abort', cancel);
-        resolve();
-      },
-      (error) => {
-        signal.removeEventListener('abort', cancel);
-        reject(error);
-      },
-    );
-  });
-}
-
 /** Queries that depend on the public rules build their URL only after this wait. */
 export async function prepareDerpiRead(signal?: AbortSignal) {
-  await waitForRoutePolicy(signal);
+  await waitForShared(ensureRoutePolicy, signal);
   return (url: string, contentFilter?: string) => fetchOnLine(url, { cache: 'no-store', signal }, contentFilter);
 }
 
 /** Wait for the site policy before selecting a destination. See docs/request-lines.md#failure-and-recovery. */
 export async function proxyFetch(url: string, options: RequestInit = {}, contentFilter?: string): Promise<Response> {
-  await waitForRoutePolicy(options.signal);
+  await waitForShared(ensureRoutePolicy, options.signal);
   return fetchOnLine(url, options, contentFilter);
 }
 
@@ -177,18 +157,25 @@ async function fetchOnLine(url: string, options: RequestInit, contentFilter?: st
   callerSignal?.throwIfAborted();
 
   const method = (options.method ?? 'GET').toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD') {
+  const read = method === 'GET' || method === 'HEAD';
+  const line = resolveApiLine();
+  await waitForShared(() => guardGallery(read && line === 'picpony_api'), callerSignal);
+  callerSignal?.throwIfAborted();
+  if (!read) {
     // Writes bypass the read relay and are never replayed, even on a transport error.
     try {
-      return await fetch(applyApiLineToWrite(url), options);
+      const response = await fetch(applyApiLineToWrite(url), options);
+      restricted(response);
+      return response;
     } catch (error) {
       if (callerSignal?.aborted) throw error;
       throw toApiError(error);
     }
   }
 
-  const line = resolveApiLine();
   url = withDerpiContentFilter(url, contentFilter ?? getBrowsingSettings().contentFilter);
+  const request = scheduled(url, options);
+  if (request) return request;
   const target = buildApiLineUrl(url, line);
   const end = Date.now() + DERPI_TOTAL_BUDGET_MS;
   let lastError: ApiError;
@@ -196,15 +183,22 @@ async function fetchOnLine(url: string, options: RequestInit, contentFilter?: st
   for (let attempt = 1; ; attempt++) {
     const deadline = deadlineSignal(callerSignal, Math.min(DERPI_ATTEMPT_DEADLINE_MS, end - Date.now()));
     try {
+      if (attempt > 1) await waitForShared(guardGallery, deadline.signal);
+      if (line === 'picpony_api') guardRelay();
       const res = await fetch(target, { ...options, signal: deadline.signal });
       /* The deadline stays armed for the body: a stalled body read is as stuck as a stalled
          connection, and the adapter's decoder turns our abort into a `timeout`. */
       if (res.ok) return res;
       deadline.dispose();
+      if (restricted(res, { owned: line === 'picpony_api' })) {
+        void res.body?.cancel().catch(() => {});
+        throw new ApiError('http', { status: res.status, retryable: false });
+      }
       lastError = new ApiError('http', { status: res.status });
       /* An unused failure body still owns its upstream connection until it is consumed or
          cancelled. A retry must release it before opening another connection. */
       void res.body?.cancel().catch(() => {});
+      if (line === 'picpony_api') guardRelay();
     } catch (err) {
       deadline.dispose();
       /* A cancellation is not a failure of anything. Retrying re-`fetch`es an already-aborted

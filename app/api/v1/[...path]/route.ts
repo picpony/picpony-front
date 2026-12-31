@@ -94,6 +94,7 @@ const BODY_TOO_LARGE = 'request body too large';
 /** Admin writes that change what the public site status (`GET /bootstrap`) answers. */
 const STATUS_RESOURCES = new Set([
   '/admin/routing-policy',
+  '/admin/route-scheduler',
   '/admin/api-route-policy',
   '/admin/maintenance',
   '/admin/translation',

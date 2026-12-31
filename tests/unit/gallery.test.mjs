@@ -13,7 +13,7 @@ import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoad
 
 requireTypeStripping('gallery.test');
 
-const env = installBrowserEnv();
+const env = installBrowserEnv({ galleryState: true });
 
 const loader = await import('@/lib/imageLoader.ts');
 const mediaSize = await import('@/lib/mediaSize.ts');

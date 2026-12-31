@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useBackgroundSearchParams } from '@/components/BackgroundLocation';
 import Button from '@/components/Button';
 import DataTable from '@/components/DataTable';
 import SectionHeading from '@/components/SectionHeading';
@@ -290,8 +291,9 @@ const tabs = [
   { value: 'relay-checks', label: '线路检测' },
 ];
 function RelayTab({ token }: AdminPanelProps) {
-  const [active, setActive] = useState('relay-config');
-  const [visited, setVisited] = useState(new Set(['relay-config']));
+  const initial = useBackgroundSearchParams().get('view') === 'errors' ? 'relay-errors' : 'relay-config';
+  const [active, setActive] = useState<string>(initial);
+  const [visited, setVisited] = useState(new Set([initial]));
   return (
     <div className="space-y-4">
       <SectionHeader section="relay" />
@@ -306,9 +308,7 @@ function RelayTab({ token }: AdminPanelProps) {
         }}
       />
       <TabPanes value={active}>
-        <TabPane value="relay-config">
-          <RelayConfig token={token} />
-        </TabPane>
+        <TabPane value="relay-config">{visited.has('relay-config') && <RelayConfig token={token} />}</TabPane>
         <TabPane value="relay-stats">{visited.has('relay-stats') && <RelayStats token={token} />}</TabPane>
         <TabPane value="relay-errors">{visited.has('relay-errors') && <RelayErrors token={token} />}</TabPane>
         <TabPane value="relay-checks">{visited.has('relay-checks') && <ServiceChecks token={token} />}</TabPane>

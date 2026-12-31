@@ -75,7 +75,7 @@ Keep the artist and OC sections separate. Rank the full regular list by [tag cat
 
 ### Home cache and filtering
 
-The home feed uses a 120-second process memo with an inner `no-store` fetch. [Anonymous gallery reads](../lib/derpi.server.ts) for the feed, featured image and direct picture page share a 2.5-second per-request deadline and one process-local backoff. A 429 or 5xx pauses new upstream reads for 15 seconds by default, honouring `Retry-After` up to 60 seconds. A concurrent response can extend but never shorten the pause.
+The home feed uses a 120-second process memo with an inner `no-store` fetch. [Anonymous gallery reads](../lib/derpi.server.ts) for the feed, featured image and direct picture page share a process-local backoff. Their 2.5-second request budget includes checking [gallery protection](request-lines.md#gallery-scheduler). Reuse only a shared bootstrap deadline less than five seconds old; otherwise coalesce concurrent anonymous status checks without caching the result. Never share an address-specific answer. A `500` or `501` uses the gallery protection deadline. A `429` or other 5xx pauses new upstream reads for at least 15 seconds, respecting a longer `Retry-After`. A late response cannot shorten the pause.
 
 Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerprint. A forum deep link leaves the hidden gallery to its idle read. Seeded rows trim unused upstream fields before entering the memo and keep canonical `derpicdn.net` URLs.
 

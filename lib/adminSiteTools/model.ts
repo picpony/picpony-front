@@ -218,13 +218,13 @@ export const galleryRouteFields: FieldSpec[] = [
     label: '第三方候选地址',
     kind: 'textarea',
     optional: true,
-    helper: '每行一个完整的 HTTPS 站点地址',
+    helper: '每行一个 HTTPS 站点根地址，最多 10 个',
   },
   {
     key: 'third_party_pass_api_key',
     label: '允许旧版客户端向第三方传递 API Key',
     kind: 'boolean',
-    helper: '仅限客户端自行提供的密钥，不影响账号绑定。',
+    helper: '仅向首选地址转发客户端自行提供的密钥，自动换站后关闭。不影响本站绑定的密钥。',
   },
 ];
 export const apiRouteFields: FieldSpec[] = [
@@ -1273,12 +1273,16 @@ export function routePayload(values: Values): Row {
     .filter(Boolean);
   if (
     (body.policy === 'third_party' && !urls.length) ||
-    urls.some((u) => !webUrl(u, true) || !u.startsWith('https://'))
+    urls.some((u) => !webUrl(u, true) || !u.startsWith('https://') || /[?#]/.test(u))
   )
     throw new FormProblem({
       third_party_urls: '请填写有效的 HTTPS 第三方站点地址，不含路径、账号或查询参数',
     });
-  body.third_party_urls = [...new Set(urls)].join('\n');
+  // The confirmation must list exactly the origins the relay policy can keep, in order.
+  const origins = new Set(urls.map((url) => new URL(url).origin));
+  if (origins.size > 10) throw new FormProblem({ third_party_urls: '最多可设置 10 个第三方站点地址' });
+  body.third_party_urls = [...origins].join('\n');
+  if (body.policy !== 'third_party') body.third_party_pass_api_key = false;
   return body;
 }
 

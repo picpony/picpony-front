@@ -2,11 +2,41 @@
 
 [lib/route.ts](../lib/route.ts) resolves the site's API and media policies independently. PicPony's backend protocol is covered by [Backend API](backend-api.md).
 
+## Gallery scheduler
+
+[The editor](../components/admin/siteTools/SchedulerPanel.tsx) controls eligible anonymous browser reads only. Its draft and revision are independent of the base API line and media budget. The default `legacy` mode uses the base policy. Shadow mode predicts a choice without sending an additional request. Otherwise the scheduler takes precedence even over a forced base line. Restoring a snapshot creates a draft; saving it creates a new revision and preserves active holds.
+
+- [Selection](../lib/routePlan.ts): only anonymous GET/HEAD image searches, image IDs and tag searches with recognised parameters qualify. Fixed uses the first enabled node; ordered respects tier and position; equal and weighted use smooth weighted round robin within the first available tier; primary requires one main node, equal standby traffic and a final tier. One request visits a node at most once. Work is coalesced by revision, URL, method and cache mode. Count attempts separately from completed user operations.
+- [Runtime](../lib/api/galleryScheduler.ts): concurrent reads share one `routing-state` request and reuse the answer for five seconds. For five seconds after adopting a legacy snapshot, a base relay read relies on the gateway’s per-request check instead of a duplicate browser check. This never authorizes a direct or custom read. A cancellation stops only that waiter. Node/operation cooldowns and half-open leases are stored by revision, with Web Locks when supported. The total attempt budget includes protection refreshes and lock waits. Explicit 502/503/504 and invalid data cool immediately, timeout and confirmed connection errors after two failures within a minute. Unreadable CORS failures stop without inferring a status. Half-open nodes need two successful trials. The primary resumes at 5/25/50/75 percent over the configured period, then fully.
+- Restrictions take precedence over selection. A new gallery `500` or `501` pauses reads for at least 20 minutes or 60 seconds respectively, plus five seconds after the longer of that delay and `Retry-After`. An existing hold never restarts the clock. `429` or an explicit service pause (`503` with `Retry-After`, reported as `service_pause`) stops the request without failover. A later incident cannot shorten a hold.
+- Anonymous samples carry only operation, revision, random event ID, node IDs, outcome codes and elapsed milliseconds. Flush up to 20 at a time, after 30 seconds or on page hide; restrictions are reported immediately. Delivery is best effort. The charts reflect accepted samples for the current revision, not full server traffic. Percentiles are histogram upper bounds. Client estimates are not authorization, billable usage, or proof of origin failure.
+- The new endpoints are GET /api/v1/routing-state, POST /api/v1/routing-reports and GET/PUT /api/v1/admin/route-scheduler. Public bootstrap and routing policy include the optional scheduler snapshot. The admin PUT needs a live administrator, CSRF, a write receipt and the expected scheduler revision. The anonymous report never accepts a URL or a user-supplied IP.
+
+Run `node --test tests/unit/routeScheduler.test.mjs`, then after a production build run `node tests/browser/run.mjs --script=tests/browser/routeScheduler.py`. Both use isolated fixtures.
+
+### Owned PicPony API relay
+
+The built-in `relay` node and the base `picpony_api` line share the [read-only hop](../app/api/relay/route.ts). Neither the base line nor the scheduler handles [account-bound reads](#api-keys-and-rate-limits). A custom origin never gains built-in privileges. Use an HTTPS origin without credentials, paths or queries. Custom nodes must allow browser CORS reads of errors and `Retry-After`. Only the browser contacts them.
+
+[The gateway](../lib/galleryGate.server.ts) reads at most 4 KiB of the error envelope for at most one second. It accepts a top-level code, a nested error code or an exact legacy relay message. The larger of `retry_after` (seconds) and `Retry-After` (seconds or date) wins. The response contains a fixed error and headers, not upstream diagnostic text. Only the owned line interprets `X-PicPony-Relay` and `X-PicPony-Gallery-Stop`.
+
+The gateway forwards the same validated client address chain as the API proxy. A source or global hold stops all gallery lines. A `shared` stop affects only the shared server exit, including this relay and anonymous SSR. Do not switch lines within a stopped request. Independent direct and custom reads remain eligible. Local holds survive reloads and are shared across tabs; device identity is not network identity.
+
+| Signal | Scheduling and reporting |
+| --- | --- |
+| RELAY_BUSY / RELAY_TIMEOUT | Relay-only hold. The node rules relay_busy and relay_timeout are optional, 3–86400 seconds, default 3. Never shorten a longer server delay. A public read can transfer within the plan. A legacy read stops without replay. |
+| ORIGIN_BLOCKED / ORIGIN_501 / raw 500 or 501 | New incident. Respect the configured 500/501 minimum plus the safety margin. No transfer. |
+| ORIGIN_COOLDOWN / ORIGIN_501_PAUSE | Existing protection. Honor remaining seconds without restarting the incident. |
+| CLIENT_COOLDOWN / 429 | Stop the source, not the node. The legacy mixed challenge/rate-limit message cannot prove a 501, so do not count it as one. |
+| Unclassified relay 503 | Pause conservatively. No transfer on missing, oversized or malformed diagnostics. |
+
+The admin snapshot is read on dashboard load or refresh, not by gallery requests. An unavailable reading is not zero load. Open the relay details to view concurrency, waiting requests and the relay's reported origin block, or open its management and error log pages separately. Busy and upstream timeout count as node faults; user limits and origin protection affect actual return rate but not node health. A request that never reached a second node is not a transfer. Only new restrictions may carry `retry_seconds` (1–86400).
+
 ## Policy and maintenance
 
-The API switch controls browser reads of the Derpibooru API. PicPony requests (`/api/v1`), reverse search (`/api/search/*`), publication (`/api/v1/me/derpi/images`) and [media delivery](#media-delivery) have separate destinations.
+The base API switch controls browser reads of the Derpibooru API outside the public-read scheduler. PicPony requests (`/api/v1`), reverse search (`/api/search/*`), publication (`/api/v1/me/derpi/images`) and [media delivery](#media-delivery) have separate destinations.
 
-A forced server policy overrides the local switch. Settings show the named API line with a forced-policy badge and hide the API switch.
+A forced base policy overrides the local switch. Settings show the named API line with a forced-policy badge and hide the API switch.
 
 `app/layout.tsx` renders `MaintenanceScreen` before route reads when maintenance is enabled. Staff retain the shell with a notice. `COOKIE_KEYS.maintenanceStaff` is an SSR hint corrected from the backend's `is_admin` answer in both directions, not authorization.
 
@@ -20,7 +50,7 @@ A forced server policy overrides the local switch. Settings show the named API l
 | `picpony_api` | Same-origin `/api/relay?url=…&xp_user=…` → `cdn.picpony.top/relay` with a `derpibooru.org` target |
 | `third_party` | One configured HTTPS origin with the original API path and query, subject to [key forwarding](#api-keys-and-rate-limits) |
 
-`auto` uses the synced API relay preference (on by default: `picpony_api`; off: `direct`). An unknown policy or invalid third-party origin resolves to `auto`. There is no per-request load balancing. [Anonymous SSR reads](data-requests.md#home-cache-and-filtering) go directly to the gallery upstream.
+`auto` uses the synced API relay preference (on by default: `picpony_api`; off: `direct`). An unknown policy or invalid third-party origin resolves to `auto`. These legacy choices alone do not perform per-request load balancing. [Anonymous SSR reads](data-requests.md#home-cache-and-filtering) go directly to the gallery upstream.
 
 Use the inline policy when available. On a bootstrap miss the browser reads the policy and missing public rules concurrently and applies the line as soon as it arrives. `重新检测` only reloads `/api/v1/routing-policy`. Gallery requests wait at most 2 seconds, then use the last known policy or `auto`. Late results affect subsequent requests; an older response cannot undo a newer refresh or an acknowledged save.
 
@@ -103,13 +133,13 @@ The [Worker](../workers/derpi-media.mjs) accepts public dated `view` and renditi
 - `xp_user` is an untrusted accounting label, never identity or authorization.
 - `/api/relay`, `/api/upload/submit` and `/api/search/*` are limited per client address (validated `X-Real-IP`, else the last validated `X-Forwarded-For` hop): 600 reads per minute, 30 submissions per ten minutes and 60 reverse-image searches per minute. Exceeding a limit returns 429 with `SANDBOX_HEADERS`.
 
-Keys forwarded in URL queries can reach access logs on this server and the relay. Keep the key-stripping branch working even when an administrator enables forwarding.
+Older clients may supply their own query key. The base third-party opt-in is specific to the selected origin and is revoked on automatic rotation. Never forward a key to an unapproved destination or include it in scheduling reports.
 
-The current caches and rate limits are process-local. Multi-instance deployment requires the shared storage described in the [architecture guide](architecture-guide.md#deployment).
+Browser holds are local. Shared protection and reports live in PostgreSQL. The anonymous web proxy’s rate limits and server memos remain process-local. See [deployment boundaries](architecture-guide.md#deployment).
 
 ## Failure and recovery
 
-A gallery read fixes its destination before the first attempt. Changing a preference cannot send a retry to another host. If the third-party destination or key permission no longer permits the original request, retries stop. Server-side relay alerts (`/relay/origin-alert` and `/relay/origin-recovered`) can switch the site policy to a configured third party and back; the browser sees it on the next policy read.
+A legacy gallery read fixes its destination before the first attempt. Changing a preference cannot send a retry to another host. If the third-party destination or key permission no longer permits the original request, retries stop. Server-side relay alerts (`/relay/origin-alert` and `/relay/origin-recovered`) can switch the site policy to a configured third party and back; the browser sees it on the next policy read.
 
 | Rule | Value or behaviour |
 | --- | --- |
@@ -117,7 +147,7 @@ A gallery read fixes its destination before the first attempt. Changing a prefer
 | API attempt deadline | 12 seconds |
 | Whole retry ladder | 25 seconds, including pauses |
 
-Only GET/HEAD network failures, attempt timeouts and `500`/`502`/`503`/`504` retry. Cancellation, any 4xx (including anonymous `403` and `429`) and `501` stop immediately. Exhausted failures retain their last status in `ApiError`. A user search’s `400` is `kind: 'syntax'` and does not offer a retry action.
+Only GET/HEAD network failures, attempt timeouts and `502`/`503`/`504` without a service hold retry on the legacy read line. Cancellation, any 4xx (including anonymous `403` and `429`) and `500`/`501` stop immediately. Exhausted failures retain their last status in `ApiError`. A user search’s `400` is `kind: 'syntax'` and does not offer a retry action.
 
 Admin service-line checks probe direct `derpicdn.net` reachability with a decoded `Image()` (`probeImage`), not an opaque `no-cors` fetch.
 

@@ -205,7 +205,11 @@ export function installBrowserEnv(options = {}) {
     defineGlobal('cancelAnimationFrame', cancelAnimationFrame);
   }
   if (options.installFetch !== false) {
-    defineGlobal('fetch', (...args) => currentFetch(...args));
+    defineGlobal('fetch', (...args) =>
+      options.galleryState && String(args[0]).endsWith('/api/v1/routing-state')
+        ? Promise.resolve(Response.json({ now: Date.now(), until: 0, revision: 0, plan: null }))
+        : currentFetch(...args),
+    );
   }
 
   const flushFrames = async () => {

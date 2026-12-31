@@ -17,7 +17,7 @@ requireTypeStripping('dataLayer.test');
 installNextStubs();
 
 /* No inline policy: the first test is the document that arrived without one. */
-const env = installBrowserEnv();
+const env = installBrowserEnv({ galleryState: true });
 
 /* Just enough of the element hierarchy for `isEditableTarget`'s `instanceof` tests. */
 class FakeElement {
@@ -241,6 +241,24 @@ test('a late SSR failure cannot shorten another page’s Retry-After', async (t)
   now += 44_000;
   await readImageDetailSeed(83);
   assert.equal(calls, 3);
+});
+
+test('SSR gallery restrictions include the safety margin even with a longer Retry-After', async (t) => {
+  const { fetchDerpiSeed } = await import('@/lib/derpi.server');
+  let now = 20_000_000;
+  t.mock.method(Date, 'now', () => now);
+  let calls = 0;
+  env.setFetch(async () => {
+    calls++;
+    return new Response(null, { status: 500, headers: { 'retry-after': '1800' } });
+  });
+  assert.equal((await fetchDerpiSeed('/images/321')).status, 500);
+  now += 1_804_999;
+  assert.equal(await fetchDerpiSeed('/images/322'), null);
+  assert.equal(calls, 1);
+  now++;
+  env.setFetch(async () => json({ image: { id: 322 } }));
+  assert.equal((await fetchDerpiSeed('/images/322')).status, 200);
 });
 
 test('a failed SSR bootstrap omits inline filters/blacklist so the browser fetches live policy and public rules', async () => {

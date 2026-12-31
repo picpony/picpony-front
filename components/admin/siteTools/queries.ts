@@ -7,6 +7,16 @@ import * as api from '@/lib/api/adminSiteTools';
 import { defineAdminQuery } from '../queries';
 import { useShownListKey } from '../paging';
 
+/** One dashboard resource per aggregation window; the configuration revision is shared. */
+export const schedulerQueries = Object.fromEntries(
+  [5, 60, 1440, 10080, 43200].map(
+    (minutes) =>
+      [
+        String(minutes),
+        defineAdminQuery('scheduler-' + minutes, (token, signal) => api.readScheduler(token, signal, minutes)),
+      ] as const,
+  ),
+);
 /** 全站线路: the stored API line (`GET /admin/api-route-policy`). */
 export const routesQuery = defineAdminQuery('site-routes', api.readSiteRoutes);
 /** 智能搜索: the stored mode and cloud model (`GET /admin/semantic-search`, `/admin/semantic-cloud`). */

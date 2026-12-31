@@ -5,6 +5,7 @@
  * See docs/request-lines.md.
  */
 
+import { acceptSchedule } from '@/lib/scheduleState';
 import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
 import { isMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
 import type { SeasonalThemePublic, SiteStatusResponse, WebsiteRoutingPolicy } from '@/lib/types/site';
@@ -137,6 +138,7 @@ function boundedWait(load: Promise<void>): Promise<void> {
 declare global {
   interface Window {
     __picponyRoutePolicy?: {
+      scheduler?: import('./routePlan').Schedule;
       api?: string;
       thirdPartyUrl?: string;
       thirdPartyPassApiKey?: boolean;
@@ -167,6 +169,7 @@ function adoptInlinePolicy(): Promise<void> | null {
   if (Array.isArray(inline.blacklist)) installPublicBlacklist(inline.blacklist);
   if (Array.isArray(inline.seasonalThemes)) installSeasonalThemes(inline.seasonalThemes);
   if (!inline.api) return null;
+  acceptSchedule(inline.scheduler);
   applyRoutePolicy({
     global_api_route_policy: inline.api,
     global_api_third_party_url: inline.thirdPartyUrl,
@@ -272,6 +275,7 @@ async function loadRoutePolicy(needsBootstrap: boolean): Promise<void> {
   const data = await publicJson<WebsiteRoutingPolicy>('/routing-policy');
   // A slow blocklist must not hold a valid forced line past the policy deadline.
   if (generation === policyReadGeneration && typeof data?.policy?.api_policy === 'string') {
+    acceptSchedule(data.scheduler);
     applyRoutePolicy(routePolicyFromWire(data));
   }
   await rules;

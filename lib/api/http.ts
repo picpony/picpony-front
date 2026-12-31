@@ -23,6 +23,27 @@ import { ApiError, toApiError } from './errors';
  */
 export const READ_DEADLINE_MS = 15_000;
 
+/** Cancel this caller’s wait, not the shared policy or protection read. */
+export function waitForShared(read: () => Promise<void>, signal?: AbortSignal | null): Promise<void> {
+  signal?.throwIfAborted();
+  const ready = read();
+  if (!signal) return ready;
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+    ready.then(
+      () => {
+        signal.removeEventListener('abort', cancel);
+        resolve();
+      },
+      (error) => {
+        signal.removeEventListener('abort', cancel);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * A signal that aborts when the caller's does or when `ms` passes — and a way to tell the two
  * apart, since a timeout is a failure to report while the caller's abort is not.

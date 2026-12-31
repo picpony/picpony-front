@@ -358,7 +358,8 @@ test('取消订阅 after its confirmation reads the session again: a changed acc
   });
 });
 
-test('a rate limit surfaces as itself, not as a missing tag', async () => {
+test('a rate limit surfaces as itself, not as a missing tag', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10_000 });
   derpi = () =>
     new Response('{"error":"slow down"}', {
       status: 429,
@@ -503,6 +504,7 @@ test('a rate limit ends the run’s reads; the batches already read still count'
   t.after(() => {
     for (let index = 0; index < 60; index += 1) TAGS.delete(`tag ${index}`);
   });
+  t.mock.timers.enable({ apis: ['Date'], now: 100_000 });
   signIn('limited');
   for (let index = 0; index < 60; index += 1) TAGS.set(`tag ${index}`, { slug: `tag+${index}`, images: 1 });
   picpony['GET /me/tag-subscriptions'] = { subscriptions: subscriptions(120) };

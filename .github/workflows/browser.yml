@@ -114,6 +114,9 @@ jobs:
       - name: Favourites
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bun run test:favorites
+      - name: Gallery scheduler
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node tests/browser/run.mjs --script=tests/browser/routeScheduler.py
       - name: Routes and profiles
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bun run test:browser

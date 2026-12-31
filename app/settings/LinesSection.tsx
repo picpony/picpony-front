@@ -10,6 +10,7 @@ import Collapse from '@/components/Collapse';
 import Select, { type SelectOption } from '@/components/Select';
 import SwapContent from '@/components/SwapContent';
 import ToggleSwitch from '@/components/ToggleSwitch';
+import { galleryBlock, gallerySchedule, lastGalleryChoice, subscribeGallery } from '@/lib/api/galleryScheduler';
 import { ICON } from '@/lib/icons';
 import { MEDIA_METHOD_LABELS, MEDIA_METHODS } from '@/lib/mediaControl';
 import type { MediaMethod } from '@/lib/mediaRoute';
@@ -41,6 +42,7 @@ import {
   refreshRoutePolicy,
   subscribeRouteState,
 } from '@/lib/route';
+import { modes } from '@/lib/routePlan';
 import { useMediaAcceleration, useMediaMethod } from '@/lib/mediaSizeContext';
 import { API_RELAY_SETTING, changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import MediaSpeedTest from './MediaSpeedTest';
@@ -105,16 +107,36 @@ const INITIAL = {
   pinned: null as MediaMethod | null,
 };
 
-/**
- * The API line in force is not only this user's business: an administrator can pin
- * the whole site (`lib/route.ts`). When pinned, the API switch hides and the section says who
- * decided; 当前线路 still reports what is in use, and 重新检测 re-reads the policy either way.
- *
- * Subscribed rather than read once, because a policy refresh or preference change can move the
- * line while this is open; state plus an effect rather than `useSyncExternalStore`, whose client
- * snapshot is read during hydration and would report the device's real line against server HTML
- * built from the SSR fallback.
- */
+/** A protection hold applies to both the base line and scheduled reads, including across tabs. */
+function GalleryStatus() {
+  const [info, setInfo] = useState('');
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      clearTimeout(timer);
+      const h = galleryBlock();
+      const left = Math.ceil((h.until - Date.now()) / 1000);
+      const p = gallerySchedule()?.plan;
+      const choice = lastGalleryChoice();
+      setInfo(
+        left > 0
+          ? `图库请求已暂停 · ${h.reason} · 剩余 ${left} 秒`
+          : p && p.mode !== 'legacy'
+            ? `公开图库：${modes[p.mode]}${p.shadow ? '（影子模式，仍使用基础线路）' : ''}${choice ? ` · ${choice}` : ''}`
+            : '',
+      );
+      if (left > 0) timer = setTimeout(update, 1000);
+    };
+    update();
+    const unsubscribe = subscribeGallery(update);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, []);
+  return info ? <p className="mb-3 text-body-m text-on-surface-variant wrap-anywhere">{info}</p> : null;
+}
+
 export default function LinesSection() {
   const [lines, setLines] = useState(INITIAL);
   useEffect(() => {
@@ -156,6 +178,7 @@ export default function LinesSection() {
       <SettingsSection
         title="加载与画质"
         icon={<MdSpeed size={ICON.control} />}
+        status={<GalleryStatus />}
         actions={
           <Button size="xs" variant="tonal" icon={<MdRefresh />} loading={refreshing} onClick={refresh}>
             重新检测
@@ -164,7 +187,7 @@ export default function LinesSection() {
       >
         {lines.apiForced ? (
           <SettingsRow
-            label="当前线路"
+            label="基础线路"
             badge={
               <Badge tone="warning" size="sm">
                 全站强制
@@ -177,7 +200,7 @@ export default function LinesSection() {
             label="启用 PicPony API"
             description={
               lines.ready
-                ? `当前线路：${lines.api}。${apiRelayEnabled ? '关闭后直连 Derpibooru' : '开启后通过 PicPony 获取图库数据'}`
+                ? `基础线路：${lines.api}。${apiRelayEnabled ? '关闭后改为直连 Derpibooru' : '开启后改用 PicPony 中转'}`
                 : '正在检测线路…'
             }
             checked={apiRelayEnabled}

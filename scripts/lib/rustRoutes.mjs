@@ -7,6 +7,10 @@ export const ROUTES = [
   // Bootstrap, site status, stats & visits
   'GET /bootstrap',
   'GET /routing-policy',
+  'GET /routing-state',
+  'POST /routing-reports',
+  'GET /admin/route-scheduler',
+  'PUT /admin/route-scheduler',
   'PUT /admin/routing-policy',
   'GET /maintenance-status',
   'GET /me/maintenance-status',

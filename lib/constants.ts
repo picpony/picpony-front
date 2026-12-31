@@ -49,6 +49,9 @@ export const LS_KEYS = {
   onlyPony: 'trixie_only_pony',
   /* The API line preference — `lib/route.ts` owns resolution. */
   useApiRelay: 'picpony_hk_relay',
+  galleryHold: 'picpony_gallery_hold_v1',
+  relayWait: 'picpony_relay_wait_v1',
+  galleryPool: 'picpony_gallery_pool_v1',
   homeSort: 'picpony_default_home_sort',
   searchSort: 'picpony_default_search_sort',
   /** /search's recent queries, newest first. */

@@ -74,6 +74,7 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
   };
   const http = {
     api: (method, path, options) => send(method, path, options),
+    waitForShared: (read) => read(),
     seg: (value) => encodeURIComponent(String(value)),
     deadlineSignal: (caller) => ({
       signal: caller ?? new AbortController().signal,
@@ -99,6 +100,7 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
       './messages': { readAnnouncementHistory() {} },
       '@/lib/hooks': { readToken: () => currentToken },
       '@/lib/constants': {
+        LS_KEYS: { galleryHold: 'picpony_gallery_hold_v1', galleryPool: 'picpony_gallery_pool_v1' },
         DERPIBOORU_API_BASE: 'https://fixture.test/api/v1/json',
         IMAGE_PROBE_URL: 'https://images.fixture.test/probe.png',
         SITE_ORIGIN: 'https://site.fixture.test',
@@ -1070,6 +1072,93 @@ test('the API route editor offers auto, and candidates are deduplicated in order
     'https://two.test\nhttps://one.test',
   );
 });
+test('base route permission applies only to legacy third-party clients and confirmed canonical origins', () => {
+  const values = {
+    policy: 'third_party',
+    third_party_urls: 'https://EXAMPLE.test:443/ https://example.test',
+    third_party_pass_api_key: true,
+  };
+  assert.equal(model.routePayload(values).third_party_urls, 'https://example.test');
+  for (const policy of ['auto', 'direct', 'picpony_api']) {
+    const body = model.routePayload({ ...values, policy, api_key: 'not-a-field' });
+    assert.equal(body.third_party_pass_api_key, false);
+    assert.equal('api_key' in body, false);
+  }
+  for (const third_party_urls of [
+    'https://host.test?',
+    'https://host.test#',
+    'https://user@host.test',
+    Array.from({ length: 11 }, (_, i) => `https://node${i}.test`).join('\n'),
+  ])
+    assert.throws(() => model.routePayload({ ...values, third_party_urls }), model.FormProblem);
+});
+
+test('scheduler editor accepts only public origins, unique operations and relay-scoped rules', () => {
+  const { checkPlan, editNode } = load('lib/routeDashboard.ts');
+  const { initialPlan, newNode } = load('lib/routePlan.ts');
+  const plan = initialPlan();
+  plan.mode = 'primary';
+  const extra = newNode('custom-1', 'custom', '备用', 1, 'https://12.34.example.test:4433');
+  plan.nodes.push(extra);
+  assert.equal(checkPlan(plan), '');
+  assert.equal(checkPlan(editNode(plan, 'relay', { rules: { relay_busy: 8 } })), '');
+  for (const url of [
+    'https://example.internal',
+    'https://127.0.0.1',
+    'https://test.lan',
+    'https://test.home.arpa',
+    'https://a..test',
+    'https://a.test?key=no',
+    'https://user:pw@a.test',
+  ])
+    assert.ok(checkPlan(editNode(plan, extra.id, { url })), url);
+  for (const patch of [{ id: 'legacy' }, { id: 'relay' }, { ops: ['tags', 'tags'] }, { rules: { relay_busy: 7 } }])
+    assert.ok(checkPlan(editNode(plan, extra.id, patch)));
+  assert.ok(checkPlan({ ...plan, groups: [{}, { relay_timeout: 9 }, {}] }));
+  assert.equal(checkPlan(plan), '', 'validating edits does not mutate the original plan');
+});
+
+test('service pauses affect actual returns, not node health or transfer success', () => {
+  const { describe, outcomeLabel } = load('lib/routeDashboard.ts');
+  const row = (hits, outcome, prev = '', final = true) => ({
+    hits,
+    outcome,
+    prev,
+    final,
+    total_ms: hits * 10,
+    elapsed: 100,
+  });
+  const result = describe([
+    row(4, 'ok'),
+    row(3, 'service_pause'),
+    row(1, '429'),
+    row(2, '502', '', false),
+    row(1, 'ok', 'relay'),
+    row(1, 'timeout', 'relay'),
+  ]);
+  assert.equal(outcomeLabel('service_pause'), '服务暂停');
+  assert.equal(result.final, '50.0%');
+  assert.equal(result.rescuedRate, '50.0%');
+  assert.equal(result.health, '62.5%');
+  assert.equal(describe([row(3, 'service_pause')]).rescuedRate, '—');
+});
+
+test('scheduler reads one requested window and writes only its plan and expected revision', async () => {
+  const plan = load('lib/routePlan.ts').initialPlan();
+  const f = fixture(({ method }) => ({ revision: method === 'PUT' ? 13 : 11, plan }));
+  const signal = new AbortController().signal;
+  const data = await f.api.readScheduler('fixture-token', signal, 1440);
+  await f.api.saveScheduler('fixture-token', data.revision, data.plan);
+  assert.deepEqual(
+    f.calls.map((c) => `${c.method} ${c.path}`),
+    ['GET /admin/route-scheduler', 'PUT /admin/route-scheduler'],
+  );
+  assert.deepEqual(plain(f.calls[0].options.query), { minutes: 1440 });
+  assert.equal(f.calls[0].options.signal, signal);
+  assert.equal(f.calls[1].options.idempotencyKey, 'fixture-key');
+  assert.deepEqual(plain(f.calls[1].options.json), { revision: 11, plan: plain(plan) });
+});
+
 test('administrator inputs use decimal GB and distinguish no correction from resetting usage', () => {
   const { mediaControlPatch, FormProblem } = model;
   const snapshot = { usedBytes: 123456789, limitBytes: 100e9, version: 42, untilMs: 1800000000000, method: null };
