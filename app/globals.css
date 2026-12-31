@@ -527,13 +527,9 @@
 
 /* Shell geometry other layers position against.
 
-   The app-chrome-bottom value is the viewport y of the chrome's bottom edge: the dev banner,
-   the app bar, the maintenance notice, the offline banner and the top safe-area inset,
-   together. Toasts hang below it and the top loader rides it. These declarations are only the
-   first-paint answer (the server knows which rows it rendered, so the attribute forms are right
-   before any script runs); `AppLayout` then writes the measured value on `<html>` and keeps it
-   live. Both notices use an 18dp line with 6dp above and below. Only the top row pays
-   the safe-area inset, in place of its top padding when larger.
+   The app bar pays the top safe-area inset. The server also accounts for a maintenance
+   notice on the first paint. AppLayout measures the full band, including offline and
+   announcement rows, so toasts and progress stay aligned as the chrome changes.
 
    The home bar footprint is what the floating 图库/论坛 pill covers at the bottom of the
    content: 12px above it, the 48dp pill, and 12px or the bottom inset below it, whichever is
@@ -549,16 +545,8 @@
    the document, and a root recalc carrying a custom property cascades into the whole tree:
    traced at 708 elements / 121ms at 4x CPU in the single task that mounts a hero flight and
    its route — the frame the picture had to start moving in. */
-:root[data-chrome-dev-banner] {
-  --app-chrome-bottom: calc(5.5rem + max(0.375rem, env(safe-area-inset-top)));
-}
-
 :root[data-chrome-maintenance] {
   --app-chrome-bottom: calc(5.875rem + env(safe-area-inset-top));
-}
-
-:root[data-chrome-dev-banner][data-chrome-maintenance] {
-  --app-chrome-bottom: calc(7.375rem + max(0.375rem, env(safe-area-inset-top)));
 }
 
 /* No pull-to-refresh and no rubber-banding of the whole shell. The document never scrolls
@@ -3022,13 +3010,6 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
  * it, which is the whole point. */
 [data-route-focus]:focus {
   outline: none;
-}
-
-/* The top safe-area inset is paid by whichever chrome row is on top: the dev banner, now always
- * shown, so the app bar below it does not pay it a second time. The banner no longer opens or
- * closes, so there is no clock to hand the inset over on. */
-[data-dev-banner] + [data-app-bar] {
-  padding-top: 0;
 }
 
 /* The full brand surface is the indicator. Keep the ink and seasonal artwork stationary. */

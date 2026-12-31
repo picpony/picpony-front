@@ -69,7 +69,7 @@ const severityStyles: Record<ToastType, { bg: string; icon: React.ReactNode }> =
 
 /**
  * The snackbar stack: below the app bar (`--app-chrome-bottom`, which the shell keeps at
- * the bar's bottom edge including the dev banner and the safe area), centred, never over
+ * the bottom edge of the top chrome, including notices and the safe area), centred, never over
  * the bar's controls.
  *
  * **Not hit-testable.** A toast is a report, not a surface: it used to swallow taps on

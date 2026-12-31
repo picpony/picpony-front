@@ -365,7 +365,6 @@ export default async function RootLayout({
       data-entrance={entrance}
       data-os={isWindows ? 'windows' : undefined}
       /* First-paint chrome rows, for `--app-chrome-bottom` in globals.css (see there). */
-      data-chrome-dev-banner={!maintenanceLocked ? '' : undefined}
       data-chrome-maintenance={!maintenanceLocked && maintenance.active ? '' : undefined}
       suppressHydrationWarning
     >

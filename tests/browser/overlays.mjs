@@ -7,6 +7,7 @@ import { EDITOR_PACKAGES } from './lib/editorPackages.mjs';
 
 const virtual = {
   'next/dynamic': `module.exports=()=>()=>null;`,
+  'next/image': `const React=require('react');module.exports=({unoptimized,...props})=>React.createElement('img',props);`,
   './ColorPicker': `module.exports=()=>null;`,
   '@/lib/appearance': `exports.MOTION_SPEED_SCALE={slow:1};exports.motionTier=(category='feedback')=>window[category+'Tier']||'off';
 exports.scaledMs=(x,category)=>exports.motionTier(category)==='off'?0:x;

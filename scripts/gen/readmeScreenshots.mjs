@@ -1133,7 +1133,6 @@ async function capturePageShot({
     const { cdp } = session;
     await cdp.send('Network.setCookies', {
       cookies: [
-        { name: 'devBannerDismissed', value: 'true', url: serverOrigin },
         { name: 'entranceMotion', value: 'off', url: serverOrigin },
         { name: 'motion', value: 'off', url: serverOrigin },
         { name: 'palette', value: palette, url: serverOrigin },
@@ -1147,7 +1146,6 @@ async function capturePageShot({
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `
         try {
-          localStorage.setItem('picpony_dev_banner_dismissed', 'true');
           localStorage.setItem('picpony_entrance_motion', 'off');
           localStorage.setItem('picpony_motion', 'off');
           localStorage.setItem('picpony_show_mascot', 'false');

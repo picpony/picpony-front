@@ -110,7 +110,7 @@ export const HERO_MAX_HEIGHT_DVH = 80;
 /**
  * What the media box loses to chrome *above the viewport's own edge*, in px, so a tall
  * picture fits the fold. `dvh` measures the viewport, but the media box lives inside the
- * detail overlay — shorter by the app bar, the dev banner and the host's margin — and sits
+ * detail overlay — shorter by the app bar and the host's margin — and sits
  * below the overlay offset, page padding and header; at a bare 80dvh the picture's bottom
  * was cropped, on portrait images only.
  *

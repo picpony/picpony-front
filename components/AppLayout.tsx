@@ -26,7 +26,6 @@ const AnnouncementModal = dynamic(() => import('./AnnouncementModal'), { ssr: fa
 import Logo from './Logo';
 import Avatar from './Avatar';
 import { CountBadge } from './Badge';
-import DevBanner from './DevBanner';
 import AppBarProgress from './AppBarProgress';
 import OfflineBanner from './OfflineBanner';
 import BannerAnnouncementBar from './BannerAnnouncementBar';
@@ -791,11 +790,8 @@ export default function AppLayout({
     [],
   );
 
-  /* **`--app-chrome-bottom`**: the viewport y of the chrome's bottom edge — the dev banner,
-     the app bar, the offline banner and the top safe-area inset — which toasts hang below.
-     The CSS default is right for the server's first paint; this keeps it exact and live (a
-     dismissed banner, the offline row opening, a rotation changing the inset all resize the
-     chrome). */
+  /* Keep the first-paint chrome offset accurate when a notice opens, an announcement
+     is dismissed or the safe-area inset changes on rotation. */
   useLayoutEffect(() => {
     const chrome = chromeRef.current;
     if (!chrome) return;
@@ -1138,7 +1134,6 @@ export default function AppLayout({
         {/* The chrome band. Everything in it counts towards `--app-chrome-bottom`; the band,
             not each row, takes the app-bar layer. */}
         <div ref={chromeRef} className="relative z-app-bar flex shrink-0 flex-col">
-          <DevBanner inert={chromeInert} />
           {/* **64dp brand app bar** (`AppBarSmallTokens.ContainerHeight`) on `primary` /
               `on-primary-variant` with local `--touch-floor: 48px` so app-bar controls hold
               48dp across densities. */}

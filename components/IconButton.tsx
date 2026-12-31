@@ -253,14 +253,7 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
    * selected one said its state twice.
    */
   toggle?: boolean;
-  /**
-   * The dismiss gesture: the glyph turns a quarter-turn on hover.
-   *
-   * Written out at four sites before this — `Modal`'s close, `AuthModal`'s,
-   * `DevBanner`'s and the upload page's remove-image button — on three
-   * different box sizes and two different transitions, each with its own
-   * `no-motion` guard. It is one affordance, so it is one flag.
-   */
+  /** The dismiss gesture: the glyph turns a quarter-turn on hover. */
   dismiss?: boolean;
   /**
    * The hover/focus label. Defaults to `title` if given, otherwise to

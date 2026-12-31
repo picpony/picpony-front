@@ -925,16 +925,8 @@ def verify(browser, base, upstream, width, scheme, motion):
             return [menu.getBoundingClientRect().left - rect.left, rect.right - bell.getBoundingClientRect().right];
         }""")
         assert insets == [16 if width < 640 else 104] * 2, insets
-        dev_banner = page.get_by_role("note", name="开发提示")
-        expect(dev_banner).to_be_visible()
-        assert dev_banner.evaluate("""el => {
-            const style = getComputedStyle(el);
-            const emphasis = el.querySelector("strong");
-            return el.classList.contains("bg-error-fill") && el.classList.contains("text-on-fill") &&
-                   emphasis?.textContent === "不会保留" && getComputedStyle(emphasis).fontWeight === "700" &&
-                   getComputedStyle(emphasis).color === style.color &&
-                   getComputedStyle(el.querySelector("svg")).color === style.color;
-        }""")
+        expect(page.get_by_role("note", name="开发提示")).to_have_count(0)
+        assert page.locator("[data-app-bar]").evaluate("el => el.getBoundingClientRect().top") == 0
         # Arrowing through an inactive page does not select it, even before a lazy read.
         prefs = main.get_by_role("tab", name="偏好", exact=True)
         account = main.get_by_role("tab", name="账户", exact=True)

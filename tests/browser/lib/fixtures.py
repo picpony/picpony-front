@@ -49,7 +49,6 @@ FOLDERS = [
 ]
 
 DEFAULT_STORAGE = {
-    'picpony_dev_banner_dismissed': 'true',
     'picpony_hk_relay': 'false',
 }
 
