@@ -63,11 +63,15 @@ Keys are pure and identical on server and client. `lib/feedKeys.ts` supplies sha
 
 ### Picture tags
 
-Keep the translation and category from the same `/dictionary/translations` batch and cache entry. A missing translation does not imply a missing category. The language preference controls labels, not classification. Skip keys already answered by the direct-page seed.
+Keep the translation and category from the same `/dictionary/translations` batch and cache entry. A missing translation does not imply a missing category. The language preference controls labels, not classification. Keep `artist:` and `oc:` prefixes in the key.
 
-A local dictionary edit clears the glossary and notifies other tabs through `LS_KEYS.tagGlossaryChanged`. Drop their in-memory translations, invalidate lookup and suggestion resources, and ignore responses started before that change. Receiving tabs must not rebroadcast.
+Seed before requesting missing keys. Preserve the original acquisition time: an old direct-page answer must not replace a newer client answer or undo invalidation. Confirm cold negative seeds in the browser. An exact lookup may contradict a cached miss, but its display name must not replace a batch result with different alias rules. Network failures are not negative cache entries.
 
-Keep the artist and OC sections separate. Rank the full regular list by [tag category](design/colour.md#tag-categories) before applying the visible limit, preserving source order within each category. Fetch counts only for the visible slice. Late colours can paint immediately; a change of order follows the same layout gate as a label change.
+Use the [glossary policy](backend-api.md#tag-glossary-cache) returned with a cold batch. Check immediately when reusing cached answers. Visible readers share one check every 15 seconds and on focus, visibility or connectivity recovery. A confirmed save takes effect immediately in the current document. Offline, frozen and old clients may take longer. A failed policy read leaves the last known policy or defaults intact.
+
+A new revision or local dictionary edit clears the glossary and notifies other tabs through `LS_KEYS.tagGlossaryChanged`. Drop their in-memory translations, invalidate lookup and suggestion resources, and ignore responses started before that change. Receiving tabs must not rebroadcast. Cache entries carry the invalidation stamp; a stale tab cannot publish them under a newer revision.
+
+Keep the artist and OC sections separate. Rank the full regular list by [tag category](design/colour.md#tag-categories) before applying the visible limit, preserving source order within each category. Fetch counts only for the visible slice. Late colours can paint immediately. After the 1,500 ms layout window, order, label and count changes wait until the list is off screen.
 
 ### Home cache and filtering
 

@@ -11,7 +11,12 @@ requireTypeStripping('detailArrival');
 
 const tagCategories = await import('@/lib/tagCategories.ts');
 const hostRequire = createRequire(import.meta.url);
-const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
+const load = (file, overrides = {}, globals = {}) =>
+  loadTsModule(file, {
+    overrides: { '@/lib/useGlossaryEpoch': { useGlossaryEpoch: () => 0 }, ...overrides },
+    globals,
+    resolveImports: false,
+  });
 
 function expandTree(node) {
   if (Array.isArray(node)) return node.map(expandTree);
@@ -159,6 +164,7 @@ test('counts wait for glossary ranking only when it can change the visible slice
   const { default: DetailBodyTail } = loadTsModule('components/detail/DetailBodyTail.tsx', {
     fallbackProxy: true,
     overrides: {
+      '@/lib/useGlossaryEpoch': { useGlossaryEpoch: () => 0 },
       ...hooks.dependencies,
       '@/components/TagList': { ...tags, default: 'TagList' },
       '@/lib/constants': { LS_KEYS: {} },
@@ -167,6 +173,7 @@ test('counts wait for glossary ranking only when it can change the visible slice
       '@/lib/hero/publish': { publishWhenHeroSettled: () => () => {} },
       '@/lib/tagCounts': { loadTagCounts: async (names) => counts.push([...names]) },
       '@/lib/tagTranslations': {
+        rememberTagGlossary() {},
         tagTranslationKey: (tag) => tag.split(':').at(-1),
         loadTagTranslations: async (names, collect) => {
           lookups.push([...names]);
@@ -212,7 +219,7 @@ test('counts wait for glossary ranking only when it can change the visible slice
   });
   seeded.onShowMore('regular');
   assert.deepEqual(counts.slice(2), [counts[1], ['tag 23']]);
-  assert.equal(lookups.length, 2, 'expanding a seeded list must not re-read or replace its glossary');
+  assert.equal(lookups.length, 3, 'a negative server seed is rechecked; expanding still does not duplicate the read');
   await flush();
   hooks.dispose();
 });
@@ -388,6 +395,7 @@ test('DetailBodyTail + TagList bootstrap overlay tags in 1 rAF, chain info in 2 
       '@/lib/scrollTo': { scrollAppToElement() {} },
       '@/lib/tagCounts': { loadTagCounts: () => Promise.resolve() },
       '@/lib/tagTranslations': {
+        rememberTagGlossary() {},
         tagTranslationKey: (tag) => tag.toLowerCase(),
         loadTagTranslations: async () => ({}),
         peekTagGlossary: () => ({ translations: {}, categories: {} }),
@@ -585,6 +593,7 @@ test('DetailBodyTail page presentation renders tags and info immediately without
       '@/lib/scrollTo': { scrollAppToElement() {} },
       '@/lib/tagCounts': { loadTagCounts: () => Promise.resolve() },
       '@/lib/tagTranslations': {
+        rememberTagGlossary() {},
         tagTranslationKey: (tag) => tag.toLowerCase(),
         loadTagTranslations: async () => ({}),
         peekTagGlossary: () => ({ translations: {}, categories: {} }),
@@ -878,7 +887,6 @@ test('PicDetail clears stepPrunedId when step settled before subscribe, scales c
       '@/lib/overlay': { useMounted: () => true, useOverlayLayer() {} },
       '@/lib/resources': { translateSwitch: { peek: () => true, subscribe: () => () => {} } },
       '@/lib/settingsSync': { useSyncedSetting: () => true },
-      '@/lib/tagTranslations': { rememberTagGlossary() {} },
       '@/lib/translation': {
         useImageTranslation: () => ({ url: null, shown: false, reportBroken() {}, toggle() {} }),
       },

@@ -33,6 +33,7 @@ export const SUITES = new Map([
   ['--dictionary-d5', 'tests/browser/dictionaryD5.py'],
   ['--dictionary-d6', 'tests/browser/dictionaryD6.py'],
   ['--dictionary-update', 'tests/browser/dictionaryUpdate.py'],
+  ['--glossary-cache', 'tests/browser/glossaryCache.py'],
   ['--translation-services', 'tests/browser/translationServices.py'],
   ['--wiki-d4', 'tests/browser/wikiD4.py'],
   ['--auto-tags', 'tests/browser/autoTags.py'],

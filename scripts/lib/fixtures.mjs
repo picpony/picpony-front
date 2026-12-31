@@ -293,7 +293,13 @@ const PICPONY = {
     semantic_cloud_timeout_ms: 8000,
     semantic_search_estimate_ms: null,
   }),
-  'POST /dictionary/translations': () => ({ translations: {}, categories: {} }),
+  'GET /dictionary/cache-policy': () => ({ hit_seconds: 2592000, miss_seconds: 86400, revision: 0 }),
+  'GET /admin/dictionary/cache-policy': () => ({ hit_seconds: 2592000, miss_seconds: 86400, revision: 0 }),
+  'POST /dictionary/translations': () => ({
+    translations: {},
+    categories: {},
+    cache_policy: { hit_seconds: 2592000, miss_seconds: 86400, revision: 0 },
+  }),
   /* No announcement, so the modal stays shut and does not add a paint to every journey. */
   'GET /announcements/latest': () => ({ announcement: null }),
   'GET /announcements': () => ({ announcements: [], next_cursor: null }),

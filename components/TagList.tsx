@@ -66,6 +66,7 @@ interface TagListProps {
   tags: string[] | undefined;
   /** Keep only the regular heading on screen while values wait for publication. */
   pending?: boolean;
+  glossaryEpoch: number;
   visibleTagLimits: VisibleTagLimits;
   /**
    * The glossary's Chinese names as far as they are known (keys as `tagTranslationKey` makes
@@ -119,13 +120,10 @@ function TagChip({
 }
 
 /**
- * How long after the list appears (or its chips change) late names still apply at once: long
- * enough for the browser's cache to answer (a microtask and the two frames publication waits),
- * short enough that a glossary read from the network does not re-flow a list somebody is reading
- * — that one waits until the list is off screen. Measured: at a second, a direct load's late
- * names were a layout shift.
+ * Allow a normal network lookup to finish after first paint or an explicit glossary refresh.
+ * Slower answers wait until the chips are off screen to avoid reflow under the reader.
  */
-const SETTLE_MS = 300;
+const SETTLE_MS = 1500;
 
 function labelOf(name: string, translations: Record<string, string | null> | undefined, prefix = ''): string {
   const translation = translations?.[tagTranslationKey(prefix + name)];
@@ -175,6 +173,7 @@ function navigateToTagSearch(prefixedTag: string) {
 export default function TagList({
   tags,
   pending = false,
+  glossaryEpoch: epoch,
   visibleTagLimits,
   translations,
   categories,
@@ -187,7 +186,7 @@ export default function TagList({
 
   /* Which chips, and in which mode: switching names or counts on or off is a new set, not a late
      arrival — it applies at once. */
-  const chipSet = `${visibleTagLimits.imageId}|${visibleTagLimits.artists}|${visibleTagLimits.ocs}|${visibleTagLimits.regular}|${tags?.length ?? 0}|${translations ? 'cn' : 'en'}|${counts ? 'n' : '-'}|${pending}`;
+  const chipSet = `${epoch}|${visibleTagLimits.imageId}|${visibleTagLimits.artists}|${visibleTagLimits.ocs}|${visibleTagLimits.regular}|${tags?.length ?? 0}|${translations ? 'cn' : 'en'}|${counts ? 'n' : '-'}|${pending}`;
   const [offscreen, setOffscreen] = useState(false);
   const [settledFor, setSettledFor] = useState<string | null>(null);
   const settling = settledFor !== chipSet;

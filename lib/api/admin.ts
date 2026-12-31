@@ -1,4 +1,5 @@
 import type { PonyImage } from '@/lib/types/image';
+import type { GlossaryPolicy } from '@/lib/glossaryPolicy';
 import type { AdminBannerAnnouncement, BannerTone } from '@/lib/types/message';
 import type {
   ApplySeasonalThemeResult,
@@ -877,6 +878,17 @@ export async function deleteTeamMember(token: string, revision: number, id: numb
 // ---------------------------------------------------------------------------
 // The glossary's feedback queue and batch writes
 // ---------------------------------------------------------------------------
+
+export function getGlossaryCachePolicy(token: string, signal: AbortSignal) {
+  return api<GlossaryPolicy>('GET', '/admin/dictionary/cache-policy', { token, signal, ...READ });
+}
+
+export function saveGlossaryCachePolicy(token: string, { hit_seconds, miss_seconds, revision }: GlossaryPolicy) {
+  return adminWrite<GlossaryPolicy>('PUT', '/admin/dictionary/cache-policy', {
+    token,
+    json: { hit_seconds, miss_seconds, expected_revision: revision },
+  });
+}
 
 export type FeedbackCounts = Record<'all' | 'pending' | 'processed' | 'rejected' | 'guests', number>;
 

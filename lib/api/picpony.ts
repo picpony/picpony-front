@@ -1,4 +1,5 @@
 import { SEARCH_IMAGE_API } from '@/lib/constants';
+import type { GlossaryPolicy } from '@/lib/glossaryPolicy';
 import type { Announcement, BannerAnnouncement, UnreadCountsResponse } from '@/lib/types/message';
 import type {
   DeveloperState,
@@ -795,17 +796,16 @@ export async function getDictionary(
   };
 }
 
+export function getGlossaryPolicy() {
+  return api<GlossaryPolicy>('GET', '/dictionary/cache-policy', { cache: 'no-store', timeoutMs: 5000 });
+}
+
 /** `POST /dictionary/translations` — keys are lower-cased tag names; untranslated ones are absent. */
-export async function getTagTranslations(
-  tags: string[],
-  signal?: AbortSignal,
-): Promise<{
-  translations: Record<string, string>;
-  categories: Record<string, string>;
-}> {
+export function getTagTranslations(tags: string[], signal?: AbortSignal) {
   return api<{
     translations: Record<string, string>;
     categories: Record<string, string>;
+    cache_policy?: GlossaryPolicy;
   }>('POST', '/dictionary/translations', { json: { tags }, signal });
 }
 

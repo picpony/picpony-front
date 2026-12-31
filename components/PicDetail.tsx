@@ -90,7 +90,6 @@ import { isImeEvent } from '@/lib/ime';
 import { useMounted, useOverlayLayer } from '@/lib/overlay';
 import { translateSwitch } from '@/lib/resources';
 import { useSyncedSetting } from '@/lib/settingsSync';
-import { rememberTagGlossary } from '@/lib/tagTranslations';
 import { useImageTranslation } from '@/lib/translation';
 import type { DetailSeed, RestrictedDetail } from '@/lib/types/image';
 import { cn, runWhenIdle } from '@/lib/utils';
@@ -588,12 +587,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       uploader: record.uploader || '匿名用户',
     }).catch(() => {});
   }, [record, session.token]);
-
-  /* Reuse the direct page's glossary names and categories on the next picture. */
-  const seedGlossary = pageSeed?.glossary ?? null;
-  useEffect(() => {
-    if (seedGlossary) rememberTagGlossary(seedGlossary);
-  }, [seedGlossary]);
 
   // ---- The record, and the body under the picture ----
   /* The read starts (or joins the one a hover started) on the first render; a failure lands in
@@ -1467,7 +1460,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                     offline={offline}
                     deferredBodyReady={deferredBodyReady}
                     presentation={presentation}
-                    seedGlossary={seedGlossary}
+                    seedGlossary={pageSeed?.id === imageId ? pageSeed.glossary : null}
                     scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
                     targetCommentId={activeTargetCommentId}
                     isStepping={isStepping}

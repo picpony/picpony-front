@@ -100,6 +100,7 @@ import SyncDialog, { type SyncResult } from './SyncDialog';
 import DerpiSearchDialog from './DerpiSearchDialog';
 import FeedbackDialog from './FeedbackDialog';
 import HistoryDialog from './HistoryDialog';
+import CachePolicy from './CachePolicy';
 
 function invalidateGlossary() {
   clearTagGlossary();
@@ -892,6 +893,7 @@ export default function GlossaryTab({ token, active, role, initialTag = '' }: Ad
         onSelect={runTool}
         aria-label="词库工具"
       />
+      {admin && <CachePolicy token={token} />}
 
       <div className="space-y-3">
         <div className="flex flex-col gap-3 @xl/glossary:flex-row @xl/glossary:items-center">

@@ -183,3 +183,20 @@ Upload only the remaining bytes; stop on any mismatch or missing part. Refresh a
 POST /admin/dictionary/imports/{id}/decision requests publish, cancel or rollback. Publishing the
 dictionary replaces source counts and categories only; rollback applies to versioned image indexes
 only. GET /editor/dictionary/restriction-stats is an on-demand suggestion, never a flag write.
+
+## Tag glossary cache
+
+Apply PostgreSQL migration `0074` and deploy the Rust API before enabling `词库编辑` → `查译缓存设置`.
+The public `GET /dictionary/cache-policy` and administrator `GET /admin/dictionary/cache-policy` return
+`hit_seconds` (0–7,776,000; default 30 days), `miss_seconds` (0–604,800; default one day) and `revision`.
+Zero disables reuse for that class of answer, not its display in the current request.
+`POST /dictionary/translations` includes `cache_policy` from the same read-only snapshot as the names and
+categories, so a cold lookup does not need a parallel policy request.
+
+Send both durations and `expected_revision` with `PUT /admin/dictionary/cache-policy` and an `Idempotency-Key`.
+Every accepted write increments the revision. Sending the saved durations explicitly refreshes the glossary.
+On `409 GLOSSARY_CACHE_CONFLICT`, preserve the draft and load the latest configuration for review. After an
+unknown outcome, compare the version and settings before another write. Never automatically replay the PUT.
+
+See [Picture tags](data-requests.md#picture-tags) for client invalidation and SSR behaviour. After a production
+build, run `node tests/browser/run.mjs --glossary-cache` with the local fixtures.

@@ -52,6 +52,7 @@ import * as picpony from '@/lib/api/picpony';
 import * as favorites from '@/lib/api/favorites';
 import * as messaging from '@/lib/api/messages';
 import * as semantic from '@/lib/api/semantic';
+import { recheckGlossaryMiss } from '@/lib/tagTranslations';
 import * as gallery from '@/lib/api/gallery';
 import * as translate from '@/lib/api/translate';
 import { getBrowsingSettings, readHiddenTags } from '@/lib/api/client';
@@ -479,7 +480,11 @@ export const tagEntry = /* @__PURE__ */ defineResource<{ tag: string }, semantic
   key: ({ tag }) => tag,
   ttl: 10 * MINUTES,
   maxEntries: 24,
-  fetch: ({ tag }, signal) => semantic.lookupTag(tag, signal),
+  fetch: async ({ tag }, signal) => {
+    const entry = await semantic.lookupTag(tag, signal);
+    if (entry?.cn && !signal.aborted) recheckGlossaryMiss(tag);
+    return entry;
+  },
 });
 
 /** 近日推荐 is anonymous. Match the SSR filter snapshot; prefetches default to the current device. */
