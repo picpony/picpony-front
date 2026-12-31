@@ -6,7 +6,14 @@ import { buttonClasses } from '@/components/buttonStyles';
 import IconButton, { iconButtonClasses } from '@/components/IconButton';
 import { useTooltip } from '@/components/Tooltip';
 import { DownloadGlyph, type DownloadGlyphHandle } from '@/components/icons/DownloadGlyph';
-import { LibraryAddGlyph, LibraryAddIcon, ShareGlyph, ShareIcon } from '@/components/icons/actionGlyphs';
+import {
+  LibraryAddGlyph,
+  LibraryAddIcon,
+  ShareGlyph,
+  ShareIcon,
+  SlideshowGlyph,
+  SlideshowIcon,
+} from '@/components/icons/actionGlyphs';
 import { pathIcon, SvgIcon } from '@/components/icons/SvgIcon';
 import { getImageHeroRuntime, subscribeImageHeroRuntime } from '@/lib/hero/runtime';
 import { cn } from '@/lib/utils';
@@ -30,9 +37,6 @@ const OpenInNewGlyph = /*#__PURE__*/ pathIcon(
   'M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3z',
 );
 const FlagGlyph = /*#__PURE__*/ pathIcon('M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z');
-const SlideshowGlyph = /*#__PURE__*/ pathIcon(
-  'M4 6H2v14c0 1.1.9 2 2 2h14v-2H4zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2m-8 12.5v-9l6 4.5z',
-);
 
 const PASSIVE_ACTION_ICON_CLASS = iconButtonClasses({ variant: 'standard', size: 'sm' });
 const PASSIVE_FILLED_BTN_CLASS = buttonClasses({ variant: 'filled', className: 'w-full @3xl:w-auto' });
@@ -100,7 +104,7 @@ function DetailActionsPassive({
             <ShareIcon />
           </span>
           <span aria-hidden="true" className={PASSIVE_ACTION_ICON_CLASS}>
-            <SlideshowGlyph />
+            <SlideshowIcon />
           </span>
           {canTranslate && (
             <span aria-hidden="true" className={PASSIVE_ACTION_ICON_CLASS}>

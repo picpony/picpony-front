@@ -47,6 +47,7 @@ CAPTURE_START = """(ms) => {
         pseudo: (e && e.pseudoElement) || '',
         cls: el ? String(el.getAttribute('class') || '') : '',
         tag: el ? el.tagName : '',
+        modal: Boolean(el?.matches('[data-modal-overlay] > *')),
         homeGlyph: Boolean(el?.closest('.home-tab-glyph')),
         featured: Boolean(el?.matches('.m3-collapse') && el.querySelector('[data-sidebar-banner]')),
         id: el ? el.id : '',
@@ -575,6 +576,33 @@ def main():
             loops = gallery_loading_loops(page, motion)
             check(tier, 'covered gallery pauses loading loops', set(loops) == {'paused'}, loops)
             check_detail_theme_reveal('image detail overlay')
+            for label, surface in [('收藏到…', page.get_by_role('dialog', name='收藏到…')),
+                                   ('播放幻灯片', page.locator('.pic-lightbox'))]:
+                button = page.locator(f'[data-image-detail-actions] button[aria-label="{label}"]')
+                button.evaluate("""button => {
+                  const stack = button.querySelector('svg > g');
+                  const edge = stack.firstElementChild;
+                  const rest = edge.getAttribute('d');
+                  const fill = button.querySelector('clipPath circle');
+                  const sample = window.__stack = {leaned: false, filled: false, reset: true};
+                  const observer = new MutationObserver(() => {
+                    const pose = stack.transform.baseVal[0]?.matrix;
+                    sample.leaned ||= pose?.e < 0 && pose.f === -pose.e && edge.getAttribute('d') !== rest;
+                    sample.filled ||= fill.r.baseVal.value > 0;
+                    sample.reset = !pose && edge.getAttribute('d') === rest && !fill.r.baseVal.value;
+                  });
+                  observer.observe(button.querySelector('svg'), {subtree: true, attributeFilter: ['transform', 'd', 'r']});
+                  window.__stopStack = () => observer.disconnect();
+                }""")
+                button.click()
+                surface.wait_for()
+                if motion == 'standard':
+                    page.wait_for_function('window.__stack.filled && window.__stack.reset', timeout=3000)
+                page.keyboard.press('Escape')
+                surface.wait_for(state='hidden')
+                pose = page.evaluate('() => { window.__stopStack(); return window.__stack; }')
+                check(tier, f'{label} leans down-left, fills and returns to its outline',
+                      pose == {'leaned': motion == 'standard', 'filled': motion == 'standard', 'reset': True}, pose)
             if tier == 'standard/default':
                 # A direct /pic visit has no sequence. Press the actual gallery star, then
                 # step away and back without remounting the action bar.
@@ -684,7 +712,8 @@ def main():
                 check(tier, 'modal never scales past 1', max((s[1] for s in samples), default=1) <= 1.0005)
             else:
                 items = capture(page, lambda: report.click(), 700)
-            got = durations(items, lambda a: a['type'] == 'Animation' and 'ripple' not in a['cls'])
+            # A settings toast can leave while the report dialog is moving. Measure its panel and scrim only.
+            got = durations(items, lambda a: a['type'] == 'Animation' and a['modal'])
             check(
                 tier,
                 'modal enters on surfaceArrival (DefaultEffects + DefaultSpatial)',
@@ -693,7 +722,7 @@ def main():
             )
             page.wait_for_timeout(700)
             items = capture(page, lambda: page.keyboard.press('Escape'), 700)
-            got = durations(items, lambda a: a['type'] == 'Animation' and 'ripple' not in a['cls'])
+            got = durations(items, lambda a: a['type'] == 'Animation' and a['modal'])
             check(tier, 'modal exits on DefaultEffects', got == ([de] if scale else []), got)
             page.wait_for_timeout(500)
 

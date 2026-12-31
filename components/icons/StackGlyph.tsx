@@ -13,7 +13,29 @@ const leanEase = springEase(SPRINGS.fastSpatial);
 const spreadEase = springEase(SPRINGS.defaultSpatial);
 const returnAt = 2 * HANDOFF_MS;
 
-/** 收藏 and 标签组 share a stack. Compress the exposed edge as the front sheet leans onto it,
+const CARD = 'M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2';
+
+// Keep the inner corner fixed as the outer edge of the back sheet thins.
+function sheetEdge(thick: number) {
+  const outer = (4 - thick).toFixed(3);
+  const rise = (0.55 * thick).toFixed(3);
+  const run = (0.45 * thick).toFixed(3);
+  const t = thick.toFixed(3);
+  return `M4 6H${outer}v14c0 ${rise} ${run} ${t} ${t} ${t}h14v${(-thick).toFixed(3)}H4z`;
+}
+
+/** Material library icons share the card and its lower-left contact point. */
+export function librarySheet({ outline, solid }: { outline: string; solid: string }) {
+  return {
+    outline: CARD + outline,
+    front: CARD + solid,
+    edge: sheetEdge,
+    origin: { x: 6, y: 18, radius: 23 },
+    direction: -1,
+  };
+}
+
+/** Compress the exposed edge as the front sheet leans onto it,
  * then spring both home while a solid reveal fans out from the point of contact. */
 export function StackGlyph({
   filled = false,
