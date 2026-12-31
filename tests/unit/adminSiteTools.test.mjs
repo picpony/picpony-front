@@ -1096,67 +1096,79 @@ test('administrator inputs use decimal GB and distinguish no correction from res
   assert.throws(() => mediaControlPatch(snapshot, { ...form, media_method: 'none' }), FormProblem);
   assert.equal(mediaControlPatch(snapshot, { ...form, adjust_traffic: false }).usage, undefined);
 });
-const taiwanModel = load(
+const remoteModel = load(
   'lib/adminSiteTools/model.ts',
   {},
   {
-    process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'https://taiwan-media.invalid' } },
+    process: { env: { NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: 'https://media-relay.invalid' } },
   },
 );
-const taiwan = { usedBytes: 3e9, limitBytes: 20e9, version: 9, untilMs: 1814371200000 };
-const dualMeter = { usedBytes: 12e9, limitBytes: 100e9, version: 7, untilMs: 1811779200000, method: null, taiwan };
-const taiwanForm = {
+const remoteMeter = { usedBytes: 3e9, limitBytes: 20e9, version: 9, untilMs: 1814371200000 };
+const dualMeter = {
+  usedBytes: 12e9,
+  limitBytes: 100e9,
+  version: 7,
+  untilMs: 1811779200000,
+  method: null,
+  taiwan: remoteMeter,
+};
+const remoteForm = {
   force_media_acceleration: true,
   media_method: 'taiwan',
-  taiwan_adjust_traffic: taiwanModel.trafficFields('taiwan', taiwan).token,
-  taiwan_limit_gb: '20',
-  taiwan_used_gb: '',
+  remote_adjust_traffic: remoteModel.trafficFields('taiwan', remoteMeter).token,
+  remote_limit_gb: '20',
+  remote_used_gb: '',
 };
-test('Taiwan has an independent monthly cap, correction baseline and revision', () => {
-  const { mediaControlPatch } = taiwanModel;
+test('the remote relay has an independent monthly cap, correction baseline and revision', () => {
+  const { mediaControlPatch } = remoteModel;
   const unchanged = { method: 'taiwan', version: dualMeter.version, untilMs: dualMeter.untilMs };
-  assert.deepEqual(plain(mediaControlPatch(dualMeter, taiwanForm)), unchanged);
-  assert.deepEqual(plain(mediaControlPatch(dualMeter, { ...taiwanForm, taiwan_used_gb: '3.000000001' })), {
+  assert.deepEqual(plain(mediaControlPatch(dualMeter, remoteForm)), unchanged);
+  assert.deepEqual(plain(mediaControlPatch(dualMeter, { ...remoteForm, remote_used_gb: '3.000000001' })), {
     ...unchanged,
-    taiwan: { version: taiwan.version, untilMs: taiwan.untilMs, usage: { from: 3e9, to: 3e9 + 1 } },
+    taiwan: { version: remoteMeter.version, untilMs: remoteMeter.untilMs, usage: { from: 3e9, to: 3e9 + 1 } },
   });
   const both = {
-    ...taiwanForm,
+    ...remoteForm,
     adjust_traffic: true,
     limit_gb: '95',
     used_gb: '11',
-    taiwan_limit_gb: '0',
-    taiwan_used_gb: '0',
+    remote_limit_gb: '0',
+    remote_used_gb: '0',
   };
   assert.deepEqual(plain(mediaControlPatch(dualMeter, both)), {
     ...unchanged,
     limitBytes: 95e9,
     usage: { from: 12e9, to: 11e9 },
-    taiwan: { version: taiwan.version, untilMs: taiwan.untilMs, limitBytes: 0, usage: { from: 3e9, to: 0 } },
+    taiwan: { version: remoteMeter.version, untilMs: remoteMeter.untilMs, limitBytes: 0, usage: { from: 3e9, to: 0 } },
   });
   assert.throws(
-    () => mediaControlPatch(dualMeter, { ...both, limit_gb: '', taiwan_used_gb: '1001' }),
+    () => mediaControlPatch(dualMeter, { ...both, limit_gb: '', remote_used_gb: '1001' }),
     (error) => {
-      assert.ok(error instanceof taiwanModel.FormProblem);
-      assert.deepEqual(Object.keys(error.fields), ['limit_gb', 'taiwan_used_gb']);
+      assert.ok(error instanceof remoteModel.FormProblem);
+      assert.deepEqual(Object.keys(error.fields), ['limit_gb', 'remote_used_gb']);
       return true;
     },
   );
 });
-test('unavailable, cancelled or stale Taiwan edits never block Hong Kong or fabricate a Taiwan write', () => {
-  const form = { ...taiwanForm, adjust_traffic: true, limit_gb: '80', taiwan_limit_gb: '-1' };
+test('unavailable, cancelled or stale remote edits never block local changes or fabricate a remote write', () => {
+  const form = { ...remoteForm, adjust_traffic: true, limit_gb: '80', remote_limit_gb: '-1' };
   const expected = { method: 'taiwan', version: dualMeter.version, untilMs: dualMeter.untilMs, limitBytes: 80e9 };
-  for (const meter of [null, undefined, { ...taiwan, version: 10 }, { ...taiwan, untilMs: dualMeter.untilMs }])
-    assert.deepEqual(plain(taiwanModel.mediaControlPatch({ ...dualMeter, taiwan: meter }, form)), expected);
+  for (const meter of [
+    null,
+    undefined,
+    { ...remoteMeter, version: 10 },
+    { ...remoteMeter, untilMs: dualMeter.untilMs },
+  ])
+    assert.deepEqual(plain(remoteModel.mediaControlPatch({ ...dualMeter, taiwan: meter }, form)), expected);
   assert.deepEqual(
-    plain(taiwanModel.mediaControlPatch(dualMeter, { ...form, taiwan_adjust_traffic: false })),
+    plain(remoteModel.mediaControlPatch(dualMeter, { ...form, remote_adjust_traffic: false })),
     expected,
   );
   const disabled = load(
     'lib/adminSiteTools/model.ts',
     {},
     {
-      process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'off' } },
+      process: { env: { NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: 'off' } },
     },
   );
   assert.throws(() => disabled.mediaControlPatch(dualMeter, form), disabled.FormProblem);

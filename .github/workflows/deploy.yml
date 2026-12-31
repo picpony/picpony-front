@@ -52,7 +52,7 @@ jobs:
       - name: Production build
         env:
           NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
-          NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: ${{ vars.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN }}
+          NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: ${{ vars.NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN }}
         run: bun run build
 
       - name: Package standalone artifact
@@ -126,6 +126,6 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
           USER: ${{ secrets.DEPLOY_USER }}
           RELEASE_ID: ${{ github.run_id }}
-          PICPONY_TAIWAN_MEDIA_TOKEN: ${{ secrets.PICPONY_TAIWAN_MEDIA_TOKEN }}
-          NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: ${{ vars.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN }}
+          PICPONY_MEDIA_RELAY_TOKEN: ${{ secrets.PICPONY_MEDIA_RELAY_TOKEN }}
+          NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN: ${{ vars.NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN }}
         run: bash scripts/build/shipRelease.sh

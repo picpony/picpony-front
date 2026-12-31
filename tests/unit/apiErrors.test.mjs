@@ -361,14 +361,14 @@ test('proxyFetch stops on refusals and unsupported methods; a preference change 
   );
   assert.equal(keyedCalls, 1, 'keyed 403 must never be retried');
 
-  // On auto + useHongKongRelay='false' (direct), retries stay on the same direct host across all 3 attempts.
+  // With automatic routing and the API relay off, retries stay on the same direct host across all 3 attempts.
   route.applySavedRoutePolicy({ global_api_route_policy: 'auto' });
-  env.values.set(LS_KEYS.useHongKongRelay, 'false');
+  env.values.set(LS_KEYS.useApiRelay, 'false');
   assert.equal(route.resolveApiLine(), 'direct');
   const seen = [];
   env.setFetch(async (url) => {
     seen.push(String(url));
-    env.values.set(LS_KEYS.useHongKongRelay, 'true');
+    env.values.set(LS_KEYS.useApiRelay, 'true');
     return new Response('', { status: 503 });
   });
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });

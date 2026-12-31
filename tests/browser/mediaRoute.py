@@ -10,13 +10,13 @@ from runtime import launch_browser, output_dir, parse_runner_args
 EDGE = 'https://derpicdn.muyni.dpdns.org'
 CDN = 'https://derpicdn.net'
 RELAY = '/api/media'
-TAIWAN = os.environ.get('NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN', '').rstrip('/')
+REMOTE_RELAY = os.environ.get('NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN', '').rstrip('/')
 WORKER_LABEL = 'Cloudflare'
 RELAY_LABEL = '香港中转'
-TAIWAN_LABEL = '台湾中转'
+REMOTE_RELAY_LABEL = '台湾中转'
 SAMPLE = '/img/view/2014/8/18/702641.png'
-LINES = [CDN, EDGE, RELAY] + ([TAIWAN] if TAIWAN else [])
-LABELS = ['Derpibooru 直连', WORKER_LABEL, RELAY_LABEL] + ([TAIWAN_LABEL] if TAIWAN else [])
+LINES = [CDN, EDGE, RELAY] + ([REMOTE_RELAY] if REMOTE_RELAY else [])
+LABELS = ['Derpibooru 直连', WORKER_LABEL, RELAY_LABEL] + ([REMOTE_RELAY_LABEL] if REMOTE_RELAY else [])
 ROUNDS = 3
 
 
@@ -59,10 +59,10 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         else:
             media.append((line, path, request.resource_type))
         if line == failed_line:
-            if line in (RELAY, TAIWAN):
+            if line in (RELAY, REMOTE_RELAY):
                 headers['X-Media-Quota'] = 'exhausted'
                 headers['Access-Control-Expose-Headers'] = 'X-Media-Quota'
-            request_route.fulfill(status=429 if line in (RELAY, TAIWAN) else 503, body='Unavailable', headers=headers)
+            request_route.fulfill(status=429 if line in (RELAY, REMOTE_RELAY) else 503, body='Unavailable', headers=headers)
             return
 
         body = fixtures.png(3000)
@@ -92,7 +92,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         hints = page.locator('link[rel=preconnect]').evaluate_all(
             '(links) => links.map(l => new URL(l.href).origin)'
         )
-        expected = [CDN, line] if line in (EDGE, TAIWAN) else [CDN]
+        expected = [CDN, line] if line in (EDGE, REMOTE_RELAY) else [CDN]
         assert sorted(h for h in hints if h in LINES) == sorted(expected), hints
         expected_attempts = [line, CDN] if line == failed_line else [line]
         delivered = expected_attempts[-1]
@@ -242,8 +242,8 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     # A site pin overrides the default, without opting this device into acceleration.
     check_pin('relay', RELAY_LABEL)
     check_preferences(False, None)
-    if TAIWAN:
-        check_pin('taiwan', TAIWAN_LABEL)
+    if REMOTE_RELAY:
+        check_pin('taiwan', REMOTE_RELAY_LABEL)
         check_preferences(False, None)
     check_pin('worker', WORKER_LABEL)
     check_preferences(False, None)
@@ -265,7 +265,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     start = row.get_by_role('button', name='开始测速')
     meter = row.get_by_role('progressbar', name='媒体测速进度')
     status = row.get_by_role('status')
-    cost = '四条线路各测 3 轮，共约 64.5 MB' if TAIWAN else '三条线路各测 3 轮，共约 48.4 MB'
+    cost = '四条线路各测 3 轮，共约 64.5 MB' if REMOTE_RELAY else '三条线路各测 3 轮，共约 48.4 MB'
     expect(start).to_have_accessible_description(cost)
     expect(row).to_contain_text(cost)
     held = []
@@ -370,16 +370,16 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     failed_line = None
     detail(RELAY)
     page.goto(base + '/settings', wait_until='networkidle')
-    if TAIWAN:
-        select_method(RELAY_LABEL, TAIWAN_LABEL)
+    if REMOTE_RELAY:
+        select_method(RELAY_LABEL, REMOTE_RELAY_LABEL)
         check_preferences(True, 'taiwan')
-        detail(TAIWAN)
-        failed_line = TAIWAN
-        detail(TAIWAN)
+        detail(REMOTE_RELAY)
+        failed_line = REMOTE_RELAY
+        detail(REMOTE_RELAY)
         failed_line = None
         page.goto(base + '/settings', wait_until='networkidle')
         check_preferences(True, 'taiwan')
-    select_method(TAIWAN_LABEL if TAIWAN else RELAY_LABEL, WORKER_LABEL)
+    select_method(REMOTE_RELAY_LABEL if REMOTE_RELAY else RELAY_LABEL, WORKER_LABEL)
     check_preferences(True, None)
     expect(parallel).to_be_checked()
     parallel.click()

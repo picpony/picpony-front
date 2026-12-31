@@ -11,8 +11,8 @@ from runtime import launch_browser, parse_runner_args
 DIRECT = "https://derpicdn.net"
 EDGE = "https://derpicdn.muyni.dpdns.org"
 RELAY = "/api/media"
-TAIWAN = os.environ.get("NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN", "").rstrip("/")
-LINES = [DIRECT, EDGE, RELAY] + ([TAIWAN] if TAIWAN else [])
+REMOTE_RELAY = os.environ.get("NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN", "").rstrip("/")
+LINES = [DIRECT, EDGE, RELAY] + ([REMOTE_RELAY] if REMOTE_RELAY else [])
 FULL = "/img/2024/1/1/3000/full.png"
 
 
@@ -62,7 +62,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
                 a, b = map(int, value[6:].split("-"))
                 body, status = data[a:b + 1], 206
                 headers["Content-Range"] = f"bytes {a}-{b}/{len(data)}"
-                if origin in (EDGE, TAIWAN):
+                if origin in (EDGE, REMOTE_RELAY):
                     headers["Access-Control-Expose-Headers"] = "Content-Range"
         intercept.fulfill(status=status, content_type="image/png", headers=headers, body=body)
 
@@ -70,7 +70,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
     cookies = {}
     if selected != DIRECT:
         storage["picpony_media_acceleration"] = cookies["mediaAcceleration"] = "true"
-    if selected in (RELAY, TAIWAN):
+    if selected in (RELAY, REMOTE_RELAY):
         storage["picpony_media_method"] = cookies["mediaMethod"] = "relay" if selected == RELAY else "taiwan"
     context = create_context(browser, base, storage=storage, cookies=cookies, route_handler=route)
     try:
@@ -79,7 +79,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         page.goto(base + "/user/1", wait_until="networkidle")
         page.locator('[data-tab-pane-active] a[href="/pic/3000"]').click()
         expect(page.locator("html")).to_have_attribute("data-image-hero-state", "detail-idle")
-        if selected in (RELAY, TAIWAN) and scenario != "alias":
+        if selected in (RELAY, REMOTE_RELAY) and scenario != "alias":
             assert detail_reads == [selected], detail_reads
         zoom = page.get_by_role("button", name="放大查看原图")
         viewer = page.locator(".yarl__slide_image")
@@ -153,7 +153,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     for line in LINES:
         for enabled in (False, True):
             check(browser, base, fixtures_url, line, enabled)
-    if TAIWAN:
-        check(browser, base, fixtures_url, TAIWAN, True, scenario="quota")
+    if REMOTE_RELAY:
+        check(browser, base, fixtures_url, REMOTE_RELAY, True, scenario="quota")
     for scenario in ("quota", "ignore-range", "save-first", "alias"):
         check(browser, base, fixtures_url, RELAY, True, scenario=scenario)

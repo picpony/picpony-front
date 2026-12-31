@@ -3,12 +3,12 @@
 set +x
 set -euo pipefail
 [[ $RELEASE_ID =~ ^[0-9]+$ ]] || exit 1
-key=${PICPONY_TAIWAN_MEDIA_TOKEN:-}
+key=${PICPONY_MEDIA_RELAY_TOKEN:-}
 key=${key%$'\r'}
-unset PICPONY_TAIWAN_MEDIA_TOKEN
-case ${NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN:-} in
+unset PICPONY_MEDIA_RELAY_TOKEN
+case ${NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN:-} in
   ''|https://api.picponycdn.top:14705|https://api.picponycdn.top:14705/)
-    [[ $key =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing or invalid Taiwan management secret' >&2; exit 1; }
+    [[ $key =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing or invalid PICPONY_MEDIA_RELAY_TOKEN' >&2; exit 1; }
     ;;
   *) key='' ;;
 esac

@@ -148,7 +148,8 @@ test('signing in restores the account: device values replaced, account values fr
   setupSignedIn();
   assert.equal(values.get(LS_KEYS.contentFilter), 'spoilers', 'a 26-year-old account keeps 中等限制');
   assert.equal(values.get(LS_KEYS.banAnthro), 'true');
-  assert.equal(values.get(LS_KEYS.useHongKongRelay), 'false');
+  assert.equal(LS_KEYS.useApiRelay, 'picpony_hk_relay');
+  assert.equal(values.get(LS_KEYS.useApiRelay), 'false');
   assert.equal(values.get(LS_KEYS.showFaves), 'false');
   assert.equal(values.get(LS_KEYS.hideIpLocation), 'true');
   assert.equal(values.has(LS_KEYS.showUploads), false, 'an account key the copy lacks is the backend default');
@@ -195,9 +196,9 @@ test('a failed write keeps the local value, says so once, and is retried', async
   setupSignedIn();
   const before = writes.length;
   failNext = 2;
-  sync.changeSyncedSetting('useHongKongRelay', true);
+  sync.changeSyncedSetting(sync.API_RELAY_SETTING, true);
   await settle(t);
-  assert.equal(values.get(LS_KEYS.useHongKongRelay), 'true');
+  assert.equal(values.get(LS_KEYS.useApiRelay), 'true');
   assert.equal(sync.settingsSyncSnapshot().state, 'failed');
   assert.deepEqual(notices, [sync.SYNC_FAILED_MESSAGE]);
   assert.ok(sync.settingsSyncSnapshot().pending.useHongKongRelay, 'still pending');
@@ -208,7 +209,7 @@ test('a failed write keeps the local value, says so once, and is retried', async
     { ...ACCOUNT, settings: { ...serverUser.settings, useHongKongRelay: false } },
     Date.now(),
   );
-  assert.equal(values.get(LS_KEYS.useHongKongRelay), 'true');
+  assert.equal(values.get(LS_KEYS.useApiRelay), 'true');
   await settle(t); // the read scheduled a retry, which fails again
   assert.equal(notices.length, 1, 'one notice per run of failures');
   win.dispatchEvent(new Event('online'));

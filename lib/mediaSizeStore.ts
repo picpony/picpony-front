@@ -23,7 +23,13 @@ import {
   type SlideshowImageSize,
 } from '@/lib/mediaSize';
 import { useSsrMediaSizes } from '@/lib/mediaSizeContext';
-import { DEFAULT_MEDIA_METHOD, mediaUrlFor, parseMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
+import {
+  DEFAULT_MEDIA_METHOD,
+  mediaUrlFor,
+  parseMediaMethod,
+  REMOTE_RELAY_METHOD,
+  type MediaMethod,
+} from '@/lib/mediaRoute';
 import { forcedMediaMethod, isMediaForced, subscribeRouteState } from '@/lib/route';
 
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
@@ -151,7 +157,10 @@ export function readMediaMethod(): MediaMethod {
   const value = raw === undefined ? methodFallback : parseMediaMethod(raw);
   methodFallback = value;
   // A build-time shutdown changes routing, not the saved preference. SSR applies the same parser.
-  mirrorCookie(COOKIE_KEYS.mediaMethod, raw === 'taiwan' ? raw : value === DEFAULT_MEDIA_METHOD ? null : value);
+  mirrorCookie(
+    COOKIE_KEYS.mediaMethod,
+    raw === REMOTE_RELAY_METHOD ? raw : value === DEFAULT_MEDIA_METHOD ? null : value,
+  );
   return value;
 }
 

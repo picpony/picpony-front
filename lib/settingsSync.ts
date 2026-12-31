@@ -720,6 +720,9 @@ const detailMobileStepButtonsSetting: SyncedSetting<boolean> = {
   equals: same,
 };
 
+// Existing cloud preferences and pending writes use this identifier.
+export const API_RELAY_SETTING = 'useHongKongRelay';
+
 /**
  * Every synced setting, including the mascot's device preferences and entrance motion
  * (which uses the entrance-motion store and cookie).
@@ -751,7 +754,7 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   storedChoice('defaultSearchSort', LS_KEYS.searchSort, 'created_at', (raw) =>
     typeof raw === 'string' && raw ? defaultSearchSort(raw) : undefined,
   ),
-  storedBoolean('useHongKongRelay', LS_KEYS.useHongKongRelay, true, { effects: ['lines'] }),
+  storedBoolean(API_RELAY_SETTING, LS_KEYS.useApiRelay, true, { effects: ['lines'] }),
   paletteSetting,
   paletteHuesSetting,
   festiveEffectsSetting,
@@ -793,7 +796,7 @@ export interface SyncedValues {
   detailMobileStepButtons: boolean;
   defaultHomeSort: string;
   defaultSearchSort: string;
-  useHongKongRelay: boolean;
+  [API_RELAY_SETTING]: boolean;
   palette: PaletteChoice;
   paletteHues: PaletteHues;
   festiveEffects: boolean;

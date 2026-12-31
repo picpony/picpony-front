@@ -11,7 +11,7 @@
  * would want their own fixture set.
  */
 
-import { TAIWAN_MEDIA_ORIGIN } from '../../lib/mediaRoute.ts';
+import { REMOTE_RELAY_ORIGIN } from '../../lib/mediaRoute.ts';
 import { opOf } from './rustRoutes.mjs';
 
 const ORIGIN = 'https://derpicdn.net/img/2024/1/1';
@@ -581,7 +581,7 @@ export function isDerpiMedia(url) {
     /(^|\.)derpicdn\.net$/.test(url.hostname) ||
     url.hostname === 'derpicdn.muyni.dpdns.org' ||
     url.pathname.startsWith('/api/media/img/') ||
-    (url.pathname.startsWith('/img/') && url.origin === TAIWAN_MEDIA_ORIGIN)
+    (url.pathname.startsWith('/img/') && url.origin === REMOTE_RELAY_ORIGIN)
   );
 }
 

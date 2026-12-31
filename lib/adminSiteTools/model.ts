@@ -6,7 +6,7 @@ import {
   type MediaTraffic,
   type MediaTrafficPatch,
 } from '@/lib/mediaControl';
-import { isMediaMethod, TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
+import { isMediaMethod, REMOTE_RELAY_ORIGIN, REMOTE_RELAY_METHOD } from '@/lib/mediaRoute';
 
 export type Row = Record<string, unknown>;
 export type Values = Record<string, string | boolean | string[]>;
@@ -1217,16 +1217,16 @@ export function storagePayload(values: Values): StorageConfigDraft {
 /** Form inputs use the same decimal GB as the monthly ledger, never binary GiB. */
 export const MEDIA_GB = 1_000_000_000;
 
-export type TrafficMethod = 'relay' | 'taiwan';
+export type TrafficMethod = 'relay' | typeof REMOTE_RELAY_METHOD;
 
-/** The editor is keyed to Hong Kong. Tie Taiwan's edits to its own month and version so a
+/** The local ledger keys the editor. Bind remote edits to their own month and version so a
  * refresh of that ledger never resets the other fields or rebases an old adjustment. */
 export function trafficFields(method: TrafficMethod, meter: MediaTraffic) {
   if (method === 'relay') return { adjust: 'adjust_traffic', limit: 'limit_gb', used: 'used_gb', token: true };
   return {
-    adjust: 'taiwan_adjust_traffic',
-    limit: 'taiwan_limit_gb',
-    used: 'taiwan_used_gb',
+    adjust: 'remote_adjust_traffic',
+    limit: 'remote_limit_gb',
+    used: 'remote_used_gb',
     token: `${meter.version}:${meter.untilMs}`,
   };
 }
@@ -1258,9 +1258,9 @@ export function mediaControlPatch(media: MediaControl, values: Values): MediaCon
     method: method === 'user' ? null : method,
     ...adjustment('relay', media),
   };
-  if (TAIWAN_MEDIA_ORIGIN && media.taiwan) {
-    const taiwan = adjustment('taiwan', media.taiwan);
-    if (taiwan.limitBytes !== undefined || taiwan.usage) patch.taiwan = taiwan;
+  if (REMOTE_RELAY_ORIGIN && media.taiwan) {
+    const remote = adjustment(REMOTE_RELAY_METHOD, media.taiwan);
+    if (remote.limitBytes !== undefined || remote.usage) patch.taiwan = remote;
   }
   if (Object.keys(errors).length) throw new FormProblem(errors);
   return patch;

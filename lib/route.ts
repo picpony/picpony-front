@@ -34,9 +34,9 @@ const API_LINE_LABELS: Record<ApiLine, string> = {
 // --- The user's own line preference -----------------------------------------
 
 /** Read straight from `localStorage` per call, like `getBrowsingSettings` does. */
-function readUseHongKongRelay(): boolean {
+function readApiRelayPreference(): boolean {
   try {
-    return localStorage.getItem(LS_KEYS.useHongKongRelay) !== 'false';
+    return localStorage.getItem(LS_KEYS.useApiRelay) !== 'false';
   } catch {
     return true;
   }
@@ -309,7 +309,7 @@ export function resolveApiLine(): ApiLine {
      `fetch` rejects outright, and a *forced* `picpony_api` would otherwise slip past it. */
   if (typeof window === 'undefined') return 'direct';
   if (policy.api !== 'auto') return policy.api;
-  return readUseHongKongRelay() ? 'picpony_api' : 'direct';
+  return readApiRelayPreference() ? 'picpony_api' : 'direct';
 }
 
 /** The active API line label `/settings` shows. */

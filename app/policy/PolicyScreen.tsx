@@ -10,7 +10,7 @@ import PageBack from '@/components/PageBack';
 import { useEscapeBack } from '@/lib/hooks';
 import { useBackOrParent } from '@/lib/backNavigation';
 import { MEDIA_METHOD_LABELS, MEDIA_METHODS } from '@/lib/mediaControl';
-import { TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
+import { REMOTE_RELAY_ORIGIN, REMOTE_RELAY_METHOD } from '@/lib/mediaRoute';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { cn } from '@/lib/utils';
 import SectionHeading from '@/components/SectionHeading';
@@ -380,7 +380,8 @@ function PrivacyPolicy() {
           <li>
             <strong>媒体加速：</strong>通过 {MEDIA_METHOD_LABELS.worker}（derpicdn.muyni.dpdns.org）或本站
             {MEDIA_METHOD_LABELS.relay}
-            {TAIWAN_MEDIA_ORIGIN && `、${MEDIA_METHOD_LABELS.taiwan}（${new URL(TAIWAN_MEDIA_ORIGIN).host}）`}
+            {REMOTE_RELAY_ORIGIN &&
+              `、${MEDIA_METHOD_LABELS[REMOTE_RELAY_METHOD]}（${new URL(REMOTE_RELAY_ORIGIN).host}）`}
             获取公开大图、高清视频和原图，不转发登录凭据。加速失败时直连 Derpibooru（derpicdn.net）。
             本站中转不缓存媒体，各线路按月分别统计上下行总流量。
           </li>

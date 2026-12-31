@@ -42,7 +42,7 @@ import {
   subscribeRouteState,
 } from '@/lib/route';
 import { useMediaAcceleration, useMediaMethod } from '@/lib/mediaSizeContext';
-import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
+import { API_RELAY_SETTING, changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import MediaSpeedTest from './MediaSpeedTest';
 import { SettingsDetails, SettingsPair } from './SettingsGroup';
 import { ROW_CLASS, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
@@ -133,7 +133,7 @@ export default function LinesSection() {
   }, []);
   const [refreshing, setRefreshing] = useState(false);
 
-  const relay = useSyncedSetting('useHongKongRelay');
+  const apiRelayEnabled = useSyncedSetting(API_RELAY_SETTING);
   const accelerated = useMediaAcceleration();
   const method = useMediaMethod();
   const canChoose = accelerated && !lines.pinned;
@@ -177,11 +177,11 @@ export default function LinesSection() {
             label="启用 PicPony API"
             description={
               lines.ready
-                ? `当前线路：${lines.api}。${relay ? '关闭后直连 Derpibooru' : '开启后通过 PicPony 获取图库数据'}`
+                ? `当前线路：${lines.api}。${apiRelayEnabled ? '关闭后直连 Derpibooru' : '开启后通过 PicPony 获取图库数据'}`
                 : '正在检测线路…'
             }
-            checked={relay}
-            onChange={(on) => changeSyncedSetting('useHongKongRelay', on)}
+            checked={apiRelayEnabled}
+            onChange={(on) => changeSyncedSetting(API_RELAY_SETTING, on)}
           />
         )}
         <div className={ROW_CLASS}>

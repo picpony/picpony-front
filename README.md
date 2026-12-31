@@ -68,8 +68,6 @@ bun run dev
 | `PICPONY_UPSTREAM_ORIGIN` | `https://api.picpony.top` | 后端地址，仅接受裸 HTTP(S) 源 |
 | `PICPONY_DERPI_ORIGIN` | `https://trixiebooru.org/api/v1/json` | Derpibooru 图源 API |
 | `NEXT_PUBLIC_BUILD_ID` | 构建时间戳 | Service Worker 构建标识，CI 可传提交哈希 |
-| `NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN` | `https://api.picponycdn.top:14705` | [台湾中转](docs/request-lines.md#deploy-the-taiwan-relay)的公开 HTTPS 源；构建时设为 `off` 可停用 |
-| `PICPONY_TAIWAN_MEDIA_TOKEN` | 未设置 | 台湾中转流量管理令牌，自动部署时通过同名 Actions Secret 安装；手动部署在网站服务端运行时配置，不得传给浏览器 |
 | `PICPONY_SERVER_MEMO_TTL_MS` | 未设置 | 覆盖服务端缓存时长；测试可设为 `0` |
 
 ## 验证
@@ -94,20 +92,6 @@ node server.js
 产物包含 `.next/static`、`public` 和 `sharp` 平台库，只能在构建时的平台运行。Linux 生产包需在 Linux 上构建。
 
 当前为单进程模型。多副本部署前须接入共享缓存和限流，见[部署约束](docs/architecture-guide.md#deployment)。
-
-### 正式上线与切流待办
-
-部署新版 `picpony-front` 到测试环境后：
-
-1. 移除临时覆盖 `/robots.txt` 的 Nginx 配置（`robots.conf`），改由内置 [app/robots.ts](app/robots.ts) 提供规则（已包含 `/_next/image` 及内部路径限制，并放行 `/s/` 与 `/api/v1/share-links/` 分享预览抓取）。
-2. 确认流量完全切换至 `/api/*` 后，收紧对应 WAF 路径放行规则，移除旧路径兼容别名（`/relay`、`/upload/submit`、`/search-api/*`）。
-3. 明确以图搜图（`/api/search/*` 转发至后端 `/search-api/*`）方案：若继续提供服务，在后端入口补齐上游代理；若已下线，则移除前端入口。
-
-正式站从旧版 PHP 切流至 Next.js 前及切流时：
-
-1. 将测试环境的 Nginx 代理模板（upstream keepalive、WebSocket/SSE 无缓冲、图片优化缓存与 `/sw.js` 禁缓存规则）迁移至生产站点，下线旧版 PHP 及遗留站点配置；切流前确认 `/nfc/` 与 `/.well-known/assetlinks.json` 是否仍需保留。
-2. 将测试环境的按站点 WAF 路由放行与频率限制策略同步至生产站点；旧版 PHP 彻底下线后，清理全局 WAF 白名单中的历史遗留项。
-3. 复核中继域名的 Nginx 代理与 WAF 配置（放行合法 `/relay` 请求、检查 TLS 与长连接配置），并清理不再使用的历史 WAF 站点项。
 
 ## 文档
 

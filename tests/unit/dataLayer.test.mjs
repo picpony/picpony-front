@@ -160,11 +160,11 @@ test('only a valid, active media pin survives a refresh, and an older refresh ca
   assert.deepEqual(requests, Array(6).fill('/api/v1/routing-policy'));
 });
 
-test('auto resolves between picpony_api and direct from useHongKongRelay, and retired api_accel degrades to auto', (t) => {
+test('auto resolves between picpony_api and direct from the API relay preference, and retired api_accel degrades to auto', (t) => {
   t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'auto' }));
-  env.values.set(LS_KEYS.useHongKongRelay, 'true');
+  env.values.set(LS_KEYS.useApiRelay, 'true');
   assert.equal(route.resolveApiLine(), 'picpony_api');
-  env.values.set(LS_KEYS.useHongKongRelay, 'false');
+  env.values.set(LS_KEYS.useApiRelay, 'false');
   assert.equal(route.resolveApiLine(), 'direct');
 
   /* A retired `api_accel` policy degrades cleanly to `auto` instead of pinning a dead host. */

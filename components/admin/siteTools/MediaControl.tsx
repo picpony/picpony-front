@@ -20,7 +20,7 @@ import {
 } from '@/lib/adminSiteTools/model';
 import { formatMonthDay } from '@/lib/format';
 import { MEDIA_METHOD_LABELS, type MediaControl, type MediaTraffic, type MediaTrafficPatch } from '@/lib/mediaControl';
-import { isMediaMethod, TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
+import { isMediaMethod, REMOTE_RELAY_ORIGIN, REMOTE_RELAY_METHOD } from '@/lib/mediaRoute';
 import { cn } from '@/lib/utils';
 import { AdminNote, FormGrid } from '../AdminForm';
 import type { EditorFields } from './common';
@@ -70,7 +70,7 @@ export function describeMedia(values: Values, media: MediaControl | null) {
     if (!limit && method === line) parts.push(`${label}暂停期间将直连 Derpibooru。`);
   }
   describeTraffic('relay', media, patch);
-  describeTraffic('taiwan', media.taiwan, patch.taiwan);
+  describeTraffic(REMOTE_RELAY_METHOD, media.taiwan, patch.taiwan);
   return parts.join('');
 }
 
@@ -95,7 +95,7 @@ export default function MediaFields({ media, ...editor }: EditorFields & { media
             <div
               className={cn(
                 'items-center gap-x-2 gap-y-1 text-body-m @sm/form:px-2',
-                TAIWAN_MEDIA_ORIGIN ? 'grid grid-cols-2 @lg/form:grid-cols-4' : 'flex flex-wrap @sm/form:gap-x-6',
+                REMOTE_RELAY_ORIGIN ? 'grid grid-cols-2 @lg/form:grid-cols-4' : 'flex flex-wrap @sm/form:gap-x-6',
               )}
             >
               {METHODS.map(([method, label]) => (
@@ -114,7 +114,7 @@ export default function MediaFields({ media, ...editor }: EditorFields & { media
         </Collapse>
       </section>
       <TrafficFields {...editor} method="relay" meter={media} />
-      {TAIWAN_MEDIA_ORIGIN && <TrafficFields {...editor} method="taiwan" meter={media.taiwan} />}
+      {REMOTE_RELAY_ORIGIN && <TrafficFields {...editor} method={REMOTE_RELAY_METHOD} meter={media.taiwan} />}
     </>
   );
 }

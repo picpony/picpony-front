@@ -5,14 +5,14 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 requireTypeStripping('mediaQuota.test');
-process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN = 'https://taiwan-media.invalid';
+process.env.NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN = 'https://media-relay.invalid';
 const { MAX_MEDIA_BYTES: max } = await import('@/lib/mediaControl');
 const {
   createMediaQuota,
   mediaMonthEnd,
   readForcedMediaMethod,
   MEDIA_MONTHLY_BYTES: cap,
-  TAIWAN_MONTHLY_BYTES,
+  REMOTE_RELAY_MONTHLY_BYTES,
 } = await import('@/lib/mediaQuota.server');
 
 function directory(t) {
@@ -129,7 +129,7 @@ test('migrating a full legacy ledger keeps the debit; a higher cap and method su
   }
 });
 
-test('v1 rollback keeps debits and can supersede a Taiwan pin without changing the old table', (t) => {
+test('v1 rollback keeps debits and can supersede a remote relay pin without changing the old table', (t) => {
   const d = directory(t);
   const untilMs = mediaMonthEnd(Date.now());
   const old = new DatabaseSync(join(d, 'media-usage.sqlite'));
@@ -178,7 +178,7 @@ test('v1 rollback keeps debits and can supersede a Taiwan pin without changing t
   }
 });
 
-test('an existing standalone v2 ledger keeps its Taiwan allowance, usage and version', (t) => {
+test('an existing standalone v2 ledger keeps its remote allowance, usage and version', (t) => {
   const d = directory(t);
   const db = new DatabaseSync(join(d, 'media-usage.sqlite'));
   const untilMs = mediaMonthEnd(Date.now());
@@ -187,7 +187,7 @@ test('an existing standalone v2 ledger keeps its Taiwan allowance, usage and ver
   );
   db.prepare('INSERT INTO media_usage VALUES(1, ?, 456, 300000000000, NULL, 4)').run(untilMs);
   db.close();
-  const q = createMediaQuota(d, Date.now, TAIWAN_MONTHLY_BYTES);
+  const q = createMediaQuota(d, Date.now, REMOTE_RELAY_MONTHLY_BYTES);
   try {
     assert.deepEqual(q.snapshot(), { untilMs, usedBytes: 456, limitBytes: 300e9, method: null, version: 4 });
     assert.equal(q.reserve(1), true);
@@ -196,22 +196,22 @@ test('an existing standalone v2 ledger keeps its Taiwan allowance, usage and ver
   }
 });
 
-test('the Taiwan monthly allowance is independent, survives restarts and resets only usage at Shanghai midnight', (t) => {
+test('the remote monthly allowance is independent, survives restarts and resets only usage at Shanghai midnight', (t) => {
   const d = directory(t);
   let now = Date.parse('2027-02-01T00:00:00+08:00') - 1;
-  const taiwan = createMediaQuota(d, () => now, TAIWAN_MONTHLY_BYTES);
-  const hk = createMediaQuota(directory(t), () => now);
+  const remote = createMediaQuota(d, () => now, REMOTE_RELAY_MONTHLY_BYTES);
+  const local = createMediaQuota(directory(t), () => now);
   try {
-    assert.equal(taiwan.snapshot().limitBytes, 300e9);
-    assert.equal(taiwan.reserve(300e9), true);
-    assert.equal(taiwan.reserve(1), false);
-    assert.equal(hk.snapshot().limitBytes, 100e9);
-    assert.equal(hk.snapshot().usedBytes, 0);
+    assert.equal(remote.snapshot().limitBytes, 300e9);
+    assert.equal(remote.reserve(300e9), true);
+    assert.equal(remote.reserve(1), false);
+    assert.equal(local.snapshot().limitBytes, 100e9);
+    assert.equal(local.snapshot().usedBytes, 0);
   } finally {
-    taiwan.close();
-    hk.close();
+    remote.close();
+    local.close();
   }
-  const reopened = createMediaQuota(d, () => now, TAIWAN_MONTHLY_BYTES);
+  const reopened = createMediaQuota(d, () => now, REMOTE_RELAY_MONTHLY_BYTES);
   try {
     assert.equal(reopened.reserve(1), false);
     now++;

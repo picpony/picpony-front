@@ -48,7 +48,7 @@ export const LS_KEYS = {
   banDiscomfort: 'trixie_ban_discomfort',
   onlyPony: 'trixie_only_pony',
   /* The API line preference — `lib/route.ts` owns resolution. */
-  useHongKongRelay: 'picpony_hk_relay',
+  useApiRelay: 'picpony_hk_relay',
   homeSort: 'picpony_default_home_sort',
   searchSort: 'picpony_default_search_sort',
   /** /search's recent queries, newest first. */
