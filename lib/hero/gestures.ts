@@ -38,8 +38,8 @@ export type HeroDismissGestureOptions = {
   onCancel: (release: HeroPullRelease) => void | Promise<void>;
   onCommit: (release: HeroPullRelease) => void | Promise<void>;
   /**
-   * A finger landed where a pull could start (`true`), or that candidate ended without one
-   * (`false`). Lets the surface promote its layers before the slop is crossed.
+   * On engines with directional pan, pre-promote pull layers on contact (`true`) and
+   * release them if the candidate ends without a drag (`false`).
    */
   onCandidate?: (ready: boolean) => void;
   /**
@@ -398,11 +398,12 @@ export function bindHeroDismissGesture({
     tracker.add(event.timeStamp, 0, 0);
     armPointerWatchdog();
     attachCandidateListeners();
-    // Prime pull layers on eligible `pointerdown` (after geometry reads above) so fast or synthetic
-    // pulls crossing `TOUCH_AXIS_LOCK_PX` on the first `pointermove` drive already-promoted layers
-    // (see docs/hero.md#input). Cleared immediately on tap, scroll, or pre-drag cancel.
-    candidatePrimed = true;
-    onCandidate?.(true);
+    // Changing a scroll ancestor’s compositing layer under a finger can cancel the native
+    // pan on iOS (WebKit 334054). The fallback promotes only on a real pull via onPull.
+    if (supportsPanDown) {
+      candidatePrimed = true;
+      onCandidate?.(true);
+    }
   }
 
   function handlePointerMove(event: PointerEvent) {
@@ -414,7 +415,7 @@ export function bindHeroDismissGesture({
     if (!dragging) {
       if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < TOUCH_AXIS_LOCK_PX) {
         // Hold the axis open until the direction is unambiguous.
-        if (deltaY > 0 && Math.abs(deltaY) >= Math.abs(deltaX) && event.cancelable) {
+        if (supportsPanDown && deltaY > 0 && deltaY >= Math.abs(deltaX) && event.cancelable) {
           event.preventDefault();
         }
         return;
@@ -641,23 +642,20 @@ export function bindHeroDismissGesture({
     }
     if (touchTrackingId === null) return;
     const touch = findTouchById(event.touches, touchTrackingId);
-    if (!touch || scroller.scrollTop > 0.5 || !canStart()) {
+    if (!touch) {
       touchTrackingId = null;
       return;
     }
     const deltaX = touch.clientX - touchStartX;
     const deltaY = touch.clientY - touchStartY;
-    if (deltaY < 0) {
+    // Cancelling even the first pixel of drift can suppress native scrolling for the
+    // whole touch. Use the same axis lock as pointermove, whichever event arrives first.
+    if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < TOUCH_AXIS_LOCK_PX) return;
+    if (!dragStillValid(deltaX, deltaY)) {
       touchTrackingId = null;
       return;
     }
-    if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= TOUCH_AXIS_LOCK_PX && Math.abs(deltaX) >= deltaY) {
-      touchTrackingId = null;
-      return;
-    }
-    if (deltaY > 0 && deltaY >= Math.abs(deltaX) && event.cancelable) {
-      event.preventDefault();
-    }
+    if (event.cancelable) event.preventDefault();
   };
 
   const handleTouchEnd = (event: TouchEvent) => {

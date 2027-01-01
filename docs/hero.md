@@ -30,7 +30,9 @@ The Stage subscribes only to the Hero runtime. `AppLayout` observes route commit
 - During opening/landing/handoff, ignore requests for another image. Reopening the same image during a return turns the current flight forward; another image uses the existing retirement path.
 - Keep click protection for each registered route, across opening, reversal and handoff. A press that starts during flight cannot activate detail content when released after landing; match its pointer within `HERO_PRESS_TAIL_MS`. A fresh settled press and keyboard activation remain available.
 - Guard only the detail scroller. The floating Back control must work during every reopening turn.
-- Prime pull layers via `HeroPullSurface.prime` on eligible touch `pointerdown` (at top of scroll, after geometry reads); release on non-drag exits, or via `HeroPullSurface.reset()` once dragging starts. Switch `data-image-hero-dismiss-gesture` to `'dismissing'` only after `onCommit` runs.
+- With directional `touch-action: pan-down`, prime pull layers via `HeroPullSurface.prime` on eligible touch `pointerdown` after geometry reads. Release on non-drag exits, or via `HeroPullSurface.reset()` once dragging starts.
+- Without directional pan, keep scroll ancestors stable until a downward pull reaches `TOUCH_AXIS_LOCK_PX` at the top. Do not cancel small movements or promote pull layers on contact: [WebKit can lose a native pan when an ancestor becomes composited](https://bugs.webkit.org/show_bug.cgi?id=334054).
+- Switch `data-image-hero-dismiss-gesture` to `'dismissing'` only after `onCommit` runs.
 
 Opening and closing share the native input lease in `returnInput.ts`. A wheel's active flag clears after 160 ms, while its stream identity remains valid through the 320 ms quiet window. Promotion during that gap must retain the stream. DOM hit testing alone does not prove that the compositor changed scroll owners.
 
@@ -160,6 +162,7 @@ Hero browser fixtures block Service Workers before interception, so cached navig
 Useful scenarios:
 
 - Native wheel/touch at return boundaries and delayed-data close.
+- `bun run test:compat --engine=webkit` checks the settled search → detail scroll range, stable scroll parent on first contact and pull direction. On an iPhone, also swipe up after loading and during opening, then pull down at the top to close.
 - `shield-wheel` and `shield-touch` hold the first-frame shield long enough for the first native input to hit it, then continue the same gesture after removal. `shield-tap` verifies one replay and cleanup through reopening. A continuous wheel test uses a single CDP scroll gesture so a fresh stream cannot hide a bad initial latch.
 - `continued-wheel`, `continued-opening-wheel` and `continued-touch` start one native stream before requesting Back, then assert movement after both animation completion and removal of the original scroller. `continued-wheel-reopen` verifies that a new Hero stops the old gallery relay.
 - `opening-native-wheel` keeps one browser-generated wheel stream moving through opening handoff, checking full travel without a rebound and a fresh reopen at zero. `opening-native-wheel-close` also closes after handoff while the same stream continues, checking movement after both original surfaces leave.
