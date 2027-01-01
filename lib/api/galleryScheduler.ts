@@ -234,7 +234,15 @@ export function restricted(
     delay = 0,
     rev = schedule?.revision,
     owned = false,
-  }: { attempts?: Attempt[]; op?: Operation; delay?: number; rev?: number; owned?: boolean } = {},
+    disableCooldown = false,
+  }: {
+    attempts?: Attempt[];
+    op?: Operation;
+    delay?: number;
+    rev?: number;
+    owned?: boolean;
+    disableCooldown?: boolean;
+  } = {},
 ) {
   const outcome = owned ? relayOutcome(res) : null;
   const status =
@@ -251,8 +259,10 @@ export function restricted(
   const now = Date.now();
   const wait = retrySeconds(now, retry);
   if (outcome === 'relay_busy' || outcome === 'relay_timeout') {
+    const seconds = disableCooldown ? wait : Math.max(wait, relayDefaults[outcome], delay);
+    if (!seconds) return false;
     relayWaiting();
-    relayUntil = Math.max(relayUntil, now + 1000 * Math.max(wait, relayDefaults[outcome], delay));
+    relayUntil = Math.max(relayUntil, now + 1000 * seconds);
     save(LS_KEYS.relayWait, relayUntil);
     return false;
   }
@@ -439,6 +449,7 @@ async function run(url: string, init: RequestInit, op: Operation, plan: NonNulla
             delay,
             rev,
             owned: node.kind === 'relay',
+            disableCooldown: node.disable_cooldown,
           });
           void res.body?.cancel().catch(() => {});
           retry = !reported && [502, 503, 504].includes(res.status);

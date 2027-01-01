@@ -22,8 +22,11 @@ export type RouteNode = {
   url: string;
   group: number;
   enabled: boolean;
+  disable_cooldown?: boolean;
   weight: number;
   ops: Operation[];
+  key_pass?: boolean;
+  key_target?: string;
   timeout: number;
   rules: Rules;
 };
@@ -215,6 +218,8 @@ export function settle(
     if (started < h.until) continue;
     const trial = !!h.until;
     h.lease = 0;
+    // Mandatory waits are enforced separately by the transport, including across revisions.
+    if (n.disable_cooldown && result !== 'ok') continue;
     if (result === 'ok') {
       h.failed = 0;
       if (trial && ++h.good >= 2) {

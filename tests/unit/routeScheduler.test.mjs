@@ -19,7 +19,45 @@ const {
   retryAt,
   untilTime,
 } = await import('@/lib/routePlan');
-const { describe, checkPlan } = await import('@/lib/routeDashboard');
+const { describe, checkPlan, configureKeys, keyTargets, hasKeyRoutes, editNode } = await import('@/lib/routeDashboard');
+
+test('editing a receiver origin revokes forwarding even if the replacement is trusted', () => {
+  const p = initialPlan();
+  const old = 'https://a.example.org',
+    url = 'https://b.example.org';
+  const origins = ['relay', old, url];
+  p.nodes = configureKeys(p, true, origins);
+  p.nodes.push({ ...newNode('other', 'custom', '接收', 1, old), key_pass: true });
+  const changed = editNode(p, 'other', { url });
+  assert.equal(changed.nodes[2].key_pass, false);
+  assert.equal(p.nodes[2].key_pass, true);
+  assert.match(checkPlan(changed, origins), /接收线路/);
+  assert.equal(checkPlan(editNode(changed, 'other', { key_target: 'relay' }), origins), '');
+  assert.deepEqual(keyTargets(p, p.nodes[1], ['relay']), [p.nodes[0]]);
+});
+
+test('account reads require a trusted, enabled one-hop receiver without changing public routing', () => {
+  const p = initialPlan();
+  const before = structuredClone(p);
+  const origins = ['relay'];
+  p.nodes = configureKeys(p, true, origins);
+  assert.equal(hasKeyRoutes(p), true);
+  assert.equal(checkPlan(p, origins), '');
+  const [relay, direct] = p.nodes;
+  assert.equal(direct.key_target, relay.id);
+  assert.deepEqual(keyTargets(p, direct), [relay]);
+  relay.enabled = false;
+  assert.match(checkPlan(p, origins), /接收线路/);
+  relay.enabled = true;
+  direct.key_target = direct.id;
+  assert.match(checkPlan(p, origins), /接收线路/);
+  direct.key_pass = true;
+  delete direct.key_target;
+  assert.match(checkPlan(p, origins), /可信中转/);
+  assert.equal(checkPlan(p, ['relay', 'direct']), '');
+  p.nodes = configureKeys(p, false, origins);
+  assert.deepEqual(p, before);
+});
 const { proxyFetch } = await import('@/lib/api/client');
 const { acceptSchedule, galleryBlock, lastGalleryChoice, restricted } = await import('@/lib/api/galleryScheduler');
 const { relayRestriction, beforeGallery, relayFailure } = await import('@/lib/galleryGate.server');
@@ -634,6 +672,50 @@ test('Owned relay: the real Next hop normalizes 503 and never forwards upstream 
   assert.equal(res.headers.get('x-picpony-relay'), 'ORIGIN_COOLDOWN');
   assert.equal(res.headers.get('x-picpony-gallery-stop'), 'existing');
 });
+test('disabling fault cooldown is local to a node and does not erase saved rules', () => {
+  const p = plan();
+  const [a, b] = p.nodes;
+  a.disable_cooldown = true;
+  a.rules['502'] = 90;
+  for (const result of ['502', '503', '504', 'invalid', 'network', 'timeout']) {
+    const pool = emptyPool();
+    for (const n of [a, b]) for (const now of [10000, 11000]) settle(p, pool, n, 'search', result, now);
+    assert.equal(choose(p, pool, 'search', new Set(), 12000), a);
+    assert.notEqual(choose(p, pool, 'search', new Set([a.id]), 12000), b);
+  }
+  a.disable_cooldown = false;
+  const pool = emptyPool();
+  settle(p, pool, a, 'search', '502', 10000);
+  assert.notEqual(choose(p, pool, 'search', new Set(), 99999), a);
+  assert.equal(choose(p, pool, 'search', new Set(), 100001), a);
+});
+
+test('no cooldown: fail over once, then retry primary on the next read, respecting relay waits', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 44000000 });
+  for (const wait of [0, 4]) {
+    const p = initialPlan();
+    p.mode = 'primary';
+    p.nodes[0].disable_cooldown = true;
+    p.nodes[0].rules.relay_busy = 120;
+    const seen = [];
+    setup(async (u) => {
+      seen.push(u.startsWith('/api/relay') ? 'relay' : 'direct');
+      if (seen.length === 1)
+        return new Response(null, {
+          status: 503,
+          headers: { 'x-picpony-relay': 'RELAY_BUSY', ...(wait ? { 'retry-after': String(wait) } : {}) },
+        });
+      return Response.json({ images: [] });
+    }, p);
+    await proxyFetch(url);
+    await proxyFetch(url + '&page=2');
+    assert.deepEqual(seen, ['relay', 'direct', wait ? 'direct' : 'relay']);
+    t.mock.timers.tick(4001);
+    await proxyFetch(url + '&page=3');
+    assert.equal(seen.at(-1), 'relay');
+  }
+});
+
 test('Owned relay: busy and timeout release a public read to a healthy standby, not a global stop', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 45000000 });
   for (const [status, code, rule] of [
