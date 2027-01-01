@@ -475,6 +475,40 @@ def run_desktop_interactions(page, base, *, expect_legacy_tracks=False):
         page.wait_for_function('!document.documentElement.hasAttribute("data-theme-vt")')
 
 
+def check_detail_scroll_start(page, base):
+    """WebKit can drop a native pan if a scroll ancestor is promoted under the finger."""
+    page.goto(base + '/search?q=pony', wait_until='networkidle')
+    page.locator('.image-card [data-image-hero-role=thumbnail]').first.tap()
+    expect(page.locator('html')).to_have_attribute('data-image-hero-state', 'detail-idle')
+    viewport = page.locator('[data-image-hero-close-ready] .image-detail-overlay-scroll[data-overlayscrollbars-viewport]')
+    expect(viewport.locator('[data-image-detail-final-ready=true]')).to_be_visible()
+    result = viewport.evaluate("""async viewport => {
+      const slot = viewport.closest('.os-detail-slot');
+      const media = viewport.querySelector('[data-image-detail-media]').getBoundingClientRect();
+      const x = media.left + media.width / 2, y = media.top + media.height / 2;
+      const target = document.elementFromPoint(x, y);
+      const send = (type, dy) => target.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true,
+        pointerType: 'touch', pointerId: 77, isPrimary: true, clientX: x, clientY: y + dy}));
+      const before = getComputedStyle(slot).willChange;
+      send('pointerdown', 0);
+      await new Promise(requestAnimationFrame);
+      const pressed = getComputedStyle(slot).willChange;
+      const drift = send('pointermove', 1);
+      const upward = send('pointermove', -30);
+      send('pointercancel', -30);
+      send('pointerdown', 0);
+      const pullClaimed = !send('pointermove', 25);
+      send('pointercancel', 25);
+      return {before, pressed, drift, upward, pullClaimed, directional: CSS.supports('touch-action', 'pan-down'),
+        atTop: viewport.scrollTop === 0, range: viewport.scrollHeight - viewport.clientHeight,
+        hit: viewport.contains(target)};
+    }""")
+    assert result['hit'] and result['atTop'] and result['range'] > 0, result
+    assert result['upward'] and result['pullClaimed'], result
+    if not result['directional']:
+        assert result['drift'] and result['pressed'] == result['before'], result
+
+
 def run_surface_checks(page, base):
     """Exercise /about (WebGL + Lottie), Markdown rendering, and /pic/1000 Lightbox without mutations."""
     page.goto(base + '/about', wait_until='networkidle')
@@ -639,6 +673,8 @@ def main():
                             base,
                             expect_legacy_tracks=profile in ('emulated-chrome109', 'emulated-safari164'),
                         )
+                    elif palette == 'default':
+                        check_detail_scroll_start(page, base)
 
                     if width > 500 and palette == 'default':
                         run_surface_checks(page, base)

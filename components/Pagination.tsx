@@ -19,7 +19,7 @@ import Input from './Input';
 import SwapContent from './SwapContent';
 import { useTooltip } from './Tooltip';
 import { MdClose } from '@/components/icons/shell';
-import { scrollAppToTop, scrollAppToElement } from '@/lib/scrollTo';
+import { scrollAppToTop, scrollAppToElement, type ScrollHold } from '@/lib/scrollTo';
 import { clamp, cn } from '@/lib/utils';
 import { ICON } from '@/lib/icons';
 
@@ -36,6 +36,8 @@ interface PaginationProps {
   siblings?: number;
   /** Opt out of the automatic scroll reset (e.g. an inline widget mid-page). */
   scrollToTop?: boolean;
+  /** Keep the outgoing rows in place while scrolling to this list’s anchor. */
+  holdDuringScroll?: ScrollHold;
   /**
    * Warm a page's data before it is asked for.
    *
@@ -149,6 +151,7 @@ export default function Pagination({
   disabled,
   siblings = 2,
   scrollToTop = true,
+  holdDuringScroll,
   onPrefetchPage,
   className = '',
 }: PaginationProps) {
@@ -236,16 +239,8 @@ export default function Pagination({
        scroll container, an anchorless pager does nothing rather than moving a
        surface the user is not looking at. */
     const scroller = rootRef.current?.closest<HTMLElement>('[data-app-scroll-container]') ?? undefined;
-    /* The distance law, `scrollAppToElement`'s default — no duration override.
-       The law scales the length with the square root of the travel, so the *rate*
-       is non-linear in the distance: a short hop is brisk, a long one takes its
-       time. A fixed length makes the speed rise with however far you happen to be
-       scrolled — a whip-pan from the bottom of a long gallery, a crawl from near
-       the top. When the glide looked wrong, the fault was blank cards underneath
-       it, not the duration; with the placeholder fixed, the honest glide passes
-       over skeletons in the row's own geometry. */
     const anchor = rootRef.current?.closest('[data-pagination-anchor]');
-    if (anchor) scrollAppToElement(anchor, { scroller });
+    if (anchor) scrollAppToElement(anchor, { scroller, hold: holdDuringScroll });
     else if (!scroller) scrollAppToTop();
   };
 
@@ -448,7 +443,9 @@ export default function Pagination({
            same guard as `Skeleton`'s radius: `cn` is a plain join, so both would
            be emitted and the stylesheet's order — not the caller — would pick. */
         !HAS_TOP_MARGIN.test(className) && 'mt-region',
-        '@container/pagination',
+        // Both modes occupy one control row. Changing the current glyph or swapping
+        // the field must not relayout the gallery above it on the first scroll frame.
+        '@container/pagination h-10 touch-size shrink-0 [contain:size_layout]',
         className,
       )}
     >

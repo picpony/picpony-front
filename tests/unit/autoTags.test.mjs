@@ -8,6 +8,7 @@ import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoad
 requireTypeStripping('autoTags.test');
 const env = installBrowserEnv({ raf: 'queue', rafGlobals: true });
 const upload = await import('@/lib/api/upload.ts');
+const tagInput = await import('@/lib/tagInput.ts');
 const errors = await import('@/lib/api/errors.ts');
 const hooks = await import('@/lib/hooks.ts');
 const { clearAllResources, SKIP } = await import('@/lib/resource.ts');
@@ -82,6 +83,7 @@ function fixture(available = true) {
       react: { useSyncExternalStore: (_subscribe, get) => get() },
       '@/lib/hooks': hooks,
       '@/lib/api/upload': upload,
+      '@/lib/tagInput': tagInput,
       '@/lib/api/errors': errors,
       '@/lib/upload/queries': { autoTagStatus },
     },
@@ -297,6 +299,20 @@ test('navigation retains one pending action; merging honours additions, removals
   await f.start();
   assert.equal(f.requests.length, 1);
   detach();
+});
+
+test('automatic artist credits respect manual additions, removals and undo', async () => {
+  const f = fixture();
+  f.edit({ file: image(), tags: ['artist:old', 'sunprint'] });
+  const work = f.start();
+  f.store.updateDraft(token, { tags: ['artist:dawn'] }, 'artist:sunprint');
+  f.requests[0].resolve(
+    answer(['Artist: Old', 'artist:dawn', 'artist：Dusk', 'artist:dusk', 'artist:', ' Artist:Sunprint ']),
+  );
+  await work;
+  assert.deepEqual(plain(f.draft().tags), ['artist:dawn', 'artist:dusk']);
+  f.store.undoAutoTags(token, f.draft().file);
+  assert.deepEqual(plain(f.draft().tags), ['artist:dawn']);
 });
 
 test('a rating fills only an empty choice; swapping files drops only automatic additions', async () => {

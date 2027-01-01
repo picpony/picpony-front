@@ -18,6 +18,7 @@ import {
 import { derpiCredential, type DerpiCredential } from '@/lib/derpiCredential';
 import { readToken, readUserInfo } from '@/lib/hooks';
 import { sessionUser, tasks } from '@/lib/resources';
+import { artistTag, isArtistTag } from '@/lib/tagInput';
 import { autoTagStatus } from '@/lib/upload/queries';
 
 /**
@@ -38,7 +39,13 @@ export type AutoTagState =
   | { phase: 'failed'; message: string; retryable: boolean; manualTags: ReadonlySet<string> }
   | { phase: 'empty' | 'unchanged' | 'undone'; firstFrameOnly: boolean }
   /** Only the additions still owned by the model may be undone or dropped on file change. */
-  | { phase: 'applied'; tags: string[]; rating: RatingTag | null; firstFrameOnly: boolean };
+  | {
+      phase: 'applied';
+      tags: string[];
+      rating: RatingTag | null;
+      firstFrameOnly: boolean;
+      manualTags: ReadonlySet<string>;
+    };
 
 export interface UploadDraft {
   file: File | null;
@@ -144,6 +151,11 @@ function syncUnloadGuard() {
 
 const SERVER_SNAPSHOT: State = { owner: null, draft: EMPTY_DRAFT, job: null };
 
+/** Event-time snapshot: both tag fields can commit before React renders the next draft. */
+export function readUploadDraft(owner: string | null): UploadDraft {
+  return owned(owner) ? state.draft : EMPTY_DRAFT;
+}
+
 /** The current session's draft and job. */
 export function useUpload(owner: string | null): { draft: UploadDraft; job: UploadJob | null } {
   const snapshot = useSyncExternalStore(
@@ -173,7 +185,7 @@ function withoutAutoTags(draft: UploadDraft): UploadDraft {
 }
 
 /** Change the draft. A different session's leftovers are dropped first. */
-export function updateDraft(owner: string, patch: Partial<Omit<UploadDraft, 'autoTags'>>) {
+export function updateDraft(owner: string, patch: Partial<Omit<UploadDraft, 'autoTags'>>, removedTag?: string) {
   if (readToken() !== owner) return;
   if (!owned(owner)) discardAttempt();
   const base = owned(owner) ? state : { owner, draft: EMPTY_DRAFT, job: null };
@@ -182,8 +194,11 @@ export function updateDraft(owner: string, patch: Partial<Omit<UploadDraft, 'aut
   const draft = { ...(changingFile ? withoutAutoTags(base.draft) : base.draft), ...patch };
   const result = draft.autoTags;
   /* A later answer, including a manual retry, must not resurrect a removed chip. */
-  if (result && 'manualTags' in result && patch.tags) {
-    draft.autoTags = { ...result, manualTags: new Set([...result.manualTags, ...patch.tags]) };
+  if (result && result.phase !== 'applied' && 'manualTags' in result && patch.tags) {
+    const manualTags = new Set([...result.manualTags, ...patch.tags]);
+    // A bare dictionary key can already be displayed and removed as artist:name.
+    if (removedTag) manualTags.add(removedTag);
+    draft.autoTags = { ...result, manualTags };
   }
   if (result?.phase === 'applied' && (patch.tags || patch.rating !== undefined)) {
     const tags = result.tags.filter((tag) => draft.tags.includes(tag));
@@ -245,7 +260,7 @@ export async function startAutoTags(owner: string, file: File) {
 
   /* Merge against the latest edits, never the snapshot from when the button was pressed. */
   const { firstFrameOnly } = answer;
-  const incoming = [...new Set(answer.tags)];
+  const incoming = [...new Set(answer.tags.map((tag) => (isArtistTag(tag) ? artistTag(tag) : tag)).filter(Boolean))];
   const ratings = incoming.filter(isUploadRating);
   const rating = !draft.rating && ratings.length === 1 ? ratings[0] : null;
   const tags = incoming.filter((tag) => !isUploadRating(tag) && !edited.has(tag));
@@ -261,7 +276,7 @@ export async function startAutoTags(owner: string, file: File) {
       ...draft,
       rating: rating ?? draft.rating,
       tags: [...draft.tags, ...tags],
-      autoTags: { phase: 'applied', tags, rating, firstFrameOnly },
+      autoTags: { phase: 'applied', tags, rating, firstFrameOnly, manualTags: edited },
     },
   });
 }

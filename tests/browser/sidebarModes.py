@@ -12,6 +12,7 @@ from fixtures import ADMIN_USER, FixtureProxy, create_context
 from runtime import launch_browser, output_dir, parse_runner_args
 
 CONTROL = 'button[aria-controls="app-sidebar"]'
+EXPANDED_ACCENTS = [True] * 5  # Two divider seals with their cutouts, plus the current row's pin.
 POSE = """() => {
   const side = document.querySelector('#app-sidebar'), box = side.getBoundingClientRect();
   const host = document.querySelector('[data-image-detail-host]').getBoundingClientRect();
@@ -30,6 +31,18 @@ POSE = """() => {
   const label = side.querySelector('.sidebar-row .sidebar-label');
   const search = side.querySelector('.sidebar-row[href="/search"]');
   const upload = side.querySelector('.sidebar-row[href="/upload"]');
+  const festiveAccents = [];
+  if (['christmas', 'newyear'].includes(document.documentElement.dataset.palette)) {
+    const showsPseudo = (el, pseudo) => {
+      const style = getComputedStyle(el, pseudo);
+      return style.content !== 'none' && style.display !== 'none';
+    };
+    for (const divider of side.querySelectorAll('.sidebar-divider')) {
+      festiveAccents.push(showsPseudo(divider, '::before'), showsPseudo(divider, '::after'));
+    }
+    const current = side.querySelector('.sidebar-row[aria-current]');
+    if (current) festiveAccents.push(showsPseudo(current, '::after'));
+  }
   return {width: box.width, right: box.right, page: host.left,
     contentWidth: page.getBoundingClientRect().width, heldWidth: page.style.minWidth,
     layoutWidth: visual.getBoundingClientRect().width,
@@ -43,7 +56,7 @@ POSE = """() => {
       width: score.width, height: score.height,
       insetLeft: score.left - card.left, insetBottom: card.bottom - score.bottom,
     } : null,
-    mode: side.dataset.sidebarMode, inert: side.inert,
+    mode: side.dataset.sidebarMode, inert: side.inert, festiveAccents,
     seamRadii: upload ? [parseFloat(getComputedStyle(search).borderBottomLeftRadius),
                          parseFloat(getComputedStyle(upload).borderTopLeftRadius)] : [],
     label: Number(getComputedStyle(label).opacity)};
@@ -56,6 +69,10 @@ SETTLED = """() => !document.getAnimations().some(a => {
 
 
 def make_interceptor(proxy, *, me_override=None, feed_requests=None):
+    # Keep writes for reloads within this context, not for the next user scenario.
+    if me_override is not None:
+        me_override = me_override.copy()
+
     def intercepted(route):
         parsed = urllib.parse.urlparse(route.request.url)
         if feed_requests is not None and '/search/images' in route.request.url:
@@ -70,11 +87,13 @@ def make_interceptor(proxy, *, me_override=None, feed_requests=None):
             route.fulfill(content_type='application/json', body=json.dumps({'user': me_override}))
             return
         if me_override is not None and parsed.path == '/api/v1/me/preferences' and route.request.method == 'PUT':
-            body = json.loads(route.request.post_data or '{}')
-            route.fulfill(
-                content_type='application/json',
-                body=json.dumps({'settings': body.get('settings', {}), 'revision': 2}),
-            )
+            me_override['settings'] = route.request.post_data_json['settings']
+            me_override['settings_revision'] += 1
+            route.fulfill(json={
+                'settings': me_override['settings'],
+                'revision': me_override['settings_revision'],
+                'adjustments': [],
+            })
             return
         proxy(route)
 
@@ -138,6 +157,7 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
     proxy = FixtureProxy(base, fixtures_url)
     adult_user = {
         **ADMIN_USER,
+        'csrfToken': 'fixture-csrf',
         'birthday': '1998-05-10',
         'created_at': '2024-01-01T00:00:00Z',
         'profile_revision': 1,
@@ -209,14 +229,19 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
         ), st['stopMeta']
 
         # Switch to 论坛: collapses inertly and restores exact 2dp seam between 首页 and 论坛.
-        page.locator('#app-sidebar a[href="/?tab=forum"]').click()
+        # The tab commits after the first frame; SETTLED alone can pass before the collapse starts.
+        forum = page.locator('#app-sidebar a[href="/?tab=forum"]')
+        forum.click()
+        expect(forum).to_have_attribute('aria-current', 'page')
         page.wait_for_function(SETTLED)
         st_forum = page.evaluate(FILTER_STATE)
         assert st_forum['open'] == 'false' and st_forum['inert'] and st_forum['height'] == 0, st_forum
         assert abs(st_forum['gapHomeToForum'] - 2) <= 1, st_forum
 
         # Switch back to 首页: re-expands smoothly.
-        page.locator('#app-sidebar a[href="/"]').click()
+        home = page.locator('#app-sidebar a[href="/"]')
+        home.click()
+        expect(home).to_have_attribute('aria-current', 'page')
         page.wait_for_function(SETTLED)
         st_back = page.evaluate(FILTER_STATE)
         assert st_back['open'] == 'true' and not st_back['inert'] and st_back['height'] > 60, st_back
@@ -271,6 +296,31 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
         page.wait_for_function(SETTLED)
         st_settings = page.evaluate(FILTER_STATE)
         assert st_settings['open'] == 'false' and st_settings['inert'] and st_settings['height'] == 0, st_settings
+
+        # Hide the shortcut by keyboard. The settings selector still works, including across reloads.
+        toggle = page.get_by_role('switch', name='显示侧边栏分级滑块', exact=True)
+        expect(toggle).to_be_checked()
+        toggle.press('Space')
+        expect(toggle).not_to_be_checked()
+        expect(slider).to_have_count(0)
+        page.get_by_role('combobox', name='内容分级', exact=True).click()
+        with page.expect_response(lambda res: res.url.endswith('/me/preferences') and
+                                  res.request.post_data_json['settings'].get('contentFilter') == 'spoilers') as saved:
+            page.get_by_role('option', name='中等限制（Spoilers）', exact=True).click()
+        assert saved.value.request.post_data_json['settings']['showSidebarContentFilter'] is False
+
+        page.goto(base, wait_until='networkidle')
+        hidden = page.evaluate(FILTER_STATE)
+        assert not hidden['mounted'] and hidden['stored'] == 'spoilers', hidden
+        assert abs(hidden['gapHomeToForum'] - 2) <= 1, hidden
+
+        page.locator('#app-sidebar a[href="/settings"]').click()
+        expect(toggle).not_to_be_checked()
+        page.get_by_text('显示侧边栏分级滑块', exact=True).click()
+        expect(toggle).to_be_checked()
+        page.locator('#app-sidebar a[href="/"]').click()
+        expect(slider).to_be_visible()
+        expect(slider).to_have_attribute('aria-valuetext', '中等限制')
     finally:
         context.close()
 
@@ -431,6 +481,10 @@ def cycle(page, target, animated=True):
     page.locator(CONTROL).click()
     after = assert_mode(page, target)
     frames = page.evaluate('() => { window.sidebarCapture = false; return window.sidebarFrames; }')
+    if target == 'hidden':
+        # The icon rail is still on screen while sliding out. Its decorations must stay hidden.
+        for frame in [before, *frames, after]:
+            assert not any(frame['festiveAccents']), frame
     assert all(abs(f['page'] - f['right'] - 12) < 1 for f in frames), frames
     direction = 1 if after['page'] > before['page'] else -1
     positions = [f['page'] for f in frames]
@@ -560,11 +614,11 @@ def main():
 
     with sync_playwright() as playwright:
         with launch_browser(playwright) as browser:
-            for tier, speed in (
-                ('standard', 'default'),
-                ('standard', 'slow'),
-                ('reduced', 'default'),
-                ('off', 'default'),
+            for tier, speed, palette in (
+                ('standard', 'default', 'newyear'),
+                ('standard', 'slow', 'christmas'),
+                ('reduced', 'default', 'newyear'),
+                ('off', 'default', 'christmas'),
             ):
                 context = context_for(browser, base, handler, tier, speed)
                 try:
@@ -593,9 +647,11 @@ def main():
                     ), 'Unread badge is clipped by the row indicator'
                     page.screenshot(path=str(output / f'{tier}-{speed}-icons.png'))
                     page.reload(wait_until='networkidle')
+                    page.evaluate('palette => document.documentElement.dataset.palette = palette', palette)
                     assert_mode(page, 'icons')
                     cycle(page, 'hidden', tier != 'off')
                     cycle(page, 'expanded', tier != 'off')
+                    assert page.evaluate(POSE)['festiveAccents'] == EXPANDED_ACCENTS, palette
                     assert_section_seams(page, joined=False)
                     page.evaluate(
                         """async () => {
@@ -616,7 +672,9 @@ def main():
                     page.locator(CONTROL).click()
                     expect(page.locator('#app-sidebar')).to_have_attribute('aria-modal', 'true')
                     page.wait_for_function(SETTLED)
-                    assert page.evaluate(POSE)['label'] == 1
+                    phone = page.evaluate(POSE)
+                    assert phone['label'] == 1
+                    assert phone['festiveAccents'] == EXPANDED_ACCENTS, (palette, phone)
                     assert_section_seams(page, joined=False)
                     page.keyboard.press('Escape')
                     expect(page.locator('#app-sidebar')).to_have_attribute('aria-hidden', 'true')

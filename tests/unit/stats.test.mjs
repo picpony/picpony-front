@@ -831,6 +831,7 @@ test('TabPanes following keeps the enclosing strip window while retaining a surf
   vm.runInNewContext(scrollSource, {
     exports: tabScroll,
     require: (name) => {
+      if (name === '@/lib/scrollTo') return { cancelScroll: () => {} };
       assert.equal(name, '@/lib/appScroller');
       return { getAppScroller: () => null };
     },

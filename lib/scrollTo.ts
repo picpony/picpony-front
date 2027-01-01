@@ -27,15 +27,26 @@ import { clamp } from '@/lib/utils';
 const glide = stripProgress(STRIP_LAUNCH);
 
 /** One owner per scroller, including its input listeners and scroll-anchor lease. */
-const running = new WeakMap<HTMLElement, () => void>();
+const running = new WeakMap<HTMLElement, { stop: () => void; shift: number; held: boolean }>();
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 /** Release just this scroller, including its anchor lease, without changing the offset. */
 export function cancelScroll(scroller: HTMLElement) {
-  running.get(scroller)?.();
+  running.get(scroller)?.stop();
 }
 
-function runScroll(scroller: HTMLElement, destination: number | 'end', jump: boolean) {
+/** Only a retained page can move both ends of its glide with the changing layout. */
+export function shiftScroll(scroller: HTMLElement, delta: number) {
+  const run = running.get(scroller);
+  if (!run?.held || Math.abs(delta) < 1) return;
+  run.shift += delta;
+  scroller.scrollTop += delta;
+}
+
+/** Acquire a hold for a real glide only. Its cleanup runs on arrival or interruption. */
+export type ScrollHold = () => () => void;
+
+function runScroll(scroller: HTMLElement, destination: number | 'end', jump: boolean, hold?: ScrollHold) {
   cancelScroll(scroller);
 
   const target = () =>
@@ -61,6 +72,7 @@ function runScroll(scroller: HTMLElement, destination: number | 'end', jump: boo
      lurch. Suspended for the length of the tween only. */
   const previousAnchor = scroller.style.overflowAnchor;
   scroller.style.overflowAnchor = 'none';
+  const release = hold?.();
 
   /* A wheel, finger or scrollbar takes ownership immediately. Continuing to
      write scrollTop after that input made the glide pull the page back under
@@ -80,6 +92,7 @@ function runScroll(scroller: HTMLElement, destination: number | 'end', jump: boo
     slot?.removeEventListener('pointerdown', onSlotPointerDown);
     document.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('popstate', stop);
+    release?.();
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (!SCROLL_KEYS.has(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -93,24 +106,28 @@ function runScroll(scroller: HTMLElement, destination: number | 'end', jump: boo
       return;
     stop();
   };
-  running.set(scroller, stop);
+  const run = { stop, shift: 0, held: !!hold };
+  running.set(scroller, run);
   scroller.addEventListener('wheel', stop, { passive: true });
   scroller.addEventListener('pointerdown', stop, { passive: true });
   slot?.addEventListener('pointerdown', onSlotPointerDown, { passive: true });
   document.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('popstate', stop);
 
-  const start = performance.now();
+  // Committing the retained rows can take a frame. Count a held glide from
+  // the first presented pose, not from before that work (docs/scrolling.md#paging).
+  let start = hold ? undefined : performance.now();
   const step = (now: number) => {
     if (!scroller.isConnected) {
       stop();
       return;
     }
+    start ??= now;
     const p = duration <= 0 ? 1 : Math.min(1, (now - start) / duration);
     // A streaming reply or a keyboard resize can move the end during the glide.
     // A log already pinned by its own observer must not be pulled back up.
     const next = from + (target() - from) * glide(p);
-    scroller.scrollTop = destination === 'end' ? Math.max(scroller.scrollTop, next) : next;
+    scroller.scrollTop = destination === 'end' ? Math.max(scroller.scrollTop, next) : next + run.shift;
     if (p < 1) {
       frame = requestAnimationFrame(step);
       return;
@@ -203,12 +220,14 @@ export function scrollAppToElement(
     offset,
     align = 'top',
     scroller: override,
+    hold,
   }: {
     smooth?: boolean;
     offset?: number;
     /** `'top'` pins the target near the top edge (pagers/headers); `'comfortable'` places a targeted row around the upper third of the viewport unless constrained by available scroll room. */
     align?: 'top' | 'comfortable';
     scroller?: HTMLElement | null;
+    hold?: ScrollHold;
   } = {},
 ) {
   if (!target) return;
@@ -235,5 +254,5 @@ export function scrollAppToElement(
   const delta = targetRect.top - scroller.getBoundingClientRect().top;
   const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
   const next = clamp(scroller.scrollTop + delta - effective, 0, max);
-  runScroll(scroller, next, jump);
+  runScroll(scroller, next, jump, hold);
 }

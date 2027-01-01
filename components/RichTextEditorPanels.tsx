@@ -89,6 +89,12 @@ type PanelState = {
   context?: Entry<EditorContextMenu>;
 };
 
+export interface EditorToolPopup {
+  key: string;
+  role: 'menu' | 'dialog';
+  anchor: HTMLElement | null;
+}
+
 export interface RichTextEditorPanelsHandle {
   open: (request: EditorPanelRequest) => void;
   context: (request: EditorContextMenu | null) => void;
@@ -110,10 +116,6 @@ function sameContext(a: EditorContextMenu, b: EditorContextMenu) {
 function ImageMenu({ entry, close }: { entry: Entry<EditorImageMenu>; close: () => void }) {
   const { request, open } = entry;
   const anchorRef = useMemo(() => ({ current: request.anchor }), [request.anchor]);
-  useEffect(() => {
-    request.anchor.setAttribute('aria-expanded', String(open));
-    return () => request.anchor.setAttribute('aria-expanded', 'false');
-  }, [request.anchor, open]);
   return (
     <Menu
       open={open}
@@ -147,11 +149,6 @@ function TableMenu({ entry, close }: { entry: Entry<EditorTableMenu>; close: () 
   const [cursor, setCursor] = useState({ row: request.rows - 1, col: request.cols - 1 });
   const rows = cursor.row + 1;
   const cols = cursor.col + 1;
-  useEffect(() => {
-    request.anchor.setAttribute('aria-haspopup', 'dialog');
-    request.anchor.setAttribute('aria-expanded', String(open));
-    return () => request.anchor.setAttribute('aria-expanded', 'false');
-  }, [request.anchor, open]);
   useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => gridRef.current?.focus({ preventScroll: true }));
@@ -187,7 +184,7 @@ function TableMenu({ entry, close }: { entry: Entry<EditorTableMenu>; close: () 
       role="dialog"
       aria-label={request.title}
       className="w-64"
-      estimatedHeight={272}
+      estimatedHeight={280}
       onClose={(refocus) => {
         if (refocus) request.anchor.focus({ preventScroll: true });
         close();
@@ -199,7 +196,7 @@ function TableMenu({ entry, close }: { entry: Entry<EditorTableMenu>; close: () 
           role="group"
           tabIndex={0}
           aria-label="选择表格大小，方向键调整，回车插入"
-          className="grid touch-none select-none grid-cols-10 gap-0.5 rounded-sm p-1 focus-visible:ring-2 focus-ring focus-visible:outline-hidden"
+          className="grid cursor-pointer touch-none select-none grid-cols-10 rounded-sm focus-visible:ring-2 focus-ring focus-visible:outline-hidden"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             event.preventDefault();
@@ -214,7 +211,7 @@ function TableMenu({ entry, close }: { entry: Entry<EditorTableMenu>; close: () 
             if (!dragging.current) return;
             dragging.current = false;
             const cell = aimAt(event);
-            insert(cell?.row ?? cursor.row, cell?.col ?? cursor.col);
+            if (cell) insert(cell.row, cell.col);
           }}
           onPointerCancel={() => {
             dragging.current = false;
@@ -247,13 +244,17 @@ function TableMenu({ entry, close }: { entry: Entry<EditorTableMenu>; close: () 
                 data-row={row}
                 data-col={col}
                 aria-hidden="true"
-                className={cn(
-                  'size-5 rounded-xs border',
-                  row <= cursor.row && col <= cursor.col
-                    ? 'border-primary bg-primary'
-                    : 'border-outline-variant bg-surface-container-low',
-                )}
-              />
+                className="aspect-square p-0.5"
+              >
+                <span
+                  className={cn(
+                    'block size-full rounded-xs border',
+                    row <= cursor.row && col <= cursor.col
+                      ? 'border-primary-ink bg-primary forced-mark'
+                      : 'border-outline-variant bg-surface-container-low',
+                  )}
+                />
+              </span>
             );
           })}
         </div>
@@ -280,19 +281,14 @@ function ColorPanel({ entry, close }: { entry: Entry<EditorColorPanel>; close: (
   const { request, open } = entry;
   const controls = useRef<(HTMLButtonElement | null)[]>([]);
   const anchorRef = useMemo(() => ({ current: request.anchor }), [request.anchor]);
-  const [cursor, setCursor] = useState(0);
+  // Tiptap reads stored colours back as rgb(), while the swatches use hex.
+  const selected = request.colors.indexOf(colorLabel(request.value).toLowerCase());
+  const [cursor, setCursor] = useState(Math.max(0, selected));
   useEffect(() => {
     if (!open) return;
-    const frame = requestAnimationFrame(() =>
-      controls.current[Math.max(0, request.colors.indexOf(request.value))]?.focus(),
-    );
+    const frame = requestAnimationFrame(() => controls.current[Math.max(0, selected)]?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [open, request]);
-  useEffect(() => {
-    request.anchor.setAttribute('aria-haspopup', 'dialog');
-    request.anchor.setAttribute('aria-expanded', String(open));
-    return () => request.anchor.setAttribute('aria-expanded', 'false');
-  }, [request.anchor, open]);
+  }, [open, request, selected]);
   const pick = (color: string | null) => {
     request.pick(color);
     close();
@@ -306,7 +302,7 @@ function ColorPanel({ entry, close }: { entry: Entry<EditorColorPanel>; close: (
       role="dialog"
       aria-label={request.title}
       className="w-72"
-      estimatedHeight={288}
+      maxHeight={384}
       onClose={(refocus) => {
         if (refocus) request.anchor.focus({ preventScroll: true });
         close();
@@ -317,6 +313,7 @@ function ColorPanel({ entry, close }: { entry: Entry<EditorColorPanel>; close: (
           <span className="text-title-s text-on-surface">{request.title}</span>
           <IconButton
             size="sm"
+            className="touch-size"
             dismiss
             aria-label="关闭"
             icon={<MdClose />}
@@ -338,7 +335,7 @@ function ColorPanel({ entry, close }: { entry: Entry<EditorColorPanel>; close: (
               }}
               aria-label={`选择颜色 ${colorLabel(color)}`}
               toggle
-              selected={color === request.value}
+              selected={index === selected}
               tabIndex={index === cursor ? 0 : -1}
               shape="square"
               className="touch-size justify-self-center"
@@ -346,7 +343,8 @@ function ColorPanel({ entry, close }: { entry: Entry<EditorColorPanel>; close: (
               onClick={() => pick(color)}
               icon={
                 <span
-                  className="forced-boundary block size-6 rounded-xs border border-outline-variant"
+                  aria-hidden="true"
+                  className="forced-boundary forced-color-adjust-none block size-6 rounded-xs border border-outline-variant"
                   style={{ backgroundColor: color }}
                 />
               }
@@ -388,11 +386,6 @@ function FormPanel({ entry, close }: { entry: Entry<EditorFormPanel>; close: () 
     setDraft({ revision, values: request.fields.map((field) => field.value), errors: {} });
   const pending = useRef<{ revision: number; values: string[] } | null>(null);
   const fields = useRef<(HTMLInputElement | null)[]>([]);
-  useEffect(() => {
-    if (!request.anchor.matches('button')) return;
-    request.anchor.setAttribute('aria-expanded', String(open));
-    return () => request.anchor.setAttribute('aria-expanded', 'false');
-  }, [request.anchor, open]);
   /* A popover moves no focus of its own; the first field takes it, as it does in the dialog. */
   useEffect(() => {
     if (!popover || !open) return;
@@ -508,7 +501,14 @@ function FormPanel({ entry, close }: { entry: Entry<EditorFormPanel>; close: () 
         <form id={formId} className="flex flex-col gap-3 p-2" noValidate onSubmit={onSubmit} onKeyDown={onKeyDown}>
           <div className="flex items-center justify-between gap-2 px-2">
             <span className="text-title-s text-on-surface">{request.title}</span>
-            <IconButton size="sm" dismiss aria-label="关闭" icon={<MdClose />} onClick={() => dismiss(true)} />
+            <IconButton
+              size="sm"
+              className="touch-size"
+              dismiss
+              aria-label="关闭"
+              icon={<MdClose />}
+              onClick={() => dismiss(true)}
+            />
           </div>
           {fieldsMarkup}
           {actions}
@@ -559,9 +559,11 @@ function FormPanel({ entry, close }: { entry: Entry<EditorFormPanel>; close: () 
 export default function RichTextEditorPanels({
   handleRef,
   ownerRef,
+  onToolChange,
 }: {
   handleRef: Ref<RichTextEditorPanelsHandle>;
   ownerRef: RefObject<HTMLElement | null>;
+  onToolChange: (popup: EditorToolPopup | undefined) => void;
 }) {
   const [state, setState] = useState<PanelState>({});
   const revision = useRef(0);
@@ -570,31 +572,30 @@ export default function RichTextEditorPanels({
     () => ({ current: state.context?.request.anchor ?? null }),
     [state.context?.request.anchor],
   );
-  const panelOpen = Boolean(
-    state.image?.open || state.color?.open || state.form?.open || state.table?.open || state.context?.open,
-  );
+  const active = Object.values(state).find((entry) => entry.open)?.request;
+  // Context menus opened from the document only light the field, not a toolbar button.
   useLayoutEffect(() => {
     const owner = ownerRef.current;
-    owner?.toggleAttribute('data-panel-open', panelOpen);
+    owner?.toggleAttribute('data-panel-open', Boolean(active));
+    const key = active?.anchor.dataset.toolbarTool;
+    onToolChange(
+      active && key
+        ? {
+            key,
+            role: active.kind === 'image' || active.kind === 'context' ? 'menu' : 'dialog',
+            // The modal does not depend on its opener staying in the same row.
+            anchor: active.kind === 'form' && !active.popover ? null : active.anchor,
+          }
+        : undefined,
+    );
     return () => owner?.removeAttribute('data-panel-open');
-  }, [ownerRef, panelOpen]);
+  }, [ownerRef, active, onToolChange]);
   useImperativeHandle(
     handleRef,
     () => ({
       open(request) {
         const next = ++revision.current;
-        setState((current) => {
-          if (request.kind === 'color' && current.color?.open && current.color.request.anchor === request.anchor) {
-            return { ...current, color: { ...current.color, open: false } };
-          }
-          if (request.kind === 'image' && current.image?.open && current.image.request.anchor === request.anchor) {
-            return { ...current, image: { ...current.image, open: false } };
-          }
-          if (request.kind === 'table' && current.table?.open && current.table.request.anchor === request.anchor) {
-            return { ...current, table: { ...current.table, open: false } };
-          }
-          return { ...closeAll(current), [request.kind]: { request, open: true, revision: next } };
-        });
+        setState((current) => ({ ...closeAll(current), [request.kind]: { request, open: true, revision: next } }));
       },
       context(request) {
         setState((current) => {
@@ -640,7 +641,7 @@ export default function RichTextEditorPanels({
           handleRef={contextRef}
           anchorRef={contextAnchor}
           items={state.context.request.items}
-          focusOnOpen={false}
+          focusOnOpen={Boolean(state.context.request.anchor.dataset.toolbarTool)}
           onSelect={state.context.request.select}
           onClose={() => {
             state.context!.request.dismiss();

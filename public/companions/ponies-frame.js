@@ -22,17 +22,17 @@
   const left = new Map();
   const settle = new Map();
   const RETURN_MS = 60_000;
-  /* The app's speed scale (0.7 / 1 / 1.4): CSS reads it as --motion, and the engine's own fade —
-     a removed pony, a speech bubble's exit — runs 150ms of it. The runtime only exists in the
-     standard tier, so it is never 0 here. */
-  const motion = () => {
-    const value = Number(theme.motion);
-    return Number.isFinite(value) && value > 0 ? value : 1;
-  };
-  const applyMotion = () => {
-    document.documentElement.style.setProperty('--motion', String(motion()));
-    window.BrowserPonies?.setFadeDuration(Math.round(150 * motion()));
-  };
+  /* The parent resolves the ambient tier, speed and browser-compatible spring shapes once. */
+  function applyTheme() {
+    const style = document.documentElement.style;
+    for (const role of ['spatial', 'effects']) {
+      const timing = theme[role];
+      if (timing) style.setProperty(`--${role}`, `${timing.duration}ms ${timing.easing}`);
+    }
+    style.setProperty('--shadow', theme.shadow || '');
+    style.setProperty('--lifted-shadow', theme.liftedShadow || '');
+    if (theme.effects) BrowserPonies.setFadeDuration(theme.effects.duration);
+  }
   const instance = (name) => {
     const ponies = window.BrowserPonies?.ponies(),
       key = String(name).toLowerCase();
@@ -54,7 +54,10 @@
         spawn: { [config.name]: 1 },
       });
       const pony = instance(config.name);
-      if (pony) hookSpeech(pony);
+      if (pony) {
+        hookSpeech(pony);
+        if (theme.entrance) pony.img.setAttribute('data-enter', '');
+      }
       return !!pony;
     } catch {
       tell({ type: 'error' });
@@ -85,6 +88,8 @@
       if (wanted.includes(name)) continue;
       const pony = instance(name);
       if (pony) {
+        if (press?.pony === pony) release();
+        clearSpeech(pony);
         const at = pony.position();
         left.set(name, { x: at.x, y: at.y, at: now });
       }
@@ -174,6 +179,9 @@
         const next = queued;
         queued = null;
         apply(next);
+        /* A pony removed and restored during the hold can keep its spot in the engine while
+           the host has recreated its button. Republish even stationary bounds once. */
+        reported.clear();
       }
       if (restage) walkIn();
     }
@@ -195,8 +203,10 @@
     const rects = names.flatMap((name) => {
       const pony = instance(name);
       if (!pony?.img.isConnected) return [];
-      const box = pony.img.getBoundingClientRect();
-      const rect = { name, x: box.x, y: box.y, width: box.width, height: box.height };
+      /* Use the untransformed engine box: a hover lift must not move its own hit target. */
+      const { x, y } = pony.topLeftPosition();
+      const { width, height } = pony.size();
+      const rect = { name, x: Math.round(x), y: Math.round(y), width, height };
       if (!moved(reported.get(name), rect)) return [];
       reported.set(name, rect);
       return [rect];
@@ -205,11 +215,11 @@
     /* Every rect read before any bubble is written, so following them costs no forced layout. */
     if (speaking.size) {
       const boxes = [];
-      for (const [node, entry] of speaking) {
-        if (!node.isConnected || !entry.pony.img.isConnected) speaking.delete(node);
-        else boxes.push([node, entry, entry.pony.img.getBoundingClientRect()]);
+      for (const [pony, entry] of speaking) {
+        if (!entry.node.isConnected || !pony.img.isConnected) clearSpeech(pony);
+        else boxes.push([entry, pony.img.getBoundingClientRect()]);
       }
-      for (const [node, entry, box] of boxes) placeSpeech(node, entry, box);
+      for (const [entry, box] of boxes) placeSpeech(entry, box);
     }
     timer = requestAnimationFrame(frame);
   }
@@ -235,22 +245,32 @@
     node.style.filter = theme.filter || '';
     node.style.border = '0';
     node.style.padding = '10px 16px';
-    node.style.maxWidth = `${Math.max(0, Math.min(240, innerWidth - 16))}px`;
-    node.style.setProperty('--motion', String(Number(theme.motion) || 0));
+    node.style.left = '0';
+    node.style.top = '0';
+    node.style.width = 'max-content';
+    node.style.boxSizing = 'border-box';
+    node.style.overflowWrap = 'anywhere';
+    node.style.maxWidth = `${Math.max(0, Math.min(240, innerWidth - 2 * SPEECH_EDGE))}px`;
   }
-  /* Each bubble and its speaker. The engine places a bubble once, centred on the sprite with its
-     own 4px padding (so the restyle above pushed it 10px off centre), hanging below it (so near the
-     bottom it was clamped over its own pony), and leaves it there while the pony walks on. Here it
-     stands over its speaker for as long as it is up, its tail on the sprite. */
+  /* One bubble per speaker, even while a keyboard hold stops the engine’s removal clock. */
   const speaking = new Map();
   const SPEECH_GAP = 10;
   const SPEECH_EDGE = 8;
   const TAIL_INSET = 18;
-  function measure(node, entry) {
-    entry.w = node.offsetWidth;
-    entry.h = node.offsetHeight;
+  function clearSpeech(pony) {
+    speaking.get(pony)?.node.remove();
+    speaking.delete(pony);
   }
-  function placeSpeech(node, entry, box) {
+  function measure(entry) {
+    entry.w = entry.node.offsetWidth;
+    entry.h = entry.node.offsetHeight;
+  }
+  function refreshSpeech() {
+    for (const { node } of speaking.values()) speechStyle(node);
+    for (const entry of speaking.values()) measure(entry);
+  }
+  function placeSpeech(entry, box) {
+    const { node } = entry;
     const vw = innerWidth,
       vh = innerHeight;
     const centre = box.left + box.width / 2;
@@ -261,22 +281,21 @@
        on its side while it still fits, so a pony walking along an edge does not flip it. */
     const side = entry.side === 'below' ? (below || !above ? 'below' : 'above') : above || !below ? 'above' : 'below';
     const top = side === 'above' ? box.top - SPEECH_GAP - entry.h : box.bottom + SPEECH_GAP;
-    node.style.left = `${left}px`;
-    node.style.top = `${Math.max(SPEECH_EDGE, Math.min(vh - entry.h - SPEECH_EDGE, top))}px`;
+    const y = Math.max(SPEECH_EDGE, Math.min(vh - entry.h - SPEECH_EDGE, top));
+    node.style.translate = `${Math.round(left)}px ${Math.round(y)}px`;
     node.style.setProperty('--tail', `${Math.max(TAIL_INSET, Math.min(entry.w - TAIL_INSET, centre - left))}px`);
-    if (side !== entry.side) {
-      entry.side = side;
-      node.dataset.side = side;
-    }
+    if (side !== node.dataset.side) node.dataset.side = side;
+    entry.side = side;
   }
   function adopt(node, pony) {
+    const side = speaking.get(pony)?.side;
+    clearSpeech(pony);
     speechStyle(node);
-    const entry = { pony, w: 0, h: 0, side: '' };
-    measure(node, entry);
-    placeSpeech(node, entry, pony.img.getBoundingClientRect());
-    /* The attribute last: its entrance starts from the place and the side just given it. */
+    const entry = { node, w: 0, h: 0, side };
+    measure(entry);
+    placeSpeech(entry, pony.img.getBoundingClientRect());
     node.setAttribute('data-pony-speech', '');
-    speaking.set(node, entry);
+    speaking.set(pony, entry);
   }
   /* The engine has no hook for speech, so its one method is wrapped, once: the bubble it appends to
      its overlay is the speaking instance's. */
@@ -295,6 +314,31 @@
       return result;
     };
   }
+
+  /* The engine moves by the difference between document mousemoves, not by the down point.
+     Prime its last coordinate on every press, but enter the dragged behaviour only past slop. */
+  let press = null;
+  function mouse(target, type, point) {
+    target.dispatchEvent(
+      new MouseEvent(type, {
+        bubbles: true,
+        buttons: type === 'mousedown' || type === 'mousemove' ? 1 : 0,
+        clientX: point?.x,
+        clientY: point?.y,
+      }),
+    );
+  }
+  function release() {
+    if (!press) return;
+    const { pony, dragging } = press;
+    press = null;
+    if (dragging) {
+      pony.clipToScreen();
+      mouse(document, 'mouseup');
+    }
+    pony.img.dataset.pose = pony.mouseover ? 'hover' : '';
+  }
+
   addEventListener('message', (event) => {
     if (event.source !== parent || !event.data || event.data.source !== 'picpony-companions') return;
     const data = event.data;
@@ -322,7 +366,7 @@
           audioEnabled: false,
           preloadAll: false,
         });
-        applyMotion();
+        applyTheme();
         names = data.configs.filter(add).map((c) => c.name);
         started = true;
         if (data.paused) holds.add('away');
@@ -337,11 +381,9 @@
     if (!started || data.channel !== channel) return;
     if (data.type === 'theme') {
       theme = data.theme || {};
-      applyMotion();
-      for (const [node, entry] of speaking) {
-        speechStyle(node);
-        measure(node, entry);
-      }
+      applyTheme();
+      if (data.speed) BrowserPonies.setSpeed(data.speed);
+      refreshSpeech();
       return;
     }
     if (data.type === 'configs') {
@@ -354,20 +396,18 @@
       const next = stageOf(data);
       if (!next) return;
       stage = next;
+      refreshSpeech();
       if (holds.size > 0) restage = true;
       else walkIn();
       return;
     }
     if (data.type === 'pause') {
+      release();
       hold('away', true);
       return;
     }
     if (data.type === 'resume') {
       hold('away', false);
-      return;
-    }
-    if (data.type === 'speed') {
-      BrowserPonies.setSpeed(data.speed);
       return;
     }
     if (data.type === 'blur') {
@@ -381,7 +421,13 @@
       return;
     }
     if (data.type === 'speak') {
-      pony.speakRandom(Date.now(), 1);
+      const previous = speaking.get(pony);
+      const now = Date.now();
+      pony.speakRandom(now, 1);
+      /* Some poses have no random lines. Identify the pony rather than inventing dialogue. */
+      if (speaking.get(pony) === previous) pony.speak(now, { text: data.name });
+      const next = speaking.get(pony);
+      if (next && next !== previous) tell({ type: 'speech', name: data.name, text: next.node.textContent });
       return;
     }
     if (data.type === 'nudge') {
@@ -393,17 +439,23 @@
       pony.clipToScreen();
       return;
     }
-    if (['mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout'].includes(data.type)) {
-      const options = {
-        bubbles: true,
-        clientX: Number(data.x || 0),
-        clientY: Number(data.y || 0),
-        button: 0,
-        buttons: data.type === 'mouseup' ? 0 : 1,
-      };
-      (data.type === 'mousemove' || data.type === 'mouseup' ? document : pony.img).dispatchEvent(
-        new MouseEvent(data.type, options),
-      );
+    if (data.type === 'mouseover' || data.type === 'mouseout') {
+      mouse(pony.img, data.type);
+      pony.img.dataset.pose = data.type === 'mouseover' ? 'hover' : '';
+    } else if (data.type === 'press') {
+      release();
+      press = { pony, dragging: false };
+      pony.img.dataset.pose = 'pressed';
+      mouse(document, 'mousemove', data);
+    } else if (data.type === 'drag' && press?.pony === pony) {
+      if (!press.dragging) {
+        press.dragging = true;
+        mouse(pony.img, 'mousedown', data);
+        pony.img.dataset.pose = 'dragging';
+      }
+      mouse(document, 'mousemove', data);
+    } else if (data.type === 'release' && press?.pony === pony) {
+      release();
     }
   });
   addEventListener('pagehide', () => {

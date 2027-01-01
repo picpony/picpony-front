@@ -40,6 +40,7 @@ import { useAuthModal } from './AuthModal';
 import { useConfirm } from './ConfirmDialog';
 import { BackgroundLocationProvider, useBackgroundSearchParams } from './BackgroundLocation';
 import { readDetailBackground, rememberDetailBackground } from '@/lib/detailBackground';
+import { afterHistoryWrites } from '@/lib/historyLayers';
 import { bindResourceRefresh, clearAllResources, SKIP, useResource } from '@/lib/resource';
 import { clearScreenState } from '@/lib/screenState';
 import { sessionUser, tagEntry, tagSuggestions, unreadCounts } from '@/lib/resources';
@@ -68,14 +69,7 @@ import ButtonLink from '@/components/ButtonLink';
 /* Through the lazy facade, not `lib/motion` directly: that module registers GSAP and its
    plugins at module scope, and this component wraps every route. Each entry point falls back
    to the 关闭 tier's own behaviour until the chunk lands. See `lib/motionLazy.tsx`. */
-import {
-  changeScheme,
-  changeSkyPhase,
-  DrawerSwipe,
-  setTabIntent,
-  startTabTransition,
-  warmMotion,
-} from '@/lib/motionLazy';
+import { changeScheme, changeSkyPhase, DrawerSwipe, startTabTransition, warmMotion } from '@/lib/motionLazy';
 import {
   DEFAULT_PALETTE,
   MOTION_SPEED_SCALE,
@@ -97,7 +91,15 @@ import { SPRING_MS } from '@/lib/spring';
 import { heroOwnsScreen } from '@/lib/appScroller';
 import { clearBottomChrome, setBottomChrome } from '@/lib/bottomChrome';
 import { clearAllTabScroll } from '@/lib/tabScroll';
-import { ensureHomeBackStack, homeTabOf, setHomeTabSwitcher, writeHomeTab, type HomeTab } from '@/lib/homeTabs';
+import {
+  ensureHomeBackStack,
+  homeTabOf,
+  homeTabSettled,
+  homeTabTarget,
+  setHomeTabSwitcher,
+  writeHomeTab,
+  type HomeTab,
+} from '@/lib/homeTabs';
 import {
   clearUserInfo,
   mergeSessionUser,
@@ -248,45 +250,28 @@ function TabNavBar({
   const shown = routeLive && !dockedOpen;
   const navInert = !shown && (!hidden || inertWhenHidden);
 
-  /* The panes see only the URL, and `useSearchParams` propagates on the router's own schedule
-     — one of our writes is even a traversal, landing a task later. Hand the panes the tab the
-     user is really on for those commits. Cleared on leaving home, which is what keeps an
-     intent from outliving the route. */
+  // A same-frame reversal may never change the URL. Do not wait for a route commit to clear it.
   useEffect(() => {
-    setTabIntent(onHome ? pendingTab : null);
-    return () => setTabIntent(null);
-  }, [onHome, pendingTab]);
-
-  /* **The optimistic tab must not outlive the URL catching up, in either direction.** Left
-     stale it is worse than useless: tap 论坛 then press Back — the URL returns to `/` but the
-     intent keeps reporting forum, so the panes bail before clearing their flags, leaving the
-     gallery hidden, the forum on screen and tapping 论坛 a no-op. Keyed on `currentTab` alone,
-     so it fires whether the URL caught up with the tap or moved somewhere else.
-     `queueMicrotask` satisfies `react-hooks/set-state-in-effect`; on mount it writes null
-     over null, which React bails out of. */
-  useEffect(() => {
-    queueMicrotask(() => setPendingTab(null));
-  }, [currentTab, onHome]);
+    if (!pendingTab) return;
+    queueMicrotask(() => {
+      if (!onHome || homeTabSettled(currentTab)) setPendingTab(null);
+    });
+  }, [currentTab, onHome, pendingTab]);
 
   /* A cold entry at `/?tab=forum` gets the gallery put beneath it (see `lib/homeTabs.ts`). */
   useEffect(() => {
     if (onHome && currentTab === 'forum') ensureHomeBackStack();
   }, [onHome, currentTab]);
 
-  const switchTab = useCallback(
-    (tab: HomeTab) => {
-      if (tab === activeTab) return;
-      setPendingTab(tab);
-      /* Both panes are already mounted, so the transition does not need the route — only the
-         attribute that gives the incoming pane a box, which it sets itself. Gallery sits left
-         of forum, so moving right sends the outgoing pane left. Each pane moves as one piece,
-         its 全部 / 本站讨论 row included, and leans on top of that because the route's panel says
-         so (`TabPanes lean`, read off the panel by both paths). */
-      startTabTransition(activeTab, tab, tab === 'forum' ? 1 : -1);
-      writeHomeTab(tab);
-    },
-    [activeTab],
-  );
+  const switchTab = useCallback((tab: HomeTab) => {
+    // Two taps can arrive before React renders the first selection.
+    const from = homeTabTarget();
+    if (tab === from) return;
+    setPendingTab(tab);
+    // Both panes are mounted. Start the strip before the URL catches up, with gallery on the left.
+    startTabTransition(from, tab, tab === 'forum' ? 1 : -1);
+    writeHomeTab(tab);
+  }, []);
 
   /* The drawer's 主页 / 论坛 rows are this control too while on the home route. */
   useEffect(() => {
@@ -295,13 +280,8 @@ function TabNavBar({
     return () => setHomeTabSwitcher(null);
   }, [routeLive, switchTab]);
 
-  /* **`--app-bottom-chrome`**: the band's height while the pill is live, the bottom-edge twin of
-     `--app-chrome-bottom` — so whatever floats at the bottom of the content area (the mascot)
-     rises above the navigation instead of being cut across by it, as M3 places a floating element
-     over a navigation bar. Written on the root like its twin; removed when the pill goes, so the
-     floating element settles back down with the page that had the pill. `data-bottom-chrome`
-     beside it says which way the band went, so the floating element can take the pill's own leg
-     — the arriving page's 80ms + 320ms decelerate, or the leaving page's FastEffects. */
+  /* Publish the full band for bottom-chrome clearance. The collapsed mascot measures the pill
+     itself to use the space beside it when available (docs/companions.md#mascot-geometry-and-input). */
   const band = useRef<HTMLElement | null>(null);
   const chromeOwner = useRef<object | null>(null);
   const measuredHeight = useRef(0);
@@ -361,6 +341,7 @@ function TabNavBar({
     <nav
       ref={band}
       aria-label="首页导航"
+      data-home-tabs
       data-image-detail-chrome
       data-chrome-hidden={!shown || undefined}
       aria-hidden={!shown || undefined}
@@ -621,14 +602,13 @@ export default function AppLayout({
       ? null
       : frozenBackgroundSearch;
   useLayoutEffect(() => {
-    // The browser URL may still be the source during render; Next writes it during commit.
-    // The helper checks the committed pathname, so do not gate on the render-time URL here.
-    if (isImageDetailOpen && frozenBackgroundSearch !== null) {
+    if (!isImageDetailOpen || frozenBackgroundSearch === null) return;
+    return afterHistoryWrites(() => {
       rememberDetailBackground(pathname, {
         pathname: backgroundPathname,
         search: frozenBackgroundSearch,
       });
-    }
+    });
   }, [isImageDetailOpen, pathname, backgroundPathname, frozenBackgroundSearch]);
   const onHome = backgroundPathname === '/';
   /* The hero owns the same pixels during a flight, so the route cross-fade stands down while
@@ -654,7 +634,8 @@ export default function AppLayout({
 
   // The Stage only subscribes to Hero state; router commits must not suspend its flight.
   useEffect(() => {
-    observeImageHeroClientNavigation(`${pathname}${liveSearch ? `?${liveSearch}` : ''}`);
+    const href = `${pathname}${liveSearch ? `?${liveSearch}` : ''}`;
+    return afterHistoryWrites(() => observeImageHeroClientNavigation(href));
   }, [pathname, liveSearch]);
 
   const getRevealOrigin = useCallback(() => {

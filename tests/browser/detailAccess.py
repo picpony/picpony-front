@@ -139,9 +139,75 @@ def verify_legacy_previews(browser, base, fixtures):
             context.close()
 
 
+def verify_pending_chat_share(browser, base, fixtures, width):
+    gallery = GalleryFixtures(base, fixtures)
+    stamp = '2024-01-01T00:00:00Z'
+    sender = {'id': 2, 'username': 'Sender', 'avatar': None}
+    thumb = image_record(3002)['representations']['small']
+    share = f'[image_share:3002:{urllib.parse.quote(thumb)}]'
+    pending = []
+
+    def intercept(route):
+        target = unwrap(route.request.url, base)
+        if target.path == '/api/v1/me/contacts':
+            last = {'id': 1, 'sender_id': 2, 'preview': share, 'truncated': False, 'created_at': stamp}
+            contact = {**sender, 'id': 1, 'user_id': 2, 'last_message_at': stamp, 'unread_count': 0, 'last_message': last}
+            gallery.json(route, {'contacts': [contact], 'next_cursor': None})
+        elif target.path == '/api/v1/me/conversations/2/messages':
+            message = {'id': 1, 'sender': sender, 'sender_id': 2, 'receiver_id': 1, 'content': share,
+                       'read_at': stamp, 'created_at': stamp}
+            gallery.json(route, {'messages': [message], 'next_cursor': None})
+        elif target.geturl() == thumb and not pending:
+            pending.append(route)
+        else:
+            gallery(route)
+
+    context = create_context(browser, base, width=width, user=USER, route_handler=intercept)
+    try:
+        page = context.new_page()
+        inbox = base + '/messages?tab=chat'
+        page.goto(inbox, wait_until='networkidle')
+        contact = page.locator('[data-contact-id="2"]')
+        card = page.locator('a[href="/pic/3002"]')
+        detail = page.get_by_role('dialog', name='图片详情')
+
+        def activate(locator):
+            if width < 500:
+                locator.tap()
+            else:
+                locator.click()
+
+        with page.expect_request(lambda request: unwrap(request.url, base).geturl() == thumb):
+            activate(contact)
+        assert not card.locator('img').evaluate('img => img.complete')
+        activate(card)
+        expect(page).to_have_url(base + '/pic/3002')
+        expect(detail).to_be_visible()
+        gallery(pending[0])
+        expect(detail.locator('img[data-image-detail-layer=final]')).to_be_visible()
+
+        page.go_back()
+        expect(page).to_have_url(inbox)
+        expect(detail).to_have_count(0)
+        expect(card).to_be_visible()
+        if width < 500:
+            page.go_back()
+        else:
+            page.keyboard.press('Escape')
+        expect(card).to_have_count(0)
+        activate(contact)
+        card.locator('img').evaluate('img => img.decode()')
+        activate(card)
+        expect(detail).to_be_visible()
+    finally:
+        context.close()
+
+
 if __name__ == '__main__':
     base, fixtures, _ = parse_runner_args()
     with sync_playwright() as pw, launch_browser(pw) as browser:
+        for width in (390, 1440):
+            verify_pending_chat_share(browser, base, fixtures, width)
         verify_legacy_previews(browser, base, fixtures)
         verify(browser, base, fixtures, 2000000001, 'explicit', None, False)
         verify(browser, base, fixtures, 2000000001, 'explicit', 'spoilers', False)
@@ -151,4 +217,4 @@ if __name__ == '__main__':
         verify(browser, base, fixtures, 2000000002, 'suggestive', 'safe', False)
         verify(browser, base, fixtures, 2000000002, 'suggestive', 'spoilers', False, birthday='2016-01-01')
         verify(browser, base, fixtures, 2000000002, 'suggestive', 'spoilers', True)
-    print('PASS: restricted detail SSR, account verification, media requests, filter changes and logout')
+    print('PASS: pending chat shares, restricted detail SSR, account verification, media requests, filter changes and logout')

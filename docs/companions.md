@@ -17,14 +17,20 @@ In `/settings`, `MascotSettings`, `PoniesSettings` and `AssistantSettings` rende
 - Ordinary navigation and Hero flight are not reasons to recreate the companions.
 - Away pauses ponies in place and fades the mascot. `isScreenQuiet` is for interruptions such as announcements, not companion chrome.
 
-Shared bottom chrome (`TabNavBar` when not suppressed by the expanded desktop drawer, `CartBar` and `SelectionBar`) publishes `--app-bottom-chrome` and `data-bottom-chrome` through the ref-counted `lib/bottomChrome.ts` registry. The mascot follows bottom-chrome arrival with the layout spring after the page handoff, and leaves on FastEffects; it uses the page clock gated by the ambient setting. `Mascot` also clamps its lowest reachable height 16 px above the live `.site-footer` inside `#app-main` (`--mascot-footer-lift` written locally on `.lift` and combined with `--app-bottom-chrome` via `max(...)`, computed by `lib/mascot/footerFloor.ts`), locking 1:1 during scroll (`data-footer-tracking`) while transitioning smoothly on route and layout changes, tracking the [persistent footer](transitions.md#height-and-footer) at its layout destination rather than its moving transform, and preserving its offset during away fades. Hidden or leaving, the stage's 16 px slide-down is clipped at the lift's own foot (`data-state="hidden"` on `.lift`), so that travel never lengthens the scroller and leaves a blank strip under the footer at the end of a page; shown keeps the lift open for the bubble above and the collapse control past the corner. While docked sidebar resize holds `<main>` at `max(before, after)` (`useSidebarResize`), `[data-mascot-dock]` counter-translates on the drawer's exact clock so the mascot stays anchored to the visible right edge rather than sliding past it. The pony layer ends above that band.
+Shared bottom chrome (`TabNavBar` when the desktop drawer is hidden or not docked, `CartBar` and `SelectionBar`) publishes `--app-bottom-chrome` and `data-bottom-chrome` through the ref-counted `lib/bottomChrome.ts` registry. The mascot follows bottom-chrome arrival with the layout spring after the page handoff and leaves on FastEffects, using the page clock gated by the ambient setting. The pony layer always ends above the full band.
+
+Keep the mascot at least 16 px above the visible [persistent footer](transitions.md#height-and-footer). `Mascot` uses `lib/mascot/footerFloor.ts` to measure overlap at the layout destination inside `#app-main`, not the moving footer transform. The local `--mascot-footer-floor` on `.lift` tracks scrolling 1:1 (`data-footer-tracking`), transitions on layout changes and persists through away fades.
+
+Clip the hidden stage’s 16 px slide-down at the foot of `.lift` so it cannot lengthen the scroller. Leave the visible stage open for the bubble and collapse control. During docked sidebar resize, `[data-mascot-dock]` counter-translates on the drawer clock to follow the visible right edge while `useSidebarResize` holds `<main>` at the wider width.
 
 ## Mascot geometry and input
 
-- Keep one stage box in expanded and collapsed states. Animate the plate, figure and collapse control inside it. Default desktop size is `medium` (`160 px`).
-- Collapsed: a 56 dp container aligned with `IconButton variant="quiet"` — neutral circle (`50%`) on `surface-container-highest` with `forced-boundary`, elevation 2, inner ripple and state layer at rest; morphing to a 16 dp `secondary-container` rounded square with `ripple-secondary` under hover and a 12 dp rounded square on press (`data-pressed`).
-- Keep the collapse control (`IconButton variant="quiet" size="sm"`) mounted, fading and inert while collapsed. Expansion greetings wait for the figure's transition, bounded by the motion watchdog.
-- Hit testing follows `clip-path: path()` on the character outline. Transparent margins belong to the page.
+- Keep one stage box in both states. Animate the figure and collapse control inside it. Default desktop size is `medium` (`160 px`).
+- Collapsed: centre the 44 px figure in a transparent 56 px target. Use the same silhouette shadow, hover lift, press and keyboard focus ring as the expanded figure. Do not draw a plate or ripple behind it.
+- On the home route, align the collapsed target with the vertical centre of the tab list when there is room for the target and a 4 px gap to the right of the tabs. Measure the live tab list, including unread badges. Otherwise, and whenever expanded, stay above the navigation. Cart and selection bars always reserve their full height.
+- When expanding beside the tabs, lift immediately and let the figure grow after the shared handoff on the ambient clock. When collapsing, shrink before descending.
+- Keep the collapse control (`IconButton variant="quiet" size="sm"`) mounted, fading and inert while collapsed. Expansion greetings wait for the figure's transition, bounded by the motion watchdog. Cancel the greeting if the mascot collapses or leaves before the transition finishes.
+- Expanded hit testing follows `clip-path: path()` on the character outline. Transparent margins belong to the page.
 - Outline expansion is 3 px for a mouse and 8 px for touch; use an ellipse while unavailable.
 - Keep the collapse control's touch target 4 px clear of the character using `shapeLift`; the hit box has priority where they overlap.
 - Hover exit uses `HOVER_GRACE_MS` so gaps within the outline do not restart the greeting.
@@ -69,12 +75,24 @@ Use the exact `path` from `GET /ponies` for preview and featured-order lookups. 
 
 Do not resize the iframe on each drawer-animation frame. Ponies move with the content area's leading edge; out-of-stage ponies return into bounds.
 
-Speech bubbles follow their sprite after rect reads, remain 8 px within the window, and retain their side while it fits. The `theme` message supplies container, text, corner, explicit font longhands (`fontStyle`, `fontWeight`, `fontSize`, `lineHeight`, `fontFamily` — never `getComputedStyle(...).font` shorthand, which Firefox returns empty on hidden probes) and filter-shadow values because application CSS does not reach the frame.
+### Input and feedback
 
-Settings debounce a sequence of selection edits and keep the local draft until the resource publishes the saved selection. `PresenceList` owns lineup arrivals, removals and placement in the `list` category; each filled lineup slot is an interactive button that removes that pony directly. Cells stay fixed while a departing pony fades beneath its replacement; restored selections reuse their existing entry.
+`usePonyControls` hit-tests untransformed sprite bounds for fine pointers. Where sprites overlap, the lowest feet take precedence, matching the engine’s stacking order. A pointer press anchors the engine’s relative movement. Travel beyond 8 px starts a drag; release after a drag or cancellation must not request speech. Coarse pointers leave the page interactive. Keyboard focus pauses the engine; the arrow keys move the focused pony, Enter or Space requests speech, and Escape releases focus.
+
+Keep one bubble per speaker. Announce requested speech in the host, not spontaneous lines. Bubbles follow their sprite after rect reads, stay 8 px inside the stage, reflow on stage changes and retain their side while it fits.
+
+The `theme` message supplies the container, ink, corner, silhouette and bubble shadows, explicit font longhands (`fontStyle`, `fontWeight`, `fontSize`, `lineHeight`, `fontFamily`) and the resolved fast `ambient` spatial and effects springs. Application CSS does not reach the frame. Do not use the computed `font` shorthand: Firefox returns an empty string on hidden probes.
+
+### Settings
+
+`暂时隐藏桌面小马` pauses the frame in place without changing the selection. Release this temporary hold on `显示桌面小马`, leaving the `个性化` tab, account change or section teardown. Other holds remain independent. After applying queued edits, report sprite bounds once even for stationary ponies so restored controls can take input immediately.
+
+Debounce a sequence of edits and keep the draft until the resource publishes the saved selection. Keep save feedback separate from the current ambient-motion or lineup hint. Each filled slot removes its pony directly. `只看已选` follows lineup order, including during search. `PresenceList` owns placement, removal and focus transfer for both grids; changing the filter or page replaces the results without animating a batch removal.
+
+The chooser pages in place. Reserve a full grid for multi-page results at each column count, including the last page. Keep a short last grid in view without scrolling the settings screen. Single-page results use their natural row count. The shared tooltip reveals the full name on hover, keyboard focus or a touch hold without changing the selection.
 
 ## Verification
 
 Run `bun run check`. Focused coverage includes `tests/unit/mascotFooterFloor.test.mjs`, `tests/unit/mascotPreferences.test.mjs`, `tests/unit/mascotShape.test.mjs`, `tests/unit/poniesStage.test.mjs` and `tests/unit/ponyChooser.test.mjs`.
 
-Verify the changed interaction in all relevant motion tiers, with mouse and touch input. Use the [motion system](motion-system.md) for spring roles and watchdogs.
+After `bun run build`, run `node tests/browser/run.mjs --script=tests/browser/desktopPonies.py` to check mouse, keyboard, touch and motion tiers with local fixtures. Use the [motion system](motion-system.md) for spring roles and watchdogs.

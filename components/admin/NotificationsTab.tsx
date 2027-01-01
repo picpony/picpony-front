@@ -350,28 +350,20 @@ ${currentPage}`,
           }}
         />
         <div>
-          <p id="notification-content-label" className="mb-2 text-body-m text-on-surface">
-            通知正文
-          </p>
+          <p className="mb-2 text-body-m text-on-surface">通知正文</p>
           <MarkdownEditor
             size="compact"
             label="通知正文"
             value={content}
             disabled={sending}
             onUploadingChange={setUploading}
-            invalid={Boolean(errors.content)}
-            describedBy={errors.content ? 'notification-content-error' : 'notification-content-label'}
+            error={errors.content}
             placeholder="通知的详细内容…"
             onChange={(next) => {
               setContent(next);
               clear('content');
             }}
           />
-          {errors.content && (
-            <p id="notification-content-error" role="alert" className="mt-2 text-body-s text-error">
-              {errors.content}
-            </p>
-          )}
         </div>
         <ToggleSwitch
           layout="row"

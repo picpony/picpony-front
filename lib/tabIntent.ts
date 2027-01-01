@@ -1,24 +1,30 @@
 'use client';
 
-/**
- * Which tab the user is actually on while the URL catches up.
- *
- * The tab bar and the panes share nothing but the URL, and React sees a history write on the
- * router's own schedule — the home pill's return to 图库 is a traversal, a task later — so for
- * a commit or two the panes would animate towards a tab the user has already left, and a
- * sidebar link or back/forward arrives looking the same. Pass the optimistic tab while one is
- * outstanding and `null` once the URL agrees. The tab bar clears it whenever it is off the
- * home route, so a stale intent cannot outlive the page.
- *
- * Lives here, not in lib/motion: the writer is AppLayout (mounted on every route) and the
- * only reader is the tab driver, so a one-line setter must not pull GSAP into every shell.
- */
-let pendingTabIntent: string | null = null;
+export type HomeTab = 'gallery' | 'forum';
 
-export function setTabIntent(to: string | null): void {
-  pendingTabIntent = to;
+export function homeTabOf(search: URLSearchParams | string): HomeTab {
+  const params = typeof search === 'string' ? new URLSearchParams(search) : search;
+  return params.get('tab') === 'forum' ? 'forum' : 'gallery';
 }
 
-export function tabIntent(): string | null {
-  return pendingTabIntent;
+// homeTabs is the sole writer. Reading the destination must not install history listeners
+// in motion entry points that only need to finish a tab transition.
+export const homeTabIntent = { wanted: null as HomeTab | null, traversing: false };
+
+/** Event-time target, before the URL and React have necessarily caught up. Only
+ * the return to the gallery uses traversal, and a newer request supersedes it. */
+export function homeTabTarget(): HomeTab {
+  const { wanted, traversing } = homeTabIntent;
+  return wanted ?? (traversing ? 'gallery' : homeTabOf(window.location.search));
+}
+
+/** A rapid reversal may leave the URL unchanged, or pass through a gallery entry on Back. */
+export function homeTabSettled(tab: HomeTab): boolean {
+  const { wanted, traversing } = homeTabIntent;
+  return !traversing && (!wanted || wanted === tab) && homeTabOf(window.location.search) === tab;
+}
+
+/** Only the home strip follows deferred history writes, never nested tab groups. */
+export function isHomeTabWaypoint(active: string): boolean {
+  return (active === 'gallery' || active === 'forum') && window.location.pathname === '/' && active !== homeTabTarget();
 }

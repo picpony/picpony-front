@@ -1292,9 +1292,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
      the full picture is decoded (a still — an animated thumbnail would restart the animation). */
   const directPreview = heroSeed ? undefined : detailStillPreview(image);
   const previewSrc = heroSeed?.previewSrc ?? directPreview;
-  const heroVideoPreviewSrc = heroSeed?.previewSrc || undefined;
-  const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
-  const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
   const nativeUrl =
     opened && 'nativeUrl' in opened && opened.raw === facts.fullSrc && !imageTranslation.shown
       ? opened.nativeUrl
@@ -1364,14 +1361,15 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               <DetailVideo
                 key={`${image.id}:${heroSeed?.createdAt ?? 0}`}
                 imageId={image.id}
-                previewSrc={videoPreviewSrc}
-                previewKind={videoPreviewKind}
+                previewSrc={heroSeed?.previewSrc || undefined}
+                previewKind={heroSeed?.mediaType}
+                previewFrame={heroSeed?.previewFrame}
                 posterSrc={facts.videoPosterSrc ?? undefined}
                 finalSrc={routeFinal(facts.videoSrc)}
                 fallbackSrc={facts.videoFallbackSrc ? routeFinal(facts.videoFallbackSrc) : undefined}
                 alt={describeImage(image)}
                 style={MEDIA_FILL}
-                heroActive={isHeroPreview}
+                heroActive={isHeroPreview && !deferredBodyReady}
                 surfaceId={presentation === 'overlay' ? surfaceId : undefined}
                 onTargetChange={handleDetailTargetChange}
                 onPreviewReady={handlePreviewPaintable}

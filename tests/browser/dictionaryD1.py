@@ -6,19 +6,25 @@ from fixtures import ADMIN_USER, FixtureProxy, GalleryFixtures, create_context, 
 from runtime import launch_browser, output_dir, parse_runner_args
 
 
-def open_entry(page, name):
-    # The picture and its comments can still be fetching. Synchronize on this exact lookup,
-    # not on unrelated network activity or on an SSR-rendered button alone.
-    label = "查看词条 " + name if ":" in name else name
+def open_entry(page, name, *, section="regular"):
+    # Server-rendered chips are visible before hydration. Wait for the detail, not its media.
+    expect(page.locator("html")).to_have_attribute("data-image-hero-state", "detail-idle")
+    group = page.locator(f'[data-image-detail-tag-section="{section}"]')
+    label = name
+    if section != "regular":
+        label = name.split(":", 1)[1]
+        expect(group.get_by_role("button")).to_have_count(1)
 
     def matches(response):
         url = urlparse(response.url)
         return url.path == "/api/v1/dictionary/tags/exact" and parse_qs(url.query).get("name") == [name]
 
     with page.expect_response(matches) as result:
-        page.get_by_role("button", name=label, exact=True).first.click()
+        group.get_by_role("button", name=label, exact=True).click()
     assert result.value.ok, result.value.status
-    expect(page.get_by_text("中文名", exact=True)).to_be_visible()
+    dialog = page.get_by_role("dialog", name=name, exact=True)
+    expect(dialog.get_by_text("中文名", exact=True)).to_be_visible()
+    return dialog
 
 
 def exercise(browser, base, upstream, width):
@@ -224,23 +230,26 @@ def exercise(browser, base, upstream, width):
             "search, deep link, independent flags, stale-safe write and failed read",
             flush=True,
         )
-        for index, prefix in enumerate(("oc", "artist"), start=6):
+        detail = base + "/pic/2000000003"
+        for index, (prefix, section) in enumerate((("oc", "ocs"), ("artist", "artists")), start=6):
             name = prefix + ":pony"
             tags.append(dict(tags[3], id=index, en=name, category=prefix))
-            # Wait for the tag control below, not for unrelated full-resolution media to stop loading.
-            page.goto(base + "/pic/2000000003", wait_until="domcontentloaded")
-            open_entry(page, name)
-            link = page.get_by_role("link", name="编辑词条", exact=True)
+            page.goto(detail, wait_until="domcontentloaded")
+            dialog = open_entry(page, name, section=section)
+            expect(page).to_have_url(detail)
+            link = dialog.get_by_role("link", name="编辑词条", exact=True)
             expect(link).to_be_visible()
             assert exact[-1] == ("/api/v1/dictionary/tags/exact", name)
             assert parse_qs(urlparse(link.get_attribute("href")).query)["editTag"] == [name]
             if prefix == "oc":
                 page.screenshot(path=out / f"tag-{width}.png")
-        print("PASS", width, "OC and artist names retain their namespaces", flush=True)
+            dialog.get_by_role("button", name="搜索此标签", exact=True).click()
+            expect(page).to_have_url(base + "/search?" + urlencode({"q": name}))
+        print("PASS", width, "OC and artist chips open entries before explicit namespaced search", flush=True)
         if width > 600:
             page.goto(base + "/pic/1000", wait_until="domcontentloaded")
-            open_entry(page, "pony")
-            edit = page.get_by_role("link", name="编辑词条", exact=True)
+            dialog = open_entry(page, "pony")
+            edit = dialog.get_by_role("link", name="编辑词条", exact=True)
             expect(edit).to_be_visible()
             assert exact[-1] == ("/api/v1/dictionary/tags/exact", "pony")
             with ctx.expect_page() as opened:
@@ -263,8 +272,8 @@ def exercise(browser, base, upstream, width):
                 try:
                     pic = alt.new_page()
                     pic.goto(base + "/pic/1000", wait_until="domcontentloaded")
-                    open_entry(pic, "pony")
-                    expect(pic.get_by_role("link", name="编辑词条", exact=True)).to_have_count(
+                    dialog = open_entry(pic, "pony")
+                    expect(dialog.get_by_role("link", name="编辑词条", exact=True)).to_have_count(
                         int(role == "editor")
                     )
                 finally:

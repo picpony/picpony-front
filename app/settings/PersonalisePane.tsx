@@ -9,14 +9,14 @@ import PoniesSettings from '@/components/desktopPonies/PoniesSettings';
  * own heading and rows. Appearance and mascot device preferences work signed out; cloud sync
  * and desktop pony selection use the account when required.
  */
-export default function PersonalisePane({ signedIn }: { signedIn: boolean }) {
+export default function PersonalisePane({ signedIn, active }: { signedIn: boolean; active: boolean }) {
   return (
     <div>
       <PaletteSection signedIn={signedIn} />
       <MotionSection signedIn={signedIn} />
       <DetailLayoutSection signedIn={signedIn} />
       <MascotSettings />
-      <PoniesSettings />
+      <PoniesSettings active={active} />
     </div>
   );
 }

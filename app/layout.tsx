@@ -434,12 +434,8 @@ export default async function RootLayout({
         <script type="text/javascript" dangerouslySetInnerHTML={{ __html: inlineRoutePolicyScript(routePolicy) }} />
       </head>
 
-      {/* **The splash is first in the byte stream** unless 入场动画 is 关闭: its mark writes itself
-          on full-screen, and it leaves when the page has loaded (不阻塞, the default) or when the
-          mark has landed (阻塞). Either way it lifts by itself at its deadline when the script is
-          late — it used to wait for the shell to hydrate, 6–10s on a slow phone and for ever with
-          scripting off (`SplashScreen`). Not over the maintenance screen: there is no app behind
-          it to enter. */}
+      {/* Both the static and animated splash paint before hydration and have a CSS deadline.
+          Never cover maintenance. */}
       <body className="h-full flex flex-col overflow-hidden">
         {entrance !== 'off' && entranceTier === 'standard' && !maintenanceLocked && <SplashScreen />}
         <MediaSizeProvider value={mediaSizes} accelerated={accelerated} method={mediaMethod}>

@@ -173,27 +173,19 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
                 ))}
               </FormGrid>
               <div>
-                <p id="announcement-content-label" className="mb-2 text-body-m text-on-surface">
-                  公告正文
-                </p>
+                <p className="mb-2 text-body-m text-on-surface">公告正文</p>
                 <MarkdownEditor
                   size="post"
                   label="公告正文"
                   value={String(draft.content)}
                   disabled={publish.busy}
                   onUploadingChange={setUploading}
-                  invalid={Boolean(errors.content)}
-                  describedBy={errors.content ? 'announcement-content-error' : 'announcement-content-label'}
+                  error={errors.content}
                   onChange={(content) => {
                     setDraft({ ...draft, content });
                     setErrors({});
                   }}
                 />
-                {errors.content && (
-                  <p id="announcement-content-error" role="alert" className="mt-2 text-body-s text-error">
-                    {errors.content}
-                  </p>
-                )}
               </div>
               <FormActions>
                 <Button

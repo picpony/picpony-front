@@ -14,7 +14,6 @@ const virtual = {
     exports.MOTION_SPEED_SCALE={fast:0.7,default:1,slow:1.4};exports.CUSTOM_PALETTE='custom';`,
   '@/lib/appScroller': `exports.getAppScroller=()=>null;exports.heroOwnsScreen=()=>false;exports.setHeroBusyCheck=()=>{};`,
   '@/lib/pageTransit': `exports.notifyThemeWipeStart=()=>{};exports.routeTransitActive=()=>false;exports.setThemeWipeGuard=()=>{};`,
-  '@/lib/tabIntent': `exports.setTabIntent=()=>{};exports.tabIntent=()=>null;`,
   '@/lib/masonry': `exports.replacedSkeleton=()=>false;`,
   '@/lib/utils': `exports.runWhenIdle=f=>{const t=setTimeout(f,0);return()=>clearTimeout(t)};exports.clamp01=v=>Math.min(1,Math.max(0,v));`,
   '@/lib/tabScroll': `exports.recallTabScroll=()=>undefined;exports.rememberTabScroll=()=>{};exports.tabPanelTop=()=>0;exports.TAB_SHARED_CHROME_PX=64;`,

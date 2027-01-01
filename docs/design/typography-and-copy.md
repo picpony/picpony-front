@@ -62,7 +62,7 @@ The host names a type role: post body `body-l`, reply `body-m`. Keep first/last-
 
 `RichTextEditor` exposes only formats the renderer supports: emphasis, colour/highlight, two heading levels, lists, alignment, links, images and tables.
 
-Do not restore unsupported font size, indent, image-width or full-width-table controls. The toolbar exposes an overflow menu according to its own width.
+Do not restore unsupported font size, indent, image-width or full-width-table controls.
 
 `format="markdown"` is the editor for a field stored as Markdown and read back through
 `MarkdownRenderer` — a tag's description, an announcement's or a notice's body. Import it as
@@ -85,9 +85,15 @@ published post and the test fixtures speak); the toolbar, its panels and every c
 repository's own DOM, so nothing of the engine's interface ships.
 
 `components/RichTextEditor.css` scopes the editor to the field and stays behind the editor's
-lazy boundary. Toolbar controls use the shared state layer, ripple, focus ring and disabled ink;
-format toggles expose `aria-pressed`. Tools take the 32 dp step under a fine pointer and the
-touch floor under a finger, with 4 dp insets around the bar.
+lazy boundary. The writing area follows the text field’s horizontal inset. Pass validation text
+as `error`; `Field` owns the support row. The editor keeps external `describedBy` IDs alongside
+that row. Panel fields have their own validation.
+
+Use `IconButton size="sm"` with `touch-size` for all tools, including `更多格式`. The toolbar
+keeps 4 dp insets and measures the actual buttons and gaps. Remove dividers before moving
+less frequent tools into a second section. Opening it keeps the first row in place.
+Format toggles report `aria-pressed`; popup triggers and the disclosure use `aria-expanded`
+and the same selected shape. One-shot commands stay neutral.
 
 `RichTextEditorPanels` uses `Popover`, `Menu`, `Modal`, `Input`, `Button` and `IconButton` for
 every editor panel, including contextual link, image and table actions. Shared components own
@@ -105,9 +111,15 @@ When inserting a link, a changed label replaces just the selected text. An uncha
 label keeps the selection and its formatting, or uses the URL if nothing is selected. Undoing
 the insertion leaves the preceding typing intact.
 
-Toolbar pointer presses, including `更多格式`, preserve the editing caret. Undo and redo are
-disabled when their history stack is empty; an external content replacement starts a new history baseline.
-The expanded toolbar follows `FollowHeight`'s layout spring rather than jumping between rows.
+Toolbar pointer presses, including `更多格式`, preserve the editing caret. Activating the same
+popup trigger again closes its panel and restores the selection. When a resize folds a focused
+tool away, focus moves to `更多格式`. A detached popup closes; a modal stays open. In a reply,
+Ctrl/⌘+Enter inside a portalled panel must not send the draft.
+
+Undo and redo are disabled when their history stack is empty; an external content replacement
+starts a new history baseline.
+`Collapse` reveals the extra tools and makes them inert on close. `FollowHeight` tracks wrapping
+inside that section. The disclosure arrow turns on `fastSpatial`; the other glyphs stay still.
 
 ## Copy
 

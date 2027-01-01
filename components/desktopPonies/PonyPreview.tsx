@@ -4,13 +4,14 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { MdImageNotSupported } from '@/components/icons/settings';
 import LoadingIndicator from '@/components/LoadingIndicator';
 import { ICON } from '@/lib/icons';
+import { cn } from '@/lib/utils';
 import type { PonyChoice } from '@/lib/api/desktopPonies';
 import { ponyPreview } from '@/lib/desktopPonies/chooser';
 import styles from './PoniesSettings.module.css';
 
 /** Static first frame, so there is no animation to stop on hidden/reduced/off screens. */
-export default function PonyPreview({ pony }: { pony: PonyChoice }) {
-  const src = ponyPreview(pony);
+export default function PonyPreview({ pony, compact = false }: { pony?: PonyChoice; compact?: boolean }) {
+  const src = pony ? ponyPreview(pony) : null;
   const imgRef = useRef<HTMLImageElement>(null);
   /* Keyed on `src` so changing `pony` without remounting resets load/failure state cleanly. */
   const [status, setStatus] = useState<{ src: string; kind: 'loaded' | 'failed' } | null>(null);
@@ -25,11 +26,11 @@ export default function PonyPreview({ pony }: { pony: PonyChoice }) {
   }, [src]);
 
   return (
-    <span className={styles.preview} aria-hidden="true">
+    <span className={compact ? styles.thumbnail : styles.preview} aria-hidden="true">
       {!src || failed ? (
-        <span className="flex flex-col items-center gap-2 text-on-surface-variant">
+        <span className="flex flex-col items-center gap-2">
           <MdImageNotSupported size={ICON.standard} />
-          <span className="text-body-s">预览暂不可用</span>
+          {!compact && <span className="text-body-s">预览暂不可用</span>}
         </span>
       ) : (
         <>
@@ -42,10 +43,10 @@ export default function PonyPreview({ pony }: { pony: PonyChoice }) {
             alt=""
             width={112}
             height={96}
-            loading="lazy"
+            loading={compact ? 'eager' : 'lazy'}
             decoding="async"
             draggable={false}
-            className={`${styles.sprite} ${loaded ? '' : 'invisible'}`}
+            className={cn(compact ? styles.slotSprite : styles.sprite, !loaded && 'invisible')}
             onLoad={() => setStatus({ src, kind: 'loaded' })}
             onError={() => setStatus({ src, kind: 'failed' })}
           />

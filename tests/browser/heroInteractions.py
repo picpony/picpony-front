@@ -1365,6 +1365,65 @@ def lightbox_back(page, label):
     return {'layers': 'lightbox, then viewer'}
 
 
+def lightbox_zoom(page, label):
+    """A high-resolution original gets one anchored step; grabbing it again must only pan."""
+    from io import BytesIO
+    from PIL import Image
+
+    data = BytesIO()
+    Image.new('RGB', (3200, 2400), 'steelblue').save(data, 'PNG')
+    # A previous viewer on the same page may still hold its decoded thumbnail-sized original.
+    with page.context.new_page() as tab:
+        tab.route('**/3000/full.png', lambda route: route.fulfill(
+            content_type='image/png', body=data.getvalue(), headers={'access-control-allow-origin': '*'}))
+        tab.goto(BASE + '/pic/3000', wait_until='networkidle')
+        state(tab, 'detail-idle')
+        tab.locator('[data-image-detail-zoom]').click()
+        viewer = tab.locator('.pic-lightbox')
+        image = viewer.locator('.yarl__slide_current img')
+        expect(image).to_have_js_property('naturalWidth', 3200)
+        viewer.evaluate('v => Promise.all(v.getAnimations().map(a => a.finished))')
+        mobile = tab.viewport_size['width'] < 500
+        x, y = tab.viewport_size['width'] // 2 + 40, tab.viewport_size['height'] // 2
+        cdp = tab.context.new_cdp_session(tab) if mobile else None
+
+        def pose():
+            return image.evaluate("""async img => {
+              await Promise.all(img.parentElement.getAnimations().map(a => a.finished));
+              const {x, width} = img.getBoundingClientRect();
+              return [x + width / 2, width];
+            }""")
+
+        def drag(dx):
+            if mobile:
+                touch_swipe(tab, cdp, x, y, dx, steps=2, gap=0)
+            else:
+                tab.mouse.move(x, y)
+                tab.mouse.down()
+                tab.mouse.move(x + dx, y, steps=2)
+                tab.mouse.up()
+
+        center, width = pose()
+        if mobile:
+            tab.touchscreen.tap(x, y)
+            tab.touchscreen.tap(x, y)
+        else:
+            tab.mouse.dblclick(x, y)
+        zoomed, enlarged = pose()
+        drag(32)
+        drag(24)
+        moved, final = pose()
+        result = {'step': round(enlarged / width, 3), 'pan': round(moved - zoomed, 2), 'afterPan': round(final / width, 3)}
+        assert abs(enlarged / width - 1.5) < 0.01, result
+        assert abs((x - zoomed) - (x - center) * 1.5) < 1, result
+        assert abs(final - enlarged) < 1 and abs(moved - zoomed - 56) < 1, result
+        viewer.get_by_role('button', name='放大', exact=True).click()
+        assert abs(pose()[1] / enlarged - 1.5) < 0.01, 'Toolbar zoom must match double-tap'
+        tab.keyboard.press('-')
+        assert abs(pose()[1] - enlarged) < 1, 'Keyboard zoom must undo one toolbar step'
+        return result
+
+
 def lightbox_toast(page, label):
     """A failed Save stays actionable and announced in the viewer, including native fullscreen."""
     tab = page.context.new_page()
@@ -3252,6 +3311,7 @@ def run(browser, name, width, only=None):
                   ('step-back', lambda label: step_back(page,label)),
                   ('forward-replay', lambda label: forward_replay(page,label)),
                   ('lightbox-back', lambda label: lightbox_back(page,label)),
+                  ('lightbox-zoom', lambda label: lightbox_zoom(page,label)),
                   ('lightbox-toast', lambda label: lightbox_toast(page,label)),
                   ('detail-slideshow', lambda label: detail_slideshow(page,label)),
                   ('slideshow-preload', lambda label: slideshow_preload(page,fixtures,label)),

@@ -97,19 +97,22 @@ function loadTagListWithHarness(jsxRuntime, hooks = createReactHarness()) {
     'components/TagList.tsx',
     {
       react: hooks.react,
-      'react-icons/md': { MdInfoOutline: 'Info' },
-      '@/components/IconButton': { default: 'IconButton' },
       'react/jsx-runtime': jsxRuntime,
       '@/components/Button': { default: 'Button' },
       '@/components/Chip': { default: 'Chip' },
       '@/components/EmptyState': { default: 'EmptyState' },
       '@/components/FollowHeight': { default: 'FollowHeight' },
       '@/components/detail/DetailTagSections': tagSections,
-      '@/components/Tooltip': { useTooltip: () => ({ anchorRef: { current: null }, anchorProps: {}, tooltip: null }) },
+      '@/components/Tooltip': {
+        useTooltip: (label) => ({
+          anchorRef: { current: null },
+          anchorProps: label ? { 'data-tooltip-anchor': '' } : {},
+          tooltip: label ? { type: 'TooltipBubble', props: { label } } : null,
+        }),
+      },
       '@/lib/format': { formatCount: (n) => String(n) },
-      '@/lib/hero/runtime': { getImageHeroNavigation: () => null },
       '@/lib/tagCategories': tagCategories,
-      '@/lib/tagTranslations': { tagTranslationKey: (t) => t },
+      '@/lib/tagTranslations': { tagTranslationKey: (tag) => tag.toLowerCase() },
     },
     { window: { setTimeout: () => 1, clearTimeout() {} } },
   );
@@ -657,49 +660,10 @@ test('DetailBodyTail page presentation renders tags and info immediately without
   hooks.dispose();
 });
 
-test('TagChip keeps one stable Chip tree across async translations and navigateToTagSearch falls back when Hero router is unset', () => {
+test('TagChip keeps its button and selects the full tag across async translations', () => {
   const hooks = createReactHarness();
-  const tooltipLabels = [];
-  const assigned = [];
-  const tagSections = load('components/detail/DetailTagSections.tsx', {
-    'react/jsx-runtime': hooks.jsxRuntime,
-    '@/components/Skeleton': { default: 'Skeleton' },
-  });
-  const { default: TagList } = load(
-    'components/TagList.tsx',
-    {
-      react: hooks.react,
-      'react-icons/md': { MdInfoOutline: 'Info' },
-      '@/components/IconButton': { default: 'IconButton' },
-      'react/jsx-runtime': hooks.jsxRuntime,
-      '@/components/Button': { default: 'Button' },
-      '@/components/Chip': { default: 'Chip' },
-      '@/components/EmptyState': { default: 'EmptyState' },
-      '@/components/FollowHeight': { default: 'FollowHeight' },
-      '@/components/detail/DetailTagSections': tagSections,
-      '@/components/Tooltip': {
-        useTooltip: (label) => {
-          tooltipLabels.push(label);
-          return {
-            anchorRef: { current: null },
-            anchorProps: label ? { 'data-tooltip-anchor': '' } : {},
-            tooltip: label ? { type: 'TooltipBubble', props: { label } } : null,
-          };
-        },
-      },
-      '@/lib/format': { formatCount: (n) => String(n) },
-      '@/lib/hero/runtime': { getImageHeroNavigation: () => undefined },
-      '@/lib/tagCategories': tagCategories,
-      '@/lib/tagTranslations': { tagTranslationKey: (t) => t },
-    },
-    {
-      window: {
-        setTimeout: () => 1,
-        clearTimeout() {},
-        location: { assign: (href) => assigned.push(href) },
-      },
-    },
-  );
+  const { default: TagList } = loadTagListWithHarness(hooks.jsxRuntime, hooks);
+  const selected = [];
 
   const limits = { imageId: 1, artists: 16, ocs: 16, regular: 24 };
   const renderWith = (translations) => {
@@ -708,7 +672,7 @@ test('TagChip keeps one stable Chip tree across async translations and navigateT
         tags: ['artist:Twilight', 'pony'],
         visibleTagLimits: limits,
         translations,
-        onTagClick() {},
+        onTagClick: (tag) => selected.push(tag),
         onShowMore() {},
       }),
     );
@@ -729,21 +693,20 @@ test('TagChip keeps one stable Chip tree across async translations and navigateT
   assert.equal(ponyBefore.rendered.props.children[1], null);
 
   // Translated pass: TagList updates `applied` during render, so render twice like React's derived-state pass.
-  tooltipLabels.length = 0;
-  renderWith({ pony: '小马' });
-  const after = renderWith({ pony: '小马' });
+  const translations = { 'artist:twilight': '紫悦', pony: '小马' };
+  renderWith(translations);
+  const after = renderWith(translations);
   const ponyAfter = after.find((entry) => entry.tag === 'pony');
   assert.ok(ponyAfter);
   assert.equal(ponyAfter.rendered.type, hooks.jsxRuntime.Fragment);
   assert.equal(ponyAfter.rendered.props.children[0].type, 'Chip');
   assert.equal(ponyAfter.rendered.props.children[1].type, 'TooltipBubble');
-  assert.ok(tooltipLabels.includes('pony'), 'translated chip passes original tag to useTooltip');
+  assert.equal(ponyAfter.rendered.props.children[1].props.label, 'pony');
 
-  // Artist chip click falls back to window.location.assign when Hero navigation is not bound.
   const artist = after.find((entry) => entry.tag === 'Twilight');
-  assert.ok(artist);
+  assert.equal(artist.label, '紫悦');
   artist.rendered.props.children[0].props.onClick();
-  assert.deepEqual(assigned, ['/search?q=artist%3ATwilight']);
+  assert.deepEqual(selected, ['artist:Twilight']);
   hooks.dispose();
 });
 

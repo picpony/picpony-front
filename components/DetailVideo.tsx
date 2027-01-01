@@ -20,15 +20,20 @@ import {
 } from './detail/useDetailMediaHeroBridge';
 import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
+import type { FrameAsset, FrameLease } from '@/lib/hero/frameCache';
 import { directMediaUrl } from '@/lib/mediaRoute';
 import { isVideoCodecError } from '@/lib/videoFormat';
 import { cn } from '@/lib/utils';
+
+// Without a poster, some native controls paint an opaque backdrop over the frozen preview.
+const TRANSPARENT_POSTER = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>';
 
 type DetailVideoProps = {
   imageId: number;
   previewSrc?: string;
   previewKind?: 'image' | 'video';
-  /** Static Derpicdn `.gif` poster URL applied to `<video poster>`. */
+  previewFrame?: FrameAsset | null;
+  /** Derpicdn `.gif` poster. It may be animated. */
   posterSrc?: string;
   finalSrc: string;
   /** Optional `.mp4` fallback URL retried once when `finalSrc` fails with a codec error (code 3/4). */
@@ -99,10 +104,32 @@ function afterVideoFrame(video: HTMLVideoElement, callback: () => void) {
   };
 }
 
+function drawPreview(canvas: HTMLCanvasElement, source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement) {
+  const [width, height] =
+    source instanceof HTMLVideoElement
+      ? [source.videoWidth, source.videoHeight]
+      : source instanceof HTMLImageElement
+        ? [source.naturalWidth, source.naturalHeight]
+        : [source.width, source.height];
+  const context = canvas.getContext('2d');
+  if (!context || !width || !height) return false;
+  canvas.width = width;
+  canvas.height = height;
+  try {
+    // drawImage uses a GIF's first frame even when the gallery is already animating the same URL.
+    context.drawImage(source, 0, 0);
+    return true;
+  } catch {
+    // A discarded media frame must not block the final player or the Hero handoff.
+    return false;
+  }
+}
+
 export default function DetailVideo({
   imageId,
   previewSrc: preview,
   previewKind = 'image',
+  previewFrame,
   posterSrc: poster,
   finalSrc,
   fallbackSrc,
@@ -117,51 +144,45 @@ export default function DetailVideo({
   onMediaUnavailable,
 }: DetailVideoProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const previewVideoRef = useRef<HTMLVideoElement>(null);
-  const previewImgRef = useRef<HTMLImageElement>(null);
-  const previewSrc = previewKind === 'video' && preview ? directMediaUrl(preview) : preview;
-  const posterSrc = poster && directMediaUrl(poster);
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  // Reuse the card poster instead of downloading a hover video again for the handoff.
+  // A posterless banner may carry a time fragment; a paused preview must start at zero.
+  const videoPreview = previewKind === 'video' && !poster;
+  const previewSrc =
+    videoPreview && preview ? directMediaUrl(preview).split('#', 1)[0] : (poster && directMediaUrl(poster)) || preview;
   const [fallback, setFallback] = useState<{ source: string; url: string } | null>(null);
   const activeFinalSrc = fallback?.source === finalSrc ? fallback.url : finalSrc;
-  const propFinalSrcRef = useRef(finalSrc);
   const finalFrameLeaseRef = useRef<VideoFrameLease | null>(null);
-  const previewFrameLeaseRef = useRef<VideoFrameLease | null>(null);
   const hasPreview = Boolean(previewSrc);
   /* A retry is a fresh element: a `<video>` that errored keeps its error state. */
   const [reload, setReload] = useState(0);
+  const videoKey = `${reload}:${activeFinalSrc}`;
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const finalFailed = failedSrc === finalSrc;
-  /* Whether a frame is on screen — the placeholder holds until then (see `DetailImage`). */
-  const [paintedSrc, setPaintedSrc] = useState<string | null>(null);
-  const isPainted = paintedSrc === finalSrc;
+  // A preview can release the Hero flight, but only the current player can dismiss the indicator.
+  const [paintedKey, setPaintedKey] = useState<string | null>(null);
+  const isPainted = paintedKey === videoKey;
+  const [blockedKey, setBlockedKey] = useState<string | null>(null);
+  const showManualControls = !heroActive && !isPainted && blockedKey === videoKey;
   const [placeholderGone, setPlaceholderGone] = useState<string | null>(null);
   useLayoutEffect(() => {
-    propFinalSrcRef.current = finalSrc;
-  }, [finalSrc]);
-  useLayoutEffect(() => {
+    // Switching back to a previously played rendition still creates a new media element.
     const finalEl = videoRef.current;
-    const previewVid = previewVideoRef.current;
-    const previewImg = previewImgRef.current;
-    const ready = Boolean(
-      (finalEl && finalEl.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !finalEl.error) ||
-      (previewVid && previewVid.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !previewVid.error) ||
-      (previewImg && previewImg.complete && previewImg.naturalWidth > 0),
-    );
-    if (ready) {
-      setPaintedSrc(finalSrc);
-      setPlaceholderGone(finalSrc);
-    }
-  }, [activeFinalSrc, previewSrc, finalSrc, previewKind, reload]);
+    const readyKey =
+      finalEl && finalEl.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !finalEl.error ? videoKey : null;
+    setPaintedKey(readyKey);
+    setPlaceholderGone(readyKey);
+    setBlockedKey(null);
+  }, [videoKey]);
   useEffect(() => {
     if (!isPainted) return;
     const timer = window.setTimeout(
-      () => startTransition(() => setPlaceholderGone(finalSrc)),
+      () => startTransition(() => setPlaceholderGone(videoKey)),
       SPRING_MS.defaultEffects * MOTION_SPEED_SCALE.slow,
     );
     return () => window.clearTimeout(timer);
-  }, [finalSrc, isPainted]);
-  const showFailure = finalFailed;
-  const showPlaceholder = placeholderGone !== finalSrc && !finalFailed && !(heroActive && hasPreview);
+  }, [videoKey, isPainted]);
+  const showPlaceholder = placeholderGone !== videoKey && !finalFailed && !(heroActive && hasPreview);
 
   const cancelFinalReady = useCallback((owner?: HTMLVideoElement) => {
     const lease = finalFrameLeaseRef.current;
@@ -170,25 +191,14 @@ export default function DetailVideo({
     lease.cancel();
   }, []);
 
-  const cancelPreviewReady = useCallback((owner?: HTMLVideoElement) => {
-    const lease = previewFrameLeaseRef.current;
-    if (!lease || (owner && lease.video !== owner)) return;
-    previewFrameLeaseRef.current = null;
-    lease.cancel();
-  }, []);
-
-  const handlePreviewMarkedReady = useCallback(() => {
-    setPaintedSrc(propFinalSrcRef.current);
-  }, []);
-
   const handleFinalMarkedReady = useCallback(() => {
-    setPaintedSrc(propFinalSrcRef.current);
-  }, []);
+    setPaintedKey(videoKey);
+  }, [videoKey]);
 
   const handleFinalMarkedFailed = useCallback(() => {
     cancelFinalReady();
-    setFailedSrc(propFinalSrcRef.current);
-  }, [cancelFinalReady]);
+    setFailedSrc(finalSrc);
+  }, [cancelFinalReady, finalSrc]);
 
   const {
     targetRef,
@@ -210,11 +220,8 @@ export default function DetailVideo({
     onFinalReady,
     onPreviewFailed,
     onMediaUnavailable,
-    onPreviewMarkedReady: handlePreviewMarkedReady,
     onFinalMarkedReady: handleFinalMarkedReady,
-    onBeforePreviewFailed: cancelPreviewReady,
     onFinalMarkedFailed: handleFinalMarkedFailed,
-    onPreviewSourceChange: cancelPreviewReady,
     onFinalSourceChange: cancelFinalReady,
   });
 
@@ -229,18 +236,6 @@ export default function DetailVideo({
       if (!video) resetFinalReady();
     },
     [cancelFinalReady, resetFinalReady],
-  );
-
-  const setPreviewVideoRef = useCallback(
-    (video: HTMLVideoElement | null) => {
-      const previous = previewVideoRef.current;
-      if (previous && previous !== video) {
-        cancelPreviewReady(previous);
-        previous.pause();
-      }
-      previewVideoRef.current = video;
-    },
-    [cancelPreviewReady],
   );
 
   const handleFinalError = useCallback(
@@ -308,11 +303,11 @@ export default function DetailVideo({
     } else {
       if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) markFinalReady(video);
       void video.play().catch((error: unknown) => {
-        /* Low Power Mode / autoplay policy blocked play(): reveal the poster + native controls
-           so the reader can tap Play instead of hitting an invisible `pointer-events: none` layer. */
+        // Autoplay refusal needs a tappable player, not a false first-frame signal.
         if (error instanceof DOMException && error.name === 'AbortError') return;
         if (videoRef.current === video && video.isConnected && !video.error) {
-          markFinalPaintable();
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) markFinalReady(video);
+          else setBlockedKey(videoKey);
         }
       });
     }
@@ -320,17 +315,7 @@ export default function DetailVideo({
       cancelFinalReady(video);
       video.pause();
     };
-  }, [activeFinalSrc, cancelFinalReady, heroActive, markFinalPaintable, markFinalReady, reload]);
-
-  useEffect(() => {
-    const previewVideo = previewVideoRef.current;
-    if (!previewVideo) return;
-    if (!heroActive) previewVideo.pause();
-    return () => {
-      cancelPreviewReady(previewVideo);
-      previewVideo.pause();
-    };
-  }, [previewSrc, cancelPreviewReady, heroActive, previewKind]);
+  }, [cancelFinalReady, heroActive, markFinalReady, videoKey]);
 
   const handleFinalLoaded = useCallback(
     (event: SyntheticEvent<HTMLVideoElement>) => {
@@ -339,52 +324,39 @@ export default function DetailVideo({
     [markFinalReady],
   );
 
-  const handlePreviewVideoLoaded = useCallback(
-    (event: SyntheticEvent<HTMLVideoElement>) => {
-      const video = event.currentTarget;
-      if (sourceRef.current.previewSrc !== previewSrc || previewVideoRef.current !== video) return;
-      const loadedSrc = video.currentSrc;
-      cancelPreviewReady();
-      let cancel = () => {};
-      cancel = afterVideoFrame(video, () => {
-        if (previewFrameLeaseRef.current?.cancel === cancel) previewFrameLeaseRef.current = null;
-        if (
-          sourceRef.current.previewSrc !== previewSrc ||
-          previewVideoRef.current !== video ||
-          !video.isConnected ||
-          video.currentSrc !== loadedSrc ||
-          video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
-        ) {
-          return;
-        }
-        markPreviewReady();
-      });
-      previewFrameLeaseRef.current = { video, cancel };
-    },
-    [previewSrc, cancelPreviewReady, markPreviewReady, sourceRef],
-  );
+  // Do not hold the opening flight behind a second network read. Keep its still until
+  // the poster or the first frame of a posterless preview is decoded.
+  useLayoutEffect(() => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas || !previewFrame?.alive()) return;
+    let lease: FrameLease;
+    try {
+      lease = previewFrame.acquire();
+    } catch {
+      // A concurrently leased frame may be unavailable. The preview can still decode.
+      return;
+    }
+    try {
+      if (drawPreview(canvas, lease.canvas)) markPreviewReady();
+    } finally {
+      lease.release();
+    }
+  }, [markPreviewReady, previewFrame, previewSrc]);
 
-  const handlePreviewImageLoaded = useCallback(
-    (event: SyntheticEvent<HTMLImageElement>) => {
-      const image = event.currentTarget;
-      const loadedSrc = image.currentSrc;
-      void image
-        .decode()
-        .catch(() => undefined)
-        .then(() => {
-          requestAnimationFrame(() => {
-            if (
-              sourceRef.current.previewSrc === previewSrc &&
-              image.isConnected &&
-              image.currentSrc === loadedSrc &&
-              image.naturalWidth > 0
-            ) {
-              markPreviewReady();
-            }
-          });
-        });
+  const handlePreviewLoaded = useCallback(
+    (event: SyntheticEvent<HTMLImageElement | HTMLVideoElement>) => {
+      const media = event.currentTarget;
+      const canvas = previewCanvasRef.current;
+      if (!canvas || !media.isConnected || sourceRef.current.previewSrc !== previewSrc) return;
+      if (!drawPreview(canvas, media)) {
+        markPreviewFailed();
+        return;
+      }
+      requestAnimationFrame(() => {
+        if (previewCanvasRef.current === canvas && canvas.isConnected) markPreviewReady();
+      });
     },
-    [previewSrc, markPreviewReady, sourceRef],
+    [previewSrc, markPreviewReady, markPreviewFailed, sourceRef],
   );
 
   return (
@@ -403,7 +375,7 @@ export default function DetailVideo({
           paused={isPainted}
           settled={isPainted}
           className={cn(
-            'rounded-lg bg-surface-container-low transition-opacity spring-default-effects',
+            'pointer-events-none z-20 rounded-lg bg-transparent transition-opacity spring-default-effects',
             isPainted ? 'opacity-0' : 'opacity-100',
           )}
         />
@@ -414,10 +386,10 @@ export default function DetailVideo({
            policy refuses sound — the same picture behaved two ways depending on how it was
            reached. The controls carry the volume, so sound is one press away. */
         <video
-          key={`${reload}:${activeFinalSrc}`}
+          key={videoKey}
           ref={setFinalVideoRef}
           src={activeFinalSrc}
-          poster={posterSrc || undefined}
+          poster={showManualControls ? TRANSPARENT_POSTER : undefined}
           aria-label={heroActive ? undefined : alt}
           aria-hidden={heroActive ? 'true' : undefined}
           controls={!heroActive}
@@ -427,51 +399,61 @@ export default function DetailVideo({
           playsInline
           preload="auto"
           onLoadedData={handleFinalLoaded}
+          onCanPlay={handleFinalLoaded}
           onError={handleFinalError}
           data-image-detail-layer="final"
           className={cn(
-            'image-detail-final absolute inset-0 z-0 block h-full w-full object-contain',
+            'absolute inset-0 block h-full w-full object-contain',
+            showManualControls ? 'z-15' : 'image-detail-final z-0',
             !previewSrc && 'transition-opacity spring-default-effects',
           )}
         />
       )}
-      {showFailure && (
+      {finalFailed && (
         <div className="absolute inset-0 z-20 scrollbar-hide flex flex-col overflow-auto [&>*]:my-auto [&>*]:shrink-0 bg-surface-container-low p-2">
           <ErrorRetry size="inline" title="视频加载失败" onRetry={retryFinal} />
         </div>
       )}
       {previewSrc &&
-        (previewKind === 'video' ? (
+        (videoPreview ? (
           <video
             key={previewSrc}
-            ref={setPreviewVideoRef}
             src={previewSrc}
-            poster={posterSrc || undefined}
             aria-hidden="true"
             muted
             playsInline
             preload="auto"
-            onLoadedData={handlePreviewVideoLoaded}
+            onLoadedData={handlePreviewLoaded}
             onError={markPreviewFailed}
             data-image-detail-layer="preview"
-            className="image-detail-preview-native pointer-events-none absolute inset-0 z-10 block h-full w-full object-contain transition-opacity spring-fast-effects"
+            className="image-detail-preview-native absolute size-0 transition-opacity spring-fast-effects"
           />
         ) : (
+          // Keep the source available to Hero for return capture; only its canvas paints.
           <Image
-            ref={previewImgRef}
+            key={previewSrc}
             src={previewSrc}
             alt=""
             aria-hidden="true"
-            fill
+            width={0}
+            height={0}
             loading="eager"
             fetchPriority={heroActive ? 'low' : 'high'}
             unoptimized
-            onLoad={handlePreviewImageLoaded}
+            onLoad={handlePreviewLoaded}
             onError={markPreviewFailed}
             data-image-detail-layer="preview"
-            className="image-detail-preview-native pointer-events-none absolute inset-0 z-10 block h-full w-full object-contain transition-opacity spring-fast-effects"
+            className="image-detail-preview-native absolute size-0 transition-opacity spring-fast-effects"
           />
         ))}
+      {previewSrc && (
+        <canvas
+          key={`frame:${previewSrc}`}
+          ref={previewCanvasRef}
+          aria-hidden="true"
+          className="image-detail-preview-native pointer-events-none absolute inset-0 z-10 block h-full w-full object-contain transition-opacity spring-fast-effects"
+        />
+      )}
     </div>
   );
 }

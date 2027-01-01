@@ -55,6 +55,10 @@ function draftOf(post: ForumPost): { draft: ForumDraft; kept: KeptGroups | null 
     content: post.content,
     cover: post.cover_image,
   };
+  // The API stores the cover, not the switch. An image post without a cover opted out.
+  if (post.category !== 'taggroups' && !post.cover_image && firstImageOf(post.content)) {
+    base.firstImageAsCover = false;
+  }
   if (post.category === 'commission') {
     return { draft: { ...base, commissionLink: post.commission_link }, kept: null };
   }
@@ -70,6 +74,13 @@ function draftOf(post: ForumPost): { draft: ForumDraft; kept: KeptGroups | null 
     };
   }
   return { draft: base, kept: null };
+}
+
+function coverOf({ category, cover, firstImageAsCover, content }: ForumDraft): string | null {
+  if (category === 'taggroups') return null;
+  if (cover || !firstImageAsCover) return cover;
+  const first = firstImageOf(content);
+  return first ? storedAssetPath(first) : null;
 }
 
 const sameDraft = (a: ForumDraft, b: ForumDraft) => JSON.stringify(a) === JSON.stringify(b);
@@ -149,7 +160,6 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
   const editor = useRef<RichTextEditorHandle>(null);
   const categoryId = useId();
   const contentId = useId();
-  const contentErrorId = useId();
 
   /* ----- the draft on this device ---------------------------------------------------------- */
 
@@ -209,11 +219,6 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
     if (field && errors[field]) setErrors((current) => ({ ...current, [field]: undefined }));
   };
 
-  const addImage = (path: string) =>
-    setDraft((current) =>
-      current.images.includes(path) ? current : { ...current, images: [...current.images, path] },
-    );
-
   /* ----- sending ------------------------------------------------------------------------- */
 
   const validate = (): Errors => {
@@ -242,20 +247,14 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
   };
 
   const bodyOf = (): ForumPostInput => {
-    const content = draft.content.trim();
-    const category = draft.category;
-    let cover: string | null = null;
-    if (category !== 'taggroups') {
-      const first = draft.firstImageAsCover ? (firstImageOf(content) ?? draft.images[0] ?? null) : null;
-      cover = draft.cover ?? (first ? storedAssetPath(first) : null);
-    }
+    const { category } = draft;
     return {
       title: draft.title.trim(),
       excerpt: draft.excerpt.trim(),
       category,
-      content: category === 'taggroups' ? draft.groupsDescription.trim() : content,
+      content: (category === 'taggroups' ? draft.groupsDescription : draft.content).trim(),
       commission_link: category === 'commission' ? draft.commissionLink.trim() : '',
-      cover_image: cover,
+      cover_image: coverOf(draft),
       shared_groups:
         category === 'taggroups' ? sharedGroupsOf(draft.groups, shareableGroups.peek({ token }).data, kept) : null,
     };
@@ -389,17 +388,10 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
             size="post"
             label="正文"
             placeholder={category === 'commission' ? '输入约稿说明（价格、周期、要求等）…' : '输入帖子内容…'}
-            invalid={Boolean(errors.content)}
-            describedBy={errors.content ? contentErrorId : undefined}
+            error={errors.content}
             handleRef={editor}
-            onUploaded={addImage}
             onUploadingChange={setEditorBusy}
           />
-          {errors.content && (
-            <p id={contentErrorId} role="alert" className="mt-1 text-body-s text-error">
-              {errors.content}
-            </p>
-          )}
         </div>
       )}
 
@@ -440,14 +432,7 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
 
       {showEditor && (
         <div className="space-y-2">
-          <CoverField
-            value={draft.cover}
-            onChange={(path) => {
-              set('cover', path);
-              if (path) addImage(path);
-            }}
-            onBusyChange={setCoverBusy}
-          />
+          <CoverField value={draft.cover} onChange={(path) => set('cover', path)} onBusyChange={setCoverBusy} />
           {!draft.cover && (
             <ToggleSwitch
               layout="row"

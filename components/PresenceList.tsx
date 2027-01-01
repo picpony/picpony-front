@@ -307,6 +307,9 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
       return focus || back ? { concealed: false, rects: null, glide: false, followers: [], focus } : null;
     }
     const rects = new Map<Element, DOMRect>();
+    // A local list rides the height spring of any rows above it. Measure only movement
+    // within its own container, including when siblings change in the same commit.
+    if (this.props.local) rects.set(this.container, this.container.getBoundingClientRect());
     for (const el of this.elements()) rects.set(el, el.getBoundingClientRect());
     const glide = tier === 'standard';
     const followers = glide && !this.props.local ? this.followers() : [];
@@ -400,7 +403,8 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
         returning.set(el, el.getAnimations());
       }
     }
-    const origin = frozen.size > 0 ? this.originOf(container) : null;
+    const localBefore = rects.get(container);
+    const origin = frozen.size > 0 ? this.originOf(container, localBefore) : null;
 
     /* Writes: pin what has just left, unpin what came back, and drop every running move so the
        boxes read next are the layout's own. */
@@ -445,6 +449,9 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
 
     /* Reads: where everything is now. */
     const now = snapshot.glide ? new Map(movers.map((el) => [el, el.getBoundingClientRect()] as const)) : null;
+    const localAfter = now && localBefore ? container.getBoundingClientRect() : null;
+    const shiftX = localBefore && localAfter ? localAfter.left - localBefore.left : 0;
+    const shiftY = localBefore && localAfter ? localAfter.top - localBefore.top : 0;
 
     /* Writes: every move, every arrival, every departure. */
     const move = springTiming('layout', 'list');
@@ -467,8 +474,8 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
       }
       const is = now?.get(el);
       if (!is) continue;
-      const dx = was.left - is.left;
-      const dy = was.top - is.top;
+      const dx = was.left - is.left + shiftX;
+      const dy = was.top - is.top + shiftY;
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
       const animation = el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], move);
       moving.set(el, animation);
@@ -606,9 +613,9 @@ export default class PresenceList<T> extends Component<Props<T>, State<T>> {
   }
 
   /** The container's padding box on screen, which `position: absolute` children are placed against. */
-  private originOf(container: HTMLElement): DOMRect {
+  private originOf(container: HTMLElement, before?: DOMRect): DOMRect {
     if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
-    const rect = container.getBoundingClientRect();
+    const rect = before ?? container.getBoundingClientRect();
     return new DOMRect(
       rect.left + container.clientLeft - container.scrollLeft,
       rect.top + container.clientTop - container.scrollTop,

@@ -36,13 +36,9 @@
 import { afterFirstFrame } from '@/lib/afterFirstFrame';
 import { settleHistoryLayers } from '@/lib/historyLayers';
 import { currentPageRun, pushListEntry } from '@/lib/pageHistory';
+import { homeTabIntent as intent, homeTabOf, type HomeTab } from '@/lib/tabIntent';
 
-export type HomeTab = 'gallery' | 'forum';
-
-export function homeTabOf(search: URLSearchParams | string): HomeTab {
-  const params = typeof search === 'string' ? new URLSearchParams(search) : search;
-  return params.get('tab') === 'forum' ? 'forum' : 'gallery';
-}
+export { homeTabOf, homeTabSettled, homeTabTarget, isHomeTabWaypoint, type HomeTab } from '@/lib/tabIntent';
 
 /** The home URL for `tab`, keeping every other parameter the current one carries. */
 export function homeTabHref(tab: HomeTab, search: string = window.location.search): string {
@@ -93,17 +89,13 @@ function galleryIsBehind(turns: number, root: string | undefined): boolean {
   return root !== undefined && fromGallery.has(root);
 }
 
-/* The tab the latest request asked for, and whether a write is waiting for history to be
-   ours to write — an overlay's entry to be unwound, or our own traversal to land. The latest
-   request wins; a burst of taps settles on the last one. */
-let wanted: HomeTab | null = null;
+// A single deferred write serves all taps until the first frame or next input.
 let waiting = false;
-let traversing = false;
 
 function applyWanted(): void {
   waiting = false;
-  const to = wanted;
-  wanted = null;
+  const to = intent.wanted;
+  intent.wanted = null;
   if (!to || window.location.pathname !== '/' || homeTabOf(window.location.search) === to) return;
   if (to === 'forum') {
     pushForum(homeTabHref('forum'));
@@ -111,11 +103,11 @@ function applyWanted(): void {
   }
   const { depth: turns, root } = currentPageRun();
   if (galleryIsBehind(turns, root)) {
-    traversing = true;
+    intent.traversing = true;
     const landed = () => {
       window.removeEventListener('popstate', landed);
-      traversing = false;
-      if (wanted) schedule();
+      intent.traversing = false;
+      if (intent.wanted) schedule();
     };
     window.addEventListener('popstate', landed);
     if (turns) window.history.go(-1 - turns);
@@ -126,7 +118,7 @@ function applyWanted(): void {
 }
 
 function schedule(): void {
-  if (waiting || traversing) return;
+  if (waiting || intent.traversing) return;
   waiting = true;
   /* An open overlay holds a same-URL entry above the page (`lib/historyLayers.ts`); deciding
      push / back / replace against *that* entry would read the page itself as "the entry
@@ -139,7 +131,7 @@ function schedule(): void {
       cancelOn: ['popstate'],
       onCancel: () => {
         waiting = false;
-        wanted = null;
+        intent.wanted = null;
       },
     });
   void settleHistoryLayers().then(deferred, deferred);
@@ -151,7 +143,7 @@ function schedule(): void {
  */
 export function writeHomeTab(to: HomeTab): void {
   if (typeof window === 'undefined' || window.location.pathname !== '/') return;
-  wanted = to;
+  intent.wanted = to;
   schedule();
 }
 

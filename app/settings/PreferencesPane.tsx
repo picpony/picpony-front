@@ -8,7 +8,7 @@ import Select from '@/components/Select';
 import { ICON } from '@/lib/icons';
 import { LS_KEYS } from '@/lib/constants';
 import { useSession, useStoredBoolean } from '@/lib/hooks';
-import { changeSyncedSetting, spoilersBlockedBy, useSyncedSetting } from '@/lib/settingsSync';
+import { SPOILERS_MIN_AGE, changeSyncedSetting, spoilersBlockedBy, useSyncedSetting } from '@/lib/settingsSync';
 import LinesSection from './LinesSection';
 import FavoritesSection from './FavoritesSection';
 import { SettingsPair } from './SettingsGroup';
@@ -25,9 +25,9 @@ const FILTER_DESCRIPTIONS: Record<string, string> = {
 };
 
 const SPOILERS_BLOCKED: Record<NonNullable<ReturnType<typeof spoilersBlockedBy>>, string> = {
-  'signed-out': '中等限制需登录，并在个人资料中设置生日（年满 16 岁）',
-  'no-birthday': '中等限制需在个人资料中设置生日（年满 16 岁）',
-  'too-young': '中等限制需年满 16 岁',
+  'signed-out': `中等限制需登录，并在个人资料中设置生日（年满 ${SPOILERS_MIN_AGE} 岁）`,
+  'no-birthday': `中等限制需在个人资料中设置生日（年满 ${SPOILERS_MIN_AGE} 岁）`,
+  'too-young': `中等限制需年满 ${SPOILERS_MIN_AGE} 岁`,
 };
 
 /* No 相关度: it was never a Philomena field, and a default cannot know whether the query it meets
@@ -53,6 +53,7 @@ export default function PreferencesPane({
   const { user } = useSession();
   const developer = useStoredBoolean(LS_KEYS.developer);
   const filter = useSyncedSetting('contentFilter');
+  const showSidebarContentFilter = useSyncedSetting('showSidebarContentFilter');
   const banAnthro = useSyncedSetting('banAnthro');
   const banDiscomfort = useSyncedSetting('banDiscomfort');
   const onlyPony = useSyncedSetting('onlyPony');
@@ -108,12 +109,20 @@ export default function PreferencesPane({
             />
           }
         />
-        <SwitchRow
-          label="屏蔽敏感或不适内容"
-          description="隐藏肥胖、惊悚、政治及部分恋物题材"
-          checked={banDiscomfort}
-          onChange={(on) => changeSyncedSetting('banDiscomfort', on)}
-        />
+        <SettingsPair>
+          <SwitchRow
+            label="显示侧边栏分级滑块"
+            description={blocked ? '满足「中等限制」条件后显示' : '在首页快速切换内容分级'}
+            checked={showSidebarContentFilter}
+            onChange={(on) => changeSyncedSetting('showSidebarContentFilter', on)}
+          />
+          <SwitchRow
+            label="屏蔽敏感或不适内容"
+            description="隐藏肥胖、惊悚、政治及部分恋物题材"
+            checked={banDiscomfort}
+            onChange={(on) => changeSyncedSetting('banDiscomfort', on)}
+          />
+        </SettingsPair>
         <SettingsPair>
           <SwitchRow
             label="隐藏类人生物"

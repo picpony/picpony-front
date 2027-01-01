@@ -37,7 +37,7 @@ export function filterPonies(
         (!onlySelected || selected.includes(pony.name)) &&
         terms.every((term) => `${pony.name} ${pony.path}`.toLocaleLowerCase('en-US').includes(term)),
     )
-    .sort((a, b) => rank(a.path) - rank(b.path));
+    .sort((a, b) => (onlySelected ? selected.indexOf(a.name) - selected.indexOf(b.name) : rank(a.path) - rank(b.path)));
 }
 export function samePonySelection(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((name) => b.includes(name));

@@ -16,6 +16,7 @@ import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/r
 import { closeHistory } from '@tiptap/pm/history';
 import { NodeSelection } from '@tiptap/pm/state';
 import {
+  MdExpandMore,
   MdFormatAlignCenter,
   MdFormatAlignLeft,
   MdFormatAlignRight,
@@ -46,10 +47,12 @@ import {
   rememberMediaPreview,
   storedMediaText,
 } from '@/lib/mediaPreview';
-import { ICON } from '@/lib/icons';
-import { useTooltip } from '@/components/Tooltip';
+import Collapse from '@/components/Collapse';
+import { Field, useFieldControl } from '@/components/Field';
+import IconButton from '@/components/IconButton';
 import RichTextEditorPanels, {
   type EditorFormPanel,
+  type EditorToolPopup,
   type RichTextEditorPanelsHandle,
 } from '@/components/RichTextEditorPanels';
 import FollowHeight from '@/components/FollowHeight';
@@ -82,13 +85,12 @@ interface RichTextEditorProps {
    * which `MarkdownRenderer` reads. Defaults to `bbcode`.
    */
   format?: RichTextEditorFormat;
-  /** The field is in error: the boundary takes the error role, like a field’s focus indicator. */
+  /** A validation message uses the same support row as the other fields. */
+  error?: string | null;
+  /** A caller with its own description can still flag the field without another message. */
   invalid?: boolean;
-  /** The id of the line that describes the field — its error, usually. */
   describedBy?: string;
   handleRef?: Ref<RichTextEditorHandle>;
-  /** Each uploaded picture's stored `/api/v1/media/<asset>` path. */
-  onUploaded?: (path: string) => void;
   /** Whether a picture is uploading, for a caller that must not submit half a message. */
   onUploadingChange?: (uploading: boolean) => void;
 }
@@ -229,23 +231,6 @@ const MENU_LABELS: Record<string, string> = {
   deleteTable: '删除表格',
 };
 
-/** Toggles report a pressed state; one-shot commands and panel triggers do not. */
-const TOGGLES = new Set([
-  'bold',
-  'italic',
-  'underline',
-  'through',
-  'header2',
-  'header3',
-  'bulletedList',
-  'numberedList',
-  'justifyLeft',
-  'justifyCenter',
-  'justifyRight',
-  'blockquote',
-  'codeBlock',
-]);
-
 const PANEL_TOOLS = new Set(['color', 'bgColor', 'group-image', 'insertTable', 'insertLink']);
 
 /* The toolbar's palette: the greys, hues and tints the editor has always offered, on the
@@ -278,65 +263,29 @@ const EDITOR_COLORS = [
   '#ffadd2',
 ];
 
-/* Geometry shared with RichTextEditor.css: a tool is a max(32px, touch floor) square — one that
-   opens a panel carries an arrow and is at least 60px wide — 2px apart; a divider is 1px with 2px
-   either side; the bar sits 4px in from its edges. */
-const TOOL_GAP = 2;
-const DIVIDER = 5;
-const BAR_PADDING = 8;
-const PANEL_TOOL_MIN = 60;
-
 interface ToolbarPlan {
-  keys: readonly string[];
-  /** Whether the row holds less than every tool, so 更多 is offered. */
-  overflow: boolean;
+  inline: readonly string[];
+  extra: readonly string[];
 }
 
-const widthOf = (key: string, tool: number) => (PANEL_TOOLS.has(key) ? Math.max(tool, PANEL_TOOL_MIN) : tool);
-
-/** The width a run of tools takes on one row, its gaps and dividers included. */
-function runWidth(keys: readonly string[], tool: number): number {
-  let width = 0;
-  let items = 0;
-  for (const key of keys) {
-    if (key === '|') width += DIVIDER;
-    else width += widthOf(key, tool);
-    items += 1;
-  }
-  return width + Math.max(0, items - 1) * TOOL_GAP;
-}
-
-/**
- * The tools for a row `width` wide. Everything, with its dividers, when it fits; else everything
- * without them; else — collapsed — the most wanted that fit beside the 更多 toggle, in reading
- * order, and — expanded — everything, wrapping onto as many rows as it takes.
- */
+/** Every tool, including a popup trigger, occupies one IconButton slot. Drop separators
+ * before folding tools. Keep the priority row in place when revealing the other commands. */
 function planToolbar(
-  keys: readonly string[],
-  priority: readonly string[],
+  { keys, priority }: (typeof TOOLBARS)[RichTextEditorFormat],
   width: number,
-  tool: number,
-  expanded: boolean,
+  size: number,
+  gap: number,
 ): ToolbarPlan {
   const buttons = keys.filter((key) => key !== '|');
-  const inner = width - BAR_PADDING;
-  if (runWidth(keys, tool) <= inner) return { keys, overflow: false };
-  if (runWidth(buttons, tool) <= inner) return { keys: buttons, overflow: false };
-  if (expanded) return { keys, overflow: true };
-  const room = inner - (tool + BAR_PADDING / 2 + TOOL_GAP);
-  const chosen = new Set<string>();
-  for (const key of priority) {
-    const next = [...chosen, key];
-    if (chosen.size > 0 && runWidth(next, tool) > room) break;
-    chosen.add(key);
+  const slots = Math.floor((width + gap) / (size + gap));
+  if (slots >= buttons.length) {
+    // Each rule adds its stroke and a gap on either side, plus one more flex gap.
+    const rules = (keys.length - buttons.length) * (1 + 3 * gap);
+    const fits = buttons.length * (size + gap) - gap + rules <= width;
+    return { inline: fits ? keys : buttons, extra: [] };
   }
-  return { keys: buttons.filter((key) => chosen.has(key)), overflow: true };
-}
-
-/** The tool size in px: 32dp, or the touch floor under a finger. */
-function toolSize(shell: HTMLElement): number {
-  const floor = parseFloat(getComputedStyle(shell).getPropertyValue('--touch-floor'));
-  return Math.max(32, Number.isFinite(floor) ? floor : 0);
+  const shown = new Set(priority.slice(0, Math.max(0, slots - 1)));
+  return { inline: buttons.filter((key) => shown.has(key)), extra: buttons.filter((key) => !shown.has(key)) };
 }
 
 const GLYPHS: Record<string, ReactNode> = {
@@ -347,8 +296,8 @@ const GLYPHS: Record<string, ReactNode> = {
   color: <MdFormatColorText />,
   bgColor: <MdFormatColorFill />,
   clearStyle: <MdFormatClear />,
-  header2: <span className="rich-text-tool-letter">H2</span>,
-  header3: <span className="rich-text-tool-letter">H3</span>,
+  header2: <span className="text-label-l-emphasized">H2</span>,
+  header3: <span className="text-label-l-emphasized">H3</span>,
   bulletedList: <MdFormatListBulleted />,
   numberedList: <MdFormatListNumbered />,
   justifyLeft: <MdFormatAlignLeft />,
@@ -365,9 +314,10 @@ const GLYPHS: Record<string, ReactNode> = {
 
 type MarkdownConverter = typeof import('@/lib/markdown');
 
-/** The editor's content in its format, every picture's Blob URL preview back to its stored path. */
 function editorValue(editor: Editor, markdown: MarkdownConverter | null): string {
-  return storedMediaText(markdown ? markdown.docToMarkdown(editor.getJSON()) : htmlToBBCode(editor.getHTML()));
+  if (markdown) return storedMediaText(markdown.docToMarkdown(editor.getJSON()));
+  // Restore uploaded images before the BBCode converter rejects blob: sources.
+  return htmlToBBCode(storedMediaText(editor.getHTML()));
 }
 
 /** The toolbar uses a popover and the text link uses a dialog. Both edit the same selection. */
@@ -489,7 +439,7 @@ function openEditorPanel(
         anchor,
         items: [
           { value: 'deleteImage', label: MENU_LABELS.deleteImage, destructive: true },
-          { value: 'uploadImage', label: MENU_LABELS.uploadImage },
+          { value: 'uploadImage', label: MENU_LABELS.uploadImage, disabled: uploadDisabled },
           { value: 'insertImage', label: MENU_LABELS.insertImage },
         ],
         select: (action) => {
@@ -672,95 +622,82 @@ function syncEditorContext(current: Editor, panels: RichTextEditorPanelsHandle) 
   panels.context(null);
 }
 
-// Frequent tools keep their icons still; the shared wave and toggle state carry the press.
-const TOOL_FEEDBACK =
-  'state-layer transition-button focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset disabled:disabled-content';
-
-function ToolButton({
-  toolKey,
-  active,
-  disabled,
-  onActivate,
-}: {
-  toolKey: string;
-  active?: boolean;
-  disabled?: boolean;
-  onActivate: (anchor: HTMLElement) => void;
-}) {
-  const label = MENU_LABELS[toolKey] ?? '编辑器工具栏操作';
-  const imageMenu = toolKey === 'group-image';
-  const { anchorRef, anchorProps, tooltip } = useTooltip(disabled ? undefined : label);
-  return (
-    <>
-      <button
-        ref={(node) => {
-          anchorRef.current = node;
-        }}
-        {...anchorProps}
-        type="button"
-        data-toolbar-tool={toolKey}
-        data-ripple=""
-        className={TOOL_FEEDBACK}
-        aria-label={label}
-        aria-pressed={TOGGLES.has(toolKey) ? active : undefined}
-        aria-haspopup={imageMenu ? 'menu' : PANEL_TOOLS.has(toolKey) ? 'dialog' : undefined}
-        disabled={disabled}
-        onKeyDown={(event) => {
-          if (!imageMenu || event.key !== 'ArrowDown') return;
-          event.preventDefault();
-          if (!event.repeat && event.currentTarget.getAttribute('aria-expanded') !== 'true')
-            onActivate(event.currentTarget);
-        }}
-        onClick={(event) => onActivate(event.currentTarget)}
-      >
-        {GLYPHS[toolKey]}
-      </button>
-      {tooltip}
-    </>
-  );
-}
-
-interface ToolState {
-  /* What a tool's own disabled state is read from. It is selected like the marks are: the tool
-     only re-renders when the selection deep-differs, so a flag read outside it keeps the value
-     of the first render — in Markdown the editor mounts uneditable until its converter has
-     arrived, and every tool stayed disabled after it. */
-  editable: boolean;
-  canUndo: boolean;
-  canRedo: boolean;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
-  through: boolean;
-  header2: boolean;
-  header3: boolean;
-  bulletedList: boolean;
-  numberedList: boolean;
-  justifyLeft: boolean;
-  justifyCenter: boolean;
-  justifyRight: boolean;
-  blockquote: boolean;
-  codeBlock: boolean;
-}
-
-/** One toolbar tool, subscribing to the editor's state rather than re-rendering the shell. */
-function ToolControls({
+/** Subscribe once per toolbar, not once per tool on every keystroke. */
+function EditorToolbar({
   editor,
-  toolKey,
+  format,
+  disabled,
+  activeTool,
+  onDismiss,
   onCommand,
 }: {
-  editor: Editor | null;
-  toolKey: string;
+  editor: Editor;
+  format: RichTextEditorFormat;
+  disabled: boolean;
+  activeTool?: EditorToolPopup;
+  onDismiss: () => void;
   onCommand: (key: string, anchor: HTMLElement) => void;
 }) {
+  const toolbar = TOOLBARS[format];
+  const extraId = useId();
+  const rowRef = useRef<HTMLDivElement>(null);
+  const focusBeforeFit = useRef<HTMLButtonElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [plan, setPlan] = useState<ToolbarPlan>({ inline: toolbar.keys, extra: [] });
+
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const fit = () => {
+      const button = row.querySelector('button');
+      if (!button || !row.clientWidth) return;
+      const style = getComputedStyle(row);
+      const next = planToolbar(
+        toolbar,
+        parseFloat(style.width),
+        parseFloat(getComputedStyle(button).width),
+        parseFloat(style.columnGap),
+      );
+      focusBeforeFit.current = row.parentElement?.querySelector<HTMLButtonElement>('button:focus') ?? null;
+      setPlan((previous) =>
+        previous.inline.join() === next.inline.join() && previous.extra.join() === next.extra.join() ? previous : next,
+      );
+    };
+    fit();
+    // The row also changes height when the pointer switches to the touch floor.
+    const observer = new ResizeObserver(fit);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [toolbar]);
+
+  // A tool changing rows is remounted. Close an orphaned popover and restore only
+  // focus which actually fell out of the toolbar, never a newer choice elsewhere.
+  useLayoutEffect(() => {
+    const previous = focusBeforeFit.current;
+    focusBeforeFit.current = null;
+    if (activeTool?.anchor && !activeTool.anchor.isConnected) {
+      onDismiss();
+      requestAnimationFrame(() => {
+        // Some browsers keep focus inside the departing inert surface until the next paint.
+        const focused = document.activeElement;
+        if (focused !== document.body && !focused?.closest('[inert]')) return;
+        if (!editor.isDestroyed && editor.isEditable) editor.view.focus();
+      });
+    }
+    if (!previous || previous.isConnected || document.activeElement !== document.body) return;
+    const bar = rowRef.current?.parentElement;
+    const key = previous.dataset.toolbarTool;
+    const moved = key && bar?.querySelector<HTMLButtonElement>(`[data-toolbar-tool="${key}"]`);
+    const target =
+      moved && !moved.closest('[inert]') ? moved : bar?.querySelector<HTMLButtonElement>('[data-toolbar-tool=more]');
+    if (target) target.focus({ preventScroll: true });
+    else if (editor.isEditable) editor.view.focus();
+  }, [plan, activeTool, editor, onDismiss]);
+
   const state = useEditorState({
     editor,
     selector: ({ editor: current }) => {
-      if (!current) return null;
-      return {
-        editable: current.isEditable,
-        canUndo: current.can().undo(),
-        canRedo: current.can().redo(),
+      const pressed: Record<string, boolean | undefined> = {
         bold: current.isActive('bold'),
         italic: current.isActive('italic'),
         underline: current.isActive('underline'),
@@ -775,19 +712,106 @@ function ToolControls({
         justifyRight: current.isActive({ textAlign: 'right' }),
         blockquote: current.isActive('blockquote'),
         codeBlock: current.isActive('codeBlock'),
-      } satisfies ToolState;
+      };
+      return {
+        pressed,
+        canUndo: current.can().undo(),
+        canRedo: current.can().redo(),
+        inLink: Boolean(current.getAttributes('link').href),
+        inTable: current.isActive('table'),
+      };
     },
   });
-  if (!editor) return null;
-  const active = state?.[toolKey as keyof ToolState] === true;
-  const disabled = !state?.editable || (toolKey === 'undo' && !state.canUndo) || (toolKey === 'redo' && !state.canRedo);
+
+  const renderTool = (key: string, index: number) => {
+    if (key === '|') {
+      return (
+        <span
+          key={`divider-${index}`}
+          data-toolbar-divider=""
+          aria-hidden="true"
+          className="mx-0.5 h-5 w-px shrink-0 bg-outline-variant"
+        />
+      );
+    }
+    const pressed = state.pressed[key];
+    const popup = PANEL_TOOLS.has(key);
+    const open = popup ? activeTool?.key === key : undefined;
+    const menu =
+      key === 'group-image' || (key === 'insertLink' && state.inLink) || (key === 'insertTable' && state.inTable);
+    return (
+      <IconButton
+        key={key}
+        data-toolbar-tool={key}
+        size="sm"
+        className="touch-size"
+        icon={GLYPHS[key]}
+        aria-label={MENU_LABELS[key]}
+        toggle={pressed !== undefined}
+        selected={pressed ?? open}
+        aria-haspopup={open ? activeTool?.role : menu ? 'menu' : popup ? 'dialog' : undefined}
+        aria-expanded={open}
+        disabled={disabled || (key === 'undo' && !state.canUndo) || (key === 'redo' && !state.canRedo)}
+        onKeyDown={(event) => {
+          if (!menu || event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          if (!event.repeat && !open) onCommand(key, event.currentTarget);
+        }}
+        onClick={(event) => {
+          if (open) {
+            onDismiss();
+            // Restore the selection synchronously: a deferred focus would steal it on rapid reopen.
+            editor.view.focus();
+          } else onCommand(key, event.currentTarget);
+        }}
+      />
+    );
+  };
+
+  const overflow = plan.extra.length > 0;
   return (
-    <ToolButton
-      toolKey={toolKey}
-      active={active}
-      disabled={disabled}
-      onActivate={(anchor) => onCommand(toolKey, anchor)}
-    />
+    <div
+      role="toolbar"
+      aria-label="格式"
+      className="rich-text-toolbar"
+      // Preserve the editing caret on pointer presses without intercepting keyboard focus.
+      onPointerDown={(event) => {
+        if (event.button === 0 && editor.view.hasFocus()) event.preventDefault();
+      }}
+    >
+      <div ref={rowRef} className="flex items-center gap-0.5">
+        {plan.inline.map(renderTool)}
+        {overflow && (
+          <IconButton
+            data-toolbar-tool="more"
+            size="sm"
+            className="ms-auto touch-size"
+            aria-label="更多格式"
+            tooltip={expanded ? '收起格式' : '更多格式'}
+            aria-expanded={expanded}
+            aria-controls={extraId}
+            selected={expanded}
+            disabled={disabled}
+            onClick={(event) => {
+              if (!editor.view.hasFocus()) event.currentTarget.focus({ preventScroll: true });
+              setExpanded((value) => !value);
+            }}
+            icon={
+              <MdExpandMore
+                className={`transition-[rotate] spring-fast-spatial ${expanded ? 'rotate-180' : 'rotate-0'}`}
+              />
+            }
+          />
+        )}
+      </div>
+      {overflow && (
+        <Collapse id={extraId} open={expanded}>
+          <FollowHeight track>
+            <div className="flex flex-wrap items-center gap-0.5 pt-0.5">{plan.extra.map(renderTool)}</div>
+          </FollowHeight>
+        </Collapse>
+      )}
+    </div>
   );
 }
 
@@ -800,15 +824,16 @@ export default function RichTextEditor({
   getToken,
   label,
   size,
-  invalid = false,
-  describedBy,
+  error,
+  invalid: ariaInvalid,
+  describedBy: externalDescription,
   handleRef,
-  onUploaded,
   onUploadingChange,
   format = 'bbcode',
 }: RichTextEditorProps) {
+  const { control, invalid, support } = useFieldControl({ error, ariaInvalid, describedBy: externalDescription });
+  const describedBy = control['aria-describedby'];
   const markdown = format === 'markdown';
-  const toolbar = TOOLBARS[format];
   /* The Markdown converter arrives in its own chunk, so the forum's editor never carries it; the
      text is not editable, and its value not read, until it has. */
   const [converter, setConverter] = useState<MarkdownConverter | null>(null);
@@ -823,15 +848,10 @@ export default function RichTextEditor({
       alive = false;
     };
   }, [markdown]);
-  /* An upload is the uploader's alone until a post, a comment, a profile — or, since the backend
-     took them as media targets, an announcement, a notice or a tag's description — references it.
-     All four formats bound here publish the picture and keep it out of the expiry sweep, so the
-     Markdown fields upload too; before that they could not. */
-  const canUpload = enableImageUpload;
-  const toolbarId = useId();
+  const [activeTool, setActiveTool] = useState<EditorToolPopup>();
   const panelsRef = useRef<RichTextEditorPanelsHandle | null>(null);
+  const dismissPanel = useCallback(() => panelsRef.current?.close(), []);
   const shellRef = useRef<HTMLDivElement>(null);
-  const rowRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   /* `handlePaste`/`handleDrop`/`handleKeyDown` are built with the editor, and the editor is not
      available while its own options are: refs break the knot. */
@@ -846,41 +866,10 @@ export default function RichTextEditor({
   const writtenRef = useRef<string | null>(null);
   const uploadsRef = useRef(new Set<AbortController>());
   const pendingFocusRef = useRef(false);
-  const [overflow, setOverflow] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const expandedRef = useRef(expanded);
-  const [plan, setPlan] = useState<ToolbarPlan>({ keys: toolbar.keys, overflow: false });
-  const latest = useRef({
-    value,
-    onChange,
-    placeholder,
-    label,
-    disabled,
-    enableImageUpload: canUpload,
-    getToken,
-    invalid,
-    describedBy,
-    onUploaded,
-    onUploadingChange,
-    converter,
-  });
-
+  const callbacks = { onChange, disabled, enableImageUpload, getToken, onUploadingChange, converter };
+  const latest = useRef(callbacks);
   useLayoutEffect(() => {
-    latest.current = {
-      value,
-      onChange,
-      placeholder,
-      label,
-      disabled,
-      enableImageUpload: canUpload,
-      getToken,
-      invalid,
-      describedBy,
-      onUploaded,
-      onUploadingChange,
-      converter,
-    };
-    expandedRef.current = expanded;
+    latest.current = callbacks;
   });
 
   /** Uploads a picture and inserts its token preview, reporting the wait to the writer. */
@@ -910,7 +899,6 @@ export default function RichTextEditor({
       if (!current()) return;
       const src = preview ?? rememberMediaPreview(outcome.path, file);
       editor.chain().focus().setImage({ src, alt: '' }).run();
-      latest.current.onUploaded?.(outcome.path);
     };
     await insert().finally(() => {
       if (uploads.delete(controller) && uploads.size === 0) latest.current.onUploadingChange?.(false);
@@ -923,7 +911,7 @@ export default function RichTextEditor({
     extensions: (markdown ? markdownExtensions : richTextExtensions)(() => placeholder),
     editorProps: {
       attributes: {
-        class: 'rich-text-content focus-visible:outline-hidden',
+        class: 'rich-text-content px-3 py-4 text-body-l focus-visible:outline-hidden sm:px-4',
         role: 'textbox',
         'aria-multiline': 'true',
         spellcheck: 'true',
@@ -1100,24 +1088,6 @@ export default function RichTextEditor({
     [],
   );
 
-  /* The row's plan follows its width; nothing re-renders unless the tools that fit changed. */
-  useEffect(() => {
-    const row = rowRef.current;
-    const shell = shellRef.current;
-    if (!row || !shell) return;
-    const apply = () => {
-      const next = planToolbar(toolbar.keys, toolbar.priority, row.clientWidth, toolSize(shell), expandedRef.current);
-      setPlan((previous) =>
-        previous.overflow === next.overflow && previous.keys.join() === next.keys.join() ? previous : next,
-      );
-      setOverflow(next.overflow);
-    };
-    apply();
-    const observer = new ResizeObserver(apply);
-    observer.observe(shell);
-    return () => observer.disconnect();
-  }, [toolbar]);
-
   const openPanel = useCallback(
     (key: string, anchor: HTMLElement) => {
       const current = editorRef.current;
@@ -1140,7 +1110,11 @@ export default function RichTextEditor({
      pointer flow's anchor. */
   useEffect(() => {
     shortcutRef.current = () => {
-      const anchor = shellRef.current?.querySelector<HTMLElement>('[data-toolbar-tool="insertLink"]');
+      const link = shellRef.current?.querySelector<HTMLElement>('[data-toolbar-tool="insertLink"]');
+      // A very narrow toolbar may have folded the link button into an inert row.
+      const anchor = link?.closest('[inert]')
+        ? shellRef.current?.querySelector<HTMLElement>('[data-toolbar-tool=more]')
+        : link;
       if (!anchor || !editorRef.current?.isEditable) return false;
       openPanel('insertLink', anchor);
       return true;
@@ -1176,96 +1150,53 @@ export default function RichTextEditor({
     [openPanel],
   );
 
-  const toggleExpanded = () => {
-    const next = !expanded;
-    setExpanded(next);
-    expandedRef.current = next;
-    const row = rowRef.current;
-    const shell = shellRef.current;
-    if (row && shell) {
-      const planned = planToolbar(toolbar.keys, toolbar.priority, row.clientWidth, toolSize(shell), next);
-      setPlan(planned);
-      setOverflow(planned.overflow);
-    }
-  };
-
   const [phone, wide] = EDITOR_MIN_HEIGHT[size ?? 'default'];
 
   return (
-    <div
-      ref={shellRef}
-      data-invalid={invalid ? '' : undefined}
-      data-disabled={disabled ? '' : undefined}
-      className={EDITOR_FRAME_CLASS_NAME}
-      style={
-        {
-          '--editor-min-phone': `${phone}px`,
-          '--editor-min-wide': `${wide}px`,
-          '--editor-icon-size': `${ICON.control}px`,
-        } as CSSProperties
-      }
-    >
-      <FollowHeight track>
+    <>
+      <Field {...support}>
         <div
-          ref={rowRef}
-          data-toolbar-row=""
-          data-expanded={expanded ? '' : undefined}
-          className={EDITOR_TOOLBAR_CLASS_NAME}
-          /* Keep the editing selection on pointer presses, including 更多格式. Keyboard users
-             can still tab to each button and operate it normally. */
-          onPointerDown={(event) => {
-            if (event.button === 0) event.preventDefault();
-          }}
+          ref={shellRef}
+          data-invalid={invalid ? '' : undefined}
+          data-disabled={disabled ? '' : undefined}
+          className={EDITOR_FRAME_CLASS_NAME}
+          style={
+            {
+              '--editor-min-phone': `${phone}px`,
+              '--editor-min-wide': `${wide}px`,
+            } as CSSProperties
+          }
         >
-          <div id={toolbarId} role="toolbar" aria-label="格式" className="rich-text-toolbar min-w-0 flex-1">
-            {plan.keys.map((key, index) =>
-              key === '|' ? (
-                <span key={`divider-${index}`} data-toolbar-divider="" aria-hidden="true" />
-              ) : (
-                <ToolControls key={key} editor={editor} toolKey={key} onCommand={runCommand} />
-              ),
+          <div data-toolbar-row="" className={EDITOR_TOOLBAR_CLASS_NAME}>
+            {editor && (
+              <EditorToolbar
+                editor={editor}
+                format={format}
+                disabled={disabled || !ready}
+                activeTool={activeTool}
+                onDismiss={dismissPanel}
+                onCommand={runCommand}
+              />
             )}
           </div>
-          {overflow && (
-            <button
-              type="button"
-              data-toolbar-toggle=""
-              data-ripple=""
-              className={TOOL_FEEDBACK}
-              aria-label="更多格式"
-              aria-expanded={expanded}
-              aria-controls={toolbarId}
-              disabled={disabled}
-              onClick={toggleExpanded}
-            >
-              {/* Three dots, or a chevron to fold the extra rows away. */}
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                {expanded ? (
-                  <path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
-                ) : (
-                  <path d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
-                )}
-              </svg>
-            </button>
-          )}
+          <div data-editor-host="" className="text-on-surface">
+            <EditorContent editor={editor} />
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              const current = editorRef.current;
+              if (file && current) void uploadFile(current, file);
+            }}
+          />
         </div>
-      </FollowHeight>
-      <div data-editor-host="">
-        <EditorContent editor={editor} />
-      </div>
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = '';
-          const current = editorRef.current;
-          if (file && current) void uploadFile(current, file);
-        }}
-      />
-      <RichTextEditorPanels handleRef={panelsRef} ownerRef={shellRef} />
-    </div>
+      </Field>
+      <RichTextEditorPanels handleRef={panelsRef} ownerRef={shellRef} onToolChange={setActiveTool} />
+    </>
   );
 }

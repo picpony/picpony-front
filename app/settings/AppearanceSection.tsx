@@ -37,7 +37,7 @@ import { MotionSpeedDialog, MotionEffectsDialog } from './MotionPreferencesDialo
 /** What each 入场动画 does, under the row. */
 const ENTRANCE_DESCRIPTIONS: Record<EntranceMode, string> = {
   blocking: '完整播放开屏动画后再显示页面',
-  'non-blocking': '页面就绪后即结束开屏动画',
+  'non-blocking': '图标快速淡入，页面就绪后淡出',
   off: '不播放入场动画',
 };
 

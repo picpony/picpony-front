@@ -1,9 +1,8 @@
-/* The editor's own stylesheet: the field frame from the shared tokens, the toolbar's geometry and
-   the editing surface. The rendered document's typography comes from `.rich-text-content` in
+/* The editor shares the field frame and toolbar controls with other inputs.
+   The rendered document's typography comes from `.rich-text-content` in
    `app/globals.css`, so the editing area and the published post read the same. */
 @layer components {
   .rich-text-editor {
-    --editor-tool-size: max(32px, var(--touch-floor));
     isolation: isolate;
   }
 
@@ -41,18 +40,13 @@
       transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
     }
 
-    .rich-text-editor:not([data-disabled], [data-panel-open], :focus-within) [data-editor-host]:hover::before {
+    .rich-text-editor:not([data-disabled], [data-invalid], [data-panel-open], :focus-within)
+      [data-editor-host]:hover::before {
       opacity: var(--md-sys-state-hover-opacity);
     }
   }
 
   .rich-text-editor .ProseMirror {
-    padding: 16px;
-    font-size: var(--text-body-l);
-    font-weight: var(--text-body-l--font-weight);
-    line-height: var(--text-body-l--line-height);
-    letter-spacing: var(--text-body-l--letter-spacing);
-    caret-color: var(--md-sys-color-primary-ink);
     overflow-wrap: anywhere;
   }
 
@@ -63,89 +57,6 @@
     height: 0;
     pointer-events: none;
     color: var(--md-sys-color-on-surface-variant);
-  }
-
-  .rich-text-editor [data-toolbar-row] {
-    align-items: flex-start;
-  }
-
-  .rich-text-editor .rich-text-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px;
-    padding: 4px;
-    font-size: var(--text-label-l);
-    font-weight: var(--text-label-l--font-weight);
-    line-height: var(--text-label-l--line-height);
-    letter-spacing: var(--text-label-l--letter-spacing);
-  }
-
-  .rich-text-editor [data-toolbar-tool],
-  .rich-text-editor [data-toolbar-toggle] {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    height: var(--editor-tool-size);
-    min-width: var(--editor-tool-size);
-    padding: 0 6px;
-    border: 0;
-    border-radius: calc(var(--editor-tool-size) / 2);
-    background: transparent;
-    color: var(--md-sys-color-on-surface-variant);
-    font: inherit;
-    cursor: pointer;
-    touch-action: manipulation;
-    user-select: none;
-  }
-
-  /* Only toolbar toggles and panel triggers fill into `secondary-container` when active;
-     one-shot commands (undo, redo, clearStyle) stay neutral grey. */
-  .rich-text-editor [data-toolbar-tool]:is([aria-pressed], [aria-haspopup]) {
-    --ripple-color: var(--md-sys-color-secondary-ink);
-  }
-
-  .rich-text-editor [data-toolbar-tool] svg,
-  .rich-text-editor [data-toolbar-toggle] svg {
-    width: var(--editor-icon-size);
-    height: var(--editor-icon-size);
-    flex-shrink: 0;
-    fill: currentColor;
-  }
-
-  .rich-text-editor .rich-text-tool-letter {
-    font-size: var(--text-label-l);
-    font-weight: 600;
-    letter-spacing: 0;
-  }
-
-  .rich-text-editor [data-toolbar-toggle] {
-    flex-shrink: 0;
-    margin: 4px 4px 4px 0;
-  }
-
-  .rich-text-editor [data-toolbar-tool][aria-pressed='true'],
-  .rich-text-editor [data-toolbar-tool][aria-expanded='true'],
-  .rich-text-editor [data-toolbar-toggle][aria-expanded='true'] {
-    background-color: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
-    --ripple-color: var(--md-sys-color-secondary-ink);
-    border-radius: var(--radius-sm);
-  }
-
-  .rich-text-editor :is([data-toolbar-tool], [data-toolbar-toggle]):disabled {
-    background: transparent;
-    color: var(--md-sys-color-on-surface-variant);
-    cursor: not-allowed;
-  }
-
-  .rich-text-editor [data-toolbar-divider] {
-    width: 1px;
-    height: 20px;
-    align-self: center;
-    margin: 0 2px;
-    background-color: var(--md-sys-color-outline-variant);
   }
 
   /* A wide table scrolls inside the field; the published one keeps its own treatment. */
@@ -173,22 +84,23 @@
     margin-block: 0;
   }
 
-  .rich-text-editor .ProseMirror .selectedCell::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: rgb(var(--md-sys-color-on-surface-rgb) / 0.24);
-  }
-
   .rich-text-editor .ProseMirror img.ProseMirror-selectednode {
     outline: 2px solid var(--md-sys-color-primary-ink);
     outline-offset: 2px;
   }
+}
 
-  @media (forced-colors: active) {
-    .rich-text-editor .ProseMirror .selectedCell::after {
-      background: Highlight;
-    }
+/* Paint the cell itself, not an overlay over the entire editable. Match the unlayered
+   rich-text header fill in app/globals.css so selected headers and body cells agree. */
+.rich-text-editor .ProseMirror .selectedCell {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+@media (forced-colors: active) {
+  .rich-text-editor .ProseMirror .selectedCell {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    color: HighlightText;
   }
 }

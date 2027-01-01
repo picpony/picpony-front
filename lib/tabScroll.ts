@@ -1,6 +1,7 @@
 'use client';
 
 import { getAppScroller } from '@/lib/appScroller';
+import { cancelScroll } from '@/lib/scrollTo';
 
 /**
  * The per-tab scroll memory, and the one rule that decides whether a tab switch may move the
@@ -45,6 +46,17 @@ export function rememberTabScroll(panel: HTMLElement, tab: string, offset: numbe
     tabScrollMemory.set(key, group);
   }
   group.set(tab, offset);
+}
+
+/** With no playback, the pill can change twice before the panes switch. Only the
+ * active pane owns the offset, never an optimistic selection. */
+export function rememberActiveTabScroll(panel: HTMLElement, from: string) {
+  const active = panel.querySelector<HTMLElement>(':scope > [data-tab-pane-active]');
+  if (!active || active.dataset.tabPane !== from || active.hasAttribute('data-tab-pane-done')) return;
+  const scroller = getAppScroller();
+  if (!scroller) return;
+  cancelScroll(scroller);
+  rememberTabScroll(panel, from, scroller.scrollTop);
 }
 
 export function recallTabScroll(panel: HTMLElement, tab: string) {

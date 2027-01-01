@@ -13,8 +13,7 @@ import {
   type SchemeSetting,
   type SkyPhaseId,
 } from '@/lib/appearance';
-import { getAppScroller } from '@/lib/appScroller';
-import { applyInstantTabScroll, rememberTabScroll } from '@/lib/tabScroll';
+import { applyInstantTabScroll, rememberActiveTabScroll } from '@/lib/tabScroll';
 import type { DrawerSwipeOptions } from '@/lib/motion/drawer';
 
 /**
@@ -172,10 +171,6 @@ export function changeSkyPhase(phaseId: SkyPhaseId, origin?: { x: number; y: num
   void loadTheme();
 }
 
-/** The optimistic tab, while the URL catches up. No engine involved — it lives in
- *  `lib/tabIntent.ts`; re-exported so the shell's motion imports stay one import. */
-export { setTabIntent } from '@/lib/tabIntent';
-
 /** Starts a tab switch on the tap, ahead of the route push. Without the tab module the fallback is
  *  the 关闭 branch, line for line: record the outgoing offset against the panel and return; the
  *  switch then happens when the URL commits, without animating. */
@@ -187,9 +182,7 @@ export function startTabTransition(from: string, to: string, direction: 1 | -1):
   void loadTabs();
   if (from === to) return;
   const panel = document.querySelector<HTMLElement>('[data-tab-panel]');
-  if (!panel) return;
-  const scroller = getAppScroller();
-  if (scroller) rememberTabScroll(panel, from, scroller.scrollTop);
+  if (panel) rememberActiveTabScroll(panel, from);
 }
 
 /** The press on a tab primes its switch, for its release to start (`primeTabTransition` in

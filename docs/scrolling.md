@@ -26,7 +26,7 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 `ScrollArea` binds OverlayScrollbars with `elements.viewport = viewport` and mounts `.os-scrollbar` inside a non-scrolling sibling `.os-slot`, keeping React refs, `scrollTop`, `ScrollTimeline` sources and `data-app-scroll-container` on the real scrolling element. Structural viewport overflow rules live in `app/globals.css` as direct non-inherited declarations rather than stock `overlayscrollbars.css`, avoiding whole-subtree style invalidations on `<main>`.
 
 - Direct-child `ResizeObserver` updates (deduplicated by border-box size on reconnect), input refreshes and scrollbar pointer interactions sync live viewport geometry through `syncScrollbarGeometry()` so `--os-viewport-percent` and drag travel stay proportional across route, tab and async updates without invoking `update(true)` or `sleep()`.
-- While `<FollowHeight>` animates inside a viewport, it sets ref-counted `data-follow-height-running="true"` to pause the child `ResizeObserver` and defer one idle sync until settlement; active detail pull and step transitions pause only the detail scroller.
+- `FollowHeight` and the grid transition of `Collapse` share a ref-counted `data-follow-height-running="true"` on their nearest viewport. The footer follows normal flow and the child `ResizeObserver` pauses until the last transition finishes or is cancelled. Sync the scrollbar once at idle. Active detail pull and step transitions pause only the detail scroller.
 - When a container transition holds the outgoing snapshot over a route fallback, `.os-slot-page[data-route-hold]` hides the temporary track through handoff. Keep measuring it and restore it on completion or cancellation.
 - Covered galleries and active Hero flights hide only sibling `.os-scrollbar` tracks without toggling inherited properties on `<main>`, and `.os-slot-page[data-image-hero-closing] > .os-scrollbar` suppresses opacity transitions as the gallery returns.
 - Default tracks sit at local `z-index: 5` (below sticky `z-index: 10` headers such as `ColorPicker`'s preview dock), while page, detail and multiline-field tracks sit at `15` (below `--z-route-crossfade`).
@@ -71,6 +71,7 @@ One explicit page turn creates one native history entry, including jumps and tur
 - The home feed and its picture sequence share the displayed page’s total and the `DERPI_MAX_PAGE` limit, even when the last page is full.
 - A waiting pager blocks repeat activation without disabling the focused button. Retained rows must be inert for both keyboard and pointer for the duration of the paging dim.
 - Retain rows during a page read with scoped `keepPrevious`; see [Data requests](data-requests.md#resource-snapshots).
+- Home gallery turns and jumps start the read immediately. Hold the displayed rows of the same list during the glide. Release them on arrival, cancellation or a page-level tab switch. Measure the anchor after the banner changes. If an empty recommendation removes its slot mid-glide, shift both ends by that displacement. Retry a clamped short-page landing only while the reader remains at its limit.
 
 Programmatic scrolling follows the square root of travel over the shared 360–1100 ms range, using the tab-strip response. Do not add a fixed-duration argument to `runScroll`. The off tier still positions immediately.
 
@@ -89,7 +90,7 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 - Move the scroller only when the panel is effectively the page.
 - Bounded `[data-tab-window-smooth-top]` consoles such as `/admin` do not snap or restore per-tab offsets; top-level section switches glide smoothly to `0` through `scrollAppToTop` (instant under the off tier and `applyInstantTabScroll`), while nested sub-tabs inside a pane keep the current offset.
 - If shared chrome above the panel exceeds `TAB_SHARED_CHROME_PX` (64 dp), keep the offset except for the settled-height clamp.
-- When switching between `全部` and `本站讨论`, preserve the tab row’s screen position, not the numeric offset. Compensate the featured slot before paint. If a cold read removes the slot, correct its displacement only while the reader remains at the original anchor. At scroll zero, close only the remaining visible gap. Do not compensate pagination, history restoration or image reveals.
+- When switching between `全部` and `本站讨论`, preserve the tab row’s screen position, not the numeric offset. Compensate the featured slot before paint. If a cold read removes the slot, correct its displacement only while the reader remains at the original anchor. At scroll zero, close only the remaining visible gap. Do not apply the tab correction during [paging](#paging), history restoration or image reveals.
 - A panel-page tab with no remembered offset uses zero; it must not inherit the previous tab's bottom.
 - Record the outgoing offset before React commits, including reactive switches reached through navigation.
 - The off tier uses the same positioning rules. `applyInstantTabScroll` is only the pre-engine fallback.
@@ -127,6 +128,8 @@ A fine pointer must move over a card and stay for 180 ms without scrolling befor
 
 Card and banner previews bypass both accelerators even when a small rendition aliases a full file. Detail playback has a separate budget: an accelerator failure tries the same file directly before a codec fallback.
 
+On open, the captured card frame can hand off immediately. For the [detail loading indicator](design/primitives.md#loading-and-failure), use the first frame of the poster rather than requesting the hover video again. Only a posterless video preview needs its own paused source.
+
 ## Flight sharpness
 
 The flight paints the card's decoded bitmap into a canvas. The underlying detail image is not the flight's resolution.
@@ -149,7 +152,7 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 | `bun run net:tabnav` | Tab → detail → Back |
 | `bun run perf:pageturn` | No blank in-view card or late hiding of painted cards |
 | `bun run perf:sharpness:assert` | Controlled-CDN flyer upgrade before landing |
-| `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline and Save-Data |
+| `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline, Save-Data, detail first frames, blocked autoplay, retry and rendition switches |
 | `node tests/browser/run.mjs --script=tests/browser/galleryThumbnails.py` | Home thumbnail request limits, 404 fallback, manual retry and reconnect |
 | `node tests/browser/run.mjs --script=tests/browser/partialImage.py` | A split JPEG visibly paints before the second half arrives, once per rendition |
 

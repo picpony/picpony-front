@@ -17,11 +17,16 @@ export const PAGE_LOADING_ATTRIBUTES = [
 const CONCEALED =
   '[data-tab-pane-done], [data-tab-pane]:not([data-tab-pane-active], [data-tab-pane-entering]), [data-tab-primed] > [data-tab-pane-entering], [data-tab-sizing] > [data-tab-pane-leaving]';
 
+// An optimistic switch can size to an unvisited pane before React mounts its
+// loader. The pane is still inert, so it reserves space without starting the bar.
+const PENDING =
+  '[data-page-loading], [data-route-fallback], [data-tab-sizing] > [data-tab-pane-entering]:not([data-tab-pane-active]):empty';
+
 /* A hidden route handoff can still reserve space, but only a foreground placeholder should
  * colour the bar. Inspect the live column, never announcements, media, or generic busy flags. */
 function pendingContent(page: Element) {
   let deferred = false;
-  for (const node of page.querySelectorAll('[data-page-loading], [data-route-fallback]')) {
+  for (const node of page.querySelectorAll(PENDING)) {
     if (node.closest(CONCEALED)) continue;
     // Until release the primed strip still shows its active (leaving) pane.
     const hidden = node.closest(
@@ -81,28 +86,36 @@ export function bindPageEnd(footer: HTMLElement | null) {
   const update = (records: MutationRecord[] = []) => {
     const current = plane.firstElementChild as HTMLElement | null;
     const changed = current !== page;
+    // Removing the sizing flag at strip settlement is not another switch.
     const switched = records.some(
-      (record) => record.attributeName === 'data-tab-pane-active' || record.attributeName === 'data-tab-sizing',
+      ({ attributeName, target }) =>
+        attributeName === 'data-tab-pane-active' ||
+        (attributeName === 'data-tab-sizing' && (target as Element).hasAttribute(attributeName)),
     );
     const content = current && pendingContent(current);
     publishLoading(content === 'foreground');
     const loading = content !== null;
     if (!changed && !switched && loading === pending) return;
-    if (changed || switched || !loading) release();
+    const cause = changed ? 'page' : switched ? 'tabs' : undefined;
+    release();
+    let tabEdge = 0;
     if (current && loading && edge.height > 0) {
-      // A short fallback must not pull the footer up through the still-visible snapshot.
-      // Carry only the painted part of the page across routes, never the old scroll range.
-      // A refresh of the same list can keep its full height to preserve the reading position.
-      const refresh = !changed && !pending && !switched && !plane.querySelector('[data-tab-pane-leaving]');
-      const floor = changed ? edge.visibleHeight : refresh ? edge.height : 0;
-      if (floor > 0) {
-        reserved = { node: current, fill: changed && floor === scroller.clientHeight };
-        current.style.minHeight = `${floor}px`;
+      // Routes and tabs inherit only the visible edge, not the departing list’s
+      // scroll range. Only a refresh of the same list can retain its full height.
+      const floor = cause ? edge.visibleHeight : edge.height;
+      // Only hold in paint when the reader can still scroll down to release it.
+      // A tab under shared chrome may already be at the new list’s bottom.
+      const offset = cause === 'tabs' ? scroller.scrollTop : 0;
+      if (cause === 'tabs' && scroller.scrollHeight - scroller.clientHeight > offset + 1) tabEdge = floor;
+      else if (floor > 0) {
+        const height = floor + offset;
+        reserved = { node: current, fill: !!cause && height === scroller.clientHeight };
+        current.style.minHeight = `${height}px`;
       }
     }
     pending = loading;
     page = current;
-    edge.commit(changed ? 'page' : switched ? 'tabs' : undefined);
+    edge.commit(cause, tabEdge);
   };
   update();
   const observer = new MutationObserver(update);

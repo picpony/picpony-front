@@ -194,6 +194,19 @@
      is the exception and draws its own in the glass (`text-glass-body`). */
   --md-sys-color-logo-keyline: #ffffff;
 
+  /* Fixed artwork inks from the wordmark’s `cm` layer, not palette-dependent controls. */
+  --md-sys-color-logo-wood: #a56d57;
+  --md-sys-color-logo-ferrule: #a8bed4;
+  --md-sys-color-logo-bristles: #b1916b;
+  --md-sys-color-logo-paint: #ef5c47;
+  --md-sys-color-logo-tip: #a67059;
+  --md-sys-color-logo-gold: #f0cb48;
+  --md-sys-color-logo-jade: #41a87f;
+  --md-sys-color-logo-red: #b33b46;
+  --md-sys-color-logo-blue: #97bdda;
+  --md-sys-color-logo-pink: #db849a;
+  --md-sys-color-logo-violet: #8f5e9d;
+
   --md-sys-color-inverse-surface: #382e29;
   --md-sys-color-inverse-on-surface: #ffede5;
   --md-sys-color-inverse-primary: #ffb1c1;
@@ -1601,16 +1614,14 @@ html[data-motion='custom'][data-motion-list='reduced'] [data-motion-spring='list
   margin-top: -0.2314%;
   opacity: 0;
   pointer-events: none;
-  transition: opacity
-    calc(var(--motion-base-spring-fast-effects) * var(--logo-motion-scale, var(--motion-scale-ambient)))
+  transition: opacity calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient))
     var(--ease-spring-effects);
 }
 
 .logo-trace[data-shown] {
   opacity: 1;
   /* A mark drawing itself on: the full-screen fade's spring, the slowest effects role. */
-  transition: opacity
-    calc(var(--motion-base-spring-slow-effects) * var(--logo-motion-scale, var(--motion-scale-ambient)))
+  transition: opacity calc(var(--motion-base-spring-slow-effects) * var(--motion-scale-ambient))
     var(--ease-spring-effects);
 }
 
@@ -1655,41 +1666,161 @@ html[data-motion='custom'][data-motion-list='reduced'] [data-motion-spring='list
   height: 100%;
 }
 
-/* The splash's mark is the exception. Once its trace has finished drawing it is opaque and stays,
- * so the base under it has no job left — and leaving it is not free: two independently
- * antialiased renderings do not cancel at the rim (the trace's partial-alpha edge lets the base's
- * grey through as a halo, which reads as out-of-register but is pure antialiasing — a single
- * alternating red/blue pixel along the same edge — so there is nothing to nudge). */
-.logo-intro {
-  --logo-motion-scale: var(--motion-scale-entrance);
-}
-
-.logo-intro[data-settled] .logo-mask {
-  opacity: 0;
-  transition: opacity calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-entrance))
-    var(--ease-spring-effects);
-}
-
-/* --- The splash: 入场动画's 阻塞 and 不阻塞 ------------------------------------
- *
- * In the server's first byte unless the cookie says 关闭, and painted only while `<html>` agrees
- * (`SplashScreen`): by first paint the pre-paint script has corrected both attributes from
- * storage, so a stale cookie can render the splash and never show it. The standard tier only —
- * 减弱 and 关闭 play no Lottie, and a splash with nothing to animate is only a page held back.
- *
- * **Its deadline is the stylesheet's, so it never waits on hydration.** Until the script arrives
- * nothing but this lifts it: `app-splash-lift`, delayed by `--app-splash-deadline` (the component
- * writes `INTRO_LATEST_START_MS` into it, so the two clocks cannot drift). A slow phone, a chunk
- * that failed or scripting off see the page the server sent by then at the latest. A script in
- * time takes it over (`data-held`) and leaves it (`data-leaving`) when the mark has landed under
- * 阻塞, or as soon as the page has loaded under 不阻塞. Two keyframe names rather than one: the
- * leave starts now, and an animation that keeps its name keeps its start time when its delay
- * changes, which would put it at its end in one frame.
- *
- * Not hit-testable from the frame it starts to leave (`pointer-events` in the keyframes), and
- * `visibility: hidden` once it has, so nothing is left to paint or to hit. */
+/* The server includes the splash when preferences allow; the resolved pre-paint attributes
+   must agree. Without hydration it lifts on its own deadline. Use a different animation name
+   for the JS exit so it always starts from the beginning, not from the old delay. */
 .app-splash {
   display: none;
+}
+
+.splash-art {
+  width: min(54vmin, 14rem);
+  height: auto;
+  color: var(--md-sys-color-primary-ink);
+  pointer-events: none;
+}
+
+/* Quick entry fades the finished artwork as one piece, including any seasonal ornaments. */
+html:not([data-entrance='blocking'], [data-entrance='off']) .splash-art {
+  animation: fadeIn calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-entrance))
+    var(--ease-spring-effects) backwards;
+}
+
+html[data-entrance='blocking'] .splash-art {
+  --beat: calc(var(--motion-base-handoff) * var(--motion-scale-entrance));
+  --turn: calc(var(--motion-base-spring-slow-spatial) * var(--motion-scale-entrance)) var(--motion-shape-spatial);
+  --settle: calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-entrance)) var(--motion-shape-spatial);
+  --ink: calc(var(--motion-base-spring-default-effects) * var(--motion-scale-entrance)) var(--ease-spring-effects);
+
+  /* Keep just the moving parts on their layers until unmount. Dropping each layer at its
+     individual spring endpoint resamples the SVG edges during the final hold. */
+  & :is(.splash-aperture, .splash-aperture > path, .splash-brush, .splash-glint) {
+    will-change: transform;
+  }
+}
+
+/* The six blades fold in clockwise, each starting one handoff behind its neighbour. */
+html[data-entrance='blocking'] .splash-aperture {
+  --splash-from: rotate(-75deg);
+  animation: splash-settle var(--turn) backwards;
+}
+
+html[data-entrance='blocking'] .splash-aperture > path {
+  --splash-from: var(--spread, translate(4px, -7px)) rotate(-22deg) scale(0.92);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation:
+    splash-settle var(--settle) backwards,
+    splash-ink var(--ink) backwards;
+  animation-delay: calc(var(--step, 0) * var(--beat));
+}
+
+.splash-aperture > :nth-child(2) {
+  --step: 1;
+  --spread: translateX(8px);
+}
+.splash-aperture > :nth-child(3) {
+  --step: 2;
+  --spread: translate(4px, 7px);
+}
+.splash-aperture > :nth-child(4) {
+  --step: 3;
+  --spread: translate(-4px, 7px);
+}
+.splash-aperture > :nth-child(5) {
+  --step: 4;
+  --spread: translateX(-8px);
+}
+.splash-aperture > :nth-child(6) {
+  --step: 5;
+  --spread: translate(-4px, -7px);
+}
+
+/* Pivot at the mouth of the aperture; only the far end emerges beyond the yellow blade. */
+html[data-entrance='blocking'] .splash-brush {
+  --splash-from: rotate(16deg) scale(0.9);
+  transform-origin: 9px -6px;
+  animation:
+    splash-settle var(--turn) backwards,
+    fadeIn var(--ink) backwards;
+  animation-delay: calc(5 * var(--beat));
+}
+
+html[data-entrance='blocking'] .splash-handle {
+  animation: fadeIn var(--ink) calc(6 * var(--beat)) backwards;
+}
+
+html[data-entrance='blocking'] .splash-glint {
+  --splash-from: rotate(-72deg) scale(0.9);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation:
+    splash-settle var(--settle) backwards,
+    fadeIn var(--ink) backwards;
+  animation-delay: calc(7 * var(--beat));
+}
+
+.splash-season {
+  display: none;
+}
+
+@media not (forced-colors: active) {
+  html[data-palette='christmas']:not([data-festive='off']) .splash-season[data-season='christmas'],
+  html[data-palette='newyear']:not([data-festive='off']) .splash-season[data-season='newyear'] {
+    display: inline;
+
+    /* Hidden SVG groups can still create animations. Start only the active edition. */
+    &:where(html[data-entrance='blocking'] *) {
+      & :is(.splash-bough, .splash-snow, .splash-lantern, .splash-clouds, .splash-fireworks) {
+        will-change: transform;
+        animation:
+          splash-settle var(--turn) backwards,
+          fadeIn var(--ink) backwards;
+        animation-delay: calc(var(--step, 1) * var(--beat));
+      }
+
+      & .splash-bow {
+        animation: fadeIn var(--ink) calc(2 * var(--beat)) backwards;
+      }
+    }
+  }
+}
+
+.splash-bough {
+  --splash-from: rotate(12deg) scale(0.92);
+  transform-origin: 0 70px;
+}
+
+.splash-snow {
+  --step: 4;
+  --splash-from: translateY(-12px);
+}
+
+.splash-lantern {
+  --splash-from: rotate(-14deg);
+  transform-origin: 0 -41px;
+}
+
+.splash-clouds {
+  --step: 2;
+  --splash-from: translateY(12px);
+}
+
+.splash-fireworks {
+  --step: 4;
+  --splash-from: scale(0.9);
+}
+
+@keyframes splash-settle {
+  from {
+    transform: var(--splash-from);
+  }
+}
+
+@keyframes splash-ink {
+  from {
+    opacity: 0.58;
+  }
 }
 
 :where(
@@ -1699,9 +1830,9 @@ html[data-motion='custom'][data-motion-list='reduced'] [data-motion-spring='list
       )
   )
   .app-splash {
+  --splash-fade: calc(var(--motion-base-spring-default-effects) * var(--motion-scale-entrance));
   display: flex;
-  animation: app-splash-lift calc(var(--motion-base-spring-default-effects) * var(--motion-scale-entrance))
-    var(--ease-spring-effects) var(--app-splash-deadline, 2500ms) forwards;
+  animation: app-splash-lift var(--splash-fade) var(--ease-spring-effects) var(--app-splash-deadline, 2500ms) forwards;
 }
 
 .app-splash[data-held] {
@@ -1709,8 +1840,7 @@ html[data-motion='custom'][data-motion-list='reduced'] [data-motion-spring='list
 }
 
 .app-splash[data-leaving] {
-  animation: app-splash-leave calc(var(--motion-base-spring-default-effects) * var(--motion-scale-entrance))
-    var(--ease-spring-effects) forwards;
+  animation: app-splash-leave var(--splash-fade) var(--ease-spring-effects) forwards;
 }
 
 @keyframes app-splash-lift {
@@ -2932,7 +3062,8 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
 }
 
 .page-column > div,
-.overlay-column > div {
+.overlay-column > div,
+[data-container-transform] > div {
   @variant compact {
     --section-gap: 1rem;
     --region-gap: 1.5rem;
@@ -7188,7 +7319,7 @@ html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive=
   display: block;
 }
 
-/* The little registration mark repeats on drawer dividers and the splash frame. */
+/* Registration marks on the expanded drawer dividers. */
 html[data-palette='christmas']:not([data-festive='off']) {
   --seasonal-seal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 0Q7 5 12 6Q7 7 6 12Q5 7 0 6Q5 5 6 0Z'/%3E%3C/svg%3E");
 }
@@ -7451,15 +7582,12 @@ html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive=
 
 @media (min-width: 48rem) {
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
-    .app-sidebar[data-sidebar-mode='icons']
-    .sidebar-row[aria-current]::after,
-  html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
-    .app-sidebar[data-sidebar-mode='icons']
-    .sidebar-divider::before,
-  html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
-    .app-sidebar[data-sidebar-mode='icons']
-    .sidebar-divider::after {
-    display: none;
+    .app-sidebar:not([data-sidebar-mode='expanded']) {
+    & .sidebar-row[aria-current]::after,
+    & .sidebar-divider::before,
+    & .sidebar-divider::after {
+      display: none;
+    }
   }
 }
 
@@ -7544,31 +7672,6 @@ html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive=
       color: var(--md-sys-color-tertiary);
     }
   }
-}
-
-html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .app-splash::before {
-  content: '';
-  position: absolute;
-  inset: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
-    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--radius-lg);
-  opacity: 0.48;
-  pointer-events: none;
-}
-
-html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .app-splash::after {
-  content: '';
-  position: absolute;
-  top: calc(max(16px, env(safe-area-inset-top)) - 10px);
-  left: 50%;
-  width: 20px;
-  height: 20px;
-  transform: translateX(-50%);
-  background-color: var(--md-sys-color-primary-ink);
-  opacity: 0.38;
-  pointer-events: none;
-  mask: var(--seasonal-seal) no-repeat center / contain;
 }
 
 /* Ambient winter snowfall & geometric starlight backdrop (`components/ChristmasAmbience.tsx`).
@@ -7733,9 +7836,7 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
     .sidebar-row[aria-current]::after,
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .sidebar-divider::before,
-  html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .sidebar-divider::after,
-  html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .app-splash::before,
-  html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .app-splash::after {
+  html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .sidebar-divider::after {
     display: none !important;
   }
 }

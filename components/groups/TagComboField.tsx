@@ -11,7 +11,7 @@ import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
 import { tagSuggestions } from '@/lib/resources';
 import { tagCategory, tagCategoryDot } from '@/lib/tagCategories';
-import { lookupTerm, splitTags } from '@/lib/tagInput';
+import { artistTag, isArtistTag, lookupTerm, splitTags } from '@/lib/tagInput';
 import { useCombobox, useSuggestionQuery } from '@/lib/useCombobox';
 import { cn } from '@/lib/utils';
 
@@ -43,12 +43,18 @@ interface TagComboFieldProps {
   /** A pick or typed tags. Return false to leave a rejected draft available for correction. */
   onAdd: (tags: string[], picked?: TagSuggestion) => void | number | boolean;
   onPickCategory?: (tag: string, category: string) => void;
-  /** Search shortcuts can also hold a Chinese query without a dictionary match. */
+  /** Both upload fields accept artist picks. Only the dedicated field restricts results. */
+  scope?: 'artists' | 'upload';
+  /** Shortcuts and artist names can contain Chinese without a dictionary match. */
   allowChinese?: boolean;
   disabled?: boolean;
   /** The list's own complaint (full, a duplicate), shown under the field. */
   error?: ReactNode;
   helper?: ReactNode;
+}
+
+function suggestionName(tag: TagSuggestion, upload: boolean) {
+  return upload && isArtistTag(tag.en, tag.category) ? artistTag(tag.en) : tag.en.toLowerCase();
 }
 
 /**
@@ -63,7 +69,7 @@ interface TagComboFieldProps {
  * **The suggestions are the site's dictionary** (`tagSuggestions`, the search screen's source):
  * Chinese names match their English tags.
  * Typed Chinese with no row chosen is not a tag, so Enter then asks for a pick instead of adding
- * a name nothing is tagged with. Search shortcuts opt into Chinese free text.
+ * a name nothing is tagged with. Search shortcuts and artist names opt into Chinese free text.
  */
 const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(function TagComboField(
   {
@@ -72,6 +78,7 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
     chosen,
     onAdd,
     onPickCategory,
+    scope,
     allowChinese = false,
     disabled = false,
     error,
@@ -89,35 +96,44 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
   const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, {
     keepPrevious: 'group-tag-field',
   });
-  const options = useMemo<TagSuggestion[]>(
-    () => (keyword ? (read.data ?? []) : []).filter((tag) => !chosen.has(tag.en.toLowerCase())).slice(0, 10),
-    [keyword, read.data, chosen],
-  );
+  const artists = scope === 'artists';
+  const options = useMemo(() => {
+    if (!keyword || !read.data) return [];
+    return read.data
+      .filter((tag) => {
+        if (artists && !isArtistTag(tag.en, tag.category)) return false;
+        return !chosen.has(suggestionName(tag, !!scope));
+      })
+      .slice(0, 10);
+  }, [keyword, read.data, chosen, scope, artists]);
 
   const lookUp = (value: string) => {
     const term = lookupTerm(value);
-    lookup(term);
+    lookup(artists && !HAN.test(term) ? artistTag(term) : term);
     if (term) setListOpen(true);
   };
 
-  const reset = () => {
-    setText('');
-    lookup('');
-    setListOpen(false);
-  };
+  const canAdd = (tag: string) => allowChinese || !HAN.test(tag) || (scope === 'upload' && isArtistTag(tag));
 
-  const addTyped = () => {
-    const tags = splitTags(text);
-    if (tags.length === 0) return true;
-    if (!allowChinese && tags.some((tag) => HAN.test(tag))) {
+  // A pick replaces only the last fragment. Never discard invalid earlier tags.
+  const commit = (picked?: TagSuggestion) => {
+    const tags = splitTags(text, { beforeLast: !!picked });
+    if (!tags.every(canAdd)) {
       setHint('中文名称请从建议中选择对应的标签');
       setListOpen(true);
       return false;
     }
-    if (onAdd(tags) === false) return false;
-    reset();
+    if (picked) tags.push(suggestionName(picked, !!scope));
+    if (!tags.length) return true;
+    if (onAdd(tags, picked) === false) return false;
+    if (picked) onPickCategory?.(picked.en.toLowerCase(), picked.category);
+    setText('');
+    lookup('');
+    setListOpen(false);
+    setHint(null);
     return true;
   };
+  const addTyped = () => commit();
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus(), commit: addTyped }));
 
   const box = useCombobox({
@@ -127,18 +143,7 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
     disabled,
     open: listOpen,
     onOpenChange: setListOpen,
-    onSelect: (tag) => {
-      /* Typed tags before the one being looked up go in with the pick: 「pony, flutt」 then a
-         pick of fluttershy adds both. */
-      const earlier = splitTags(text)
-        .slice(0, -1)
-        .filter((typed) => allowChinese || !HAN.test(typed));
-      const name = tag.en.toLowerCase();
-      if (onAdd([...earlier, name], tag) === false) return;
-      onPickCategory?.(name, tag.category);
-      reset();
-      setHint(null);
-    },
+    onSelect: commit,
     onEnterWithoutActive: addTyped,
     onCompositionStart: cancel,
     onCompositionEnd: (committed) => lookUp(committed),
@@ -179,7 +184,7 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
           /* Enter's twin, for a keyboard without one in reach and for anyone who does not
                think to press it. It adds what was typed; a suggestion is added by its row. */
           <IconButton
-            aria-label="添加标签"
+            aria-label={artists ? '添加艺术家' : '添加标签'}
             icon={<MdAdd />}
             disabled={disabled || splitTags(text).length === 0}
             /* The field keeps the caret, and a phone its keyboard. */
@@ -196,7 +201,7 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
         maxHeight={288}
         estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
         {...box.listboxProps}
-        aria-label="标签建议"
+        aria-label={artists ? '艺术家建议' : '标签建议'}
       >
         {options.map((tag, index) => (
           <div key={tag.en} {...box.getOptionProps(index)} className={cn(ROW.className, box.optionClassName(index))}>

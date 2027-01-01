@@ -34,6 +34,7 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
     gallery = GalleryFixtures(base, upstream)
     snapshot = config()
     pending, writes, errors = [], [], []
+    batches, submissions = [], []
     image = gallery.png(2)
     digest = sha256(image).hexdigest()
     reply = GalleryFixtures.json
@@ -66,10 +67,22 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         if path == "/api/v1/me/auto-tags":
             pending.append(route)
             return
+        if path == "/api/v1/me/uploads/works":
+            return reply(route, {"asset": digest, "url": f"https://example.test/{digest}"}, 201)
+        if path == "/api/v1/me/derpi/images":
+            submissions.append(req.post_data_json["tag_input"])
+            return reply(route, {"image": {"id": 2345}})
+        if path == "/api/v1/dictionary/translations":
+            batches.append(req.post_data_json["tags"])
+            return reply(route, {"translations": {}, "categories": {"pony": "species", "fluttershy": "character",
+                                                                   "g4": "origin", "sunprint": "artist",
+                                                                   "studio": "artist"}})
         if path == "/api/v1/dictionary/tags":
-            tags = [dict(id=i, en=name, cn="", aliases=[], category="general", description="",
+            choices = [("pony", "species"), ("pony tail", "content_fanmade"), ("pony ears", "general"),
+                       ("artist:star", "artist"), ("sketch", "artist")]
+            tags = [dict(id=i, en=name, cn="", aliases=[], category=category, description="",
                          sensitive=False, restricted=False, search_count=100-i)
-                    for i, name in enumerate(["pony", "pony tail", "pony ears"], 1)]
+                    for i, (name, category) in enumerate(choices, 1)]
             return reply(route, {"tags": tags})
         return gallery.proxy(route)
 
@@ -280,12 +293,33 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         capture("upload")
         field = page.get_by_placeholder("搜索或输入标签，回车添加")
         assert abs(field.evaluate(metrics)["x"] - 48) < 1
+        if width > 600:
+            # Picking the last fragment must not silently drop an earlier untranslated name.
+            field.fill("小马, pon")
+            expect(page.get_by_role("listbox", name="标签建议")).to_be_visible()
+            field.press("ArrowDown")
+            field.press("Enter")
+            expect(field).to_have_value("小马, pon")
+            expect(page.get_by_text("中文名称请从建议中选择对应的标签", exact=True)).to_be_visible()
+            expect(button("移除 pony")).to_have_count(0)
+            field.fill("")
+            # Simulate engines without CSS anchor positioning. A growing sibling moves
+            # the anchor without resizing it, even when the page does not scroll.
+            page.evaluate("""() => {
+                const supports = CSS.supports.bind(CSS);
+                CSS.supports = (...args) => args[0] !== "position-anchor" && supports(...args);
+            }""")
         button("自动打标").click()
         expect(button("停止等待")).to_be_visible()
         page.locator("label").filter(has=page.locator('input[value="suggestive"]')).click()
         field.fill("smiling")
         field.press("Enter")
         expect(button("移除 smiling")).to_be_visible()
+        # A late dictionary match for a bare model tag must not restore a removed credit.
+        field.fill("artist:studio")
+        field.press("Enter")
+        button("移除 artist:studio").click()
+        capture("removed-credit")
         assert len(pending) == 1
         req = pending[0].request
         assert req.method == "POST" and req.headers["content-type"].startswith("multipart/form-data")
@@ -294,19 +328,34 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         # selected by name, not by its old position, even while the list is open.
         field.fill("pon")
         suggestions = page.get_by_role("listbox", name="标签建议")
-        expect(suggestions.get_by_role("option")).to_have_count(3)
+        expect(suggestions.get_by_role("option")).to_have_count(5)
         field.press("ArrowDown")
         field.press("ArrowDown")
         cursor = suggestions.get_by_role("option", selected=True)
         expect(cursor).to_contain_text("pony tail")
-        reply(pending[0], dict(tags=["safe", "pony", "smiling"], image_sha256=digest, cached=False))
-        expect(suggestions.get_by_role("option")).to_have_count(2)
+        reply(pending[0], dict(tags=["safe", "pony", "smiling", "artist:ink", "studio"], image_sha256=digest, cached=False))
+        expect(suggestions.get_by_role("option")).to_have_count(4)
         expect(cursor).to_contain_text("pony tail")
+        # The newly filled credit row must not push the input and its open menu off a short screen.
+        capture("auto-credit")
+        expect(cursor).to_contain_text("pony tail")
+        assert field.evaluate("""el => {
+            const field = el.getBoundingClientRect();
+            const panel = document.getElementById(el.getAttribute("aria-controls")).getBoundingClientRect();
+            return field.bottom <= innerHeight + 1 &&
+                Math.min(Math.abs(panel.bottom - field.top), Math.abs(panel.top - field.bottom)) < 1;
+        }""")
         field.press("Enter" if width > 600 else "Tab")
         expect(button("移除 pony tail")).to_be_visible()
         expect(button("移除 pony ears")).to_have_count(0)
         expect(button("移除 pony")).to_be_visible()
         expect(button("移除 smiling")).to_have_count(1)
+        chips = page.get_by_role("region", name="已添加的标签").get_by_role("listitem")
+        credits = page.get_by_role("list", name="已添加的艺术家").get_by_role("listitem")
+        expect(credits).to_have_text(["ink"])
+        expect(chips).to_have_text(["pony", "pony tail", "smiling"])
+        expect(page.get_by_text("已添加 2 个标签，发布前请核对分级和标签。", exact=True)).to_be_visible()
+        expect(chips.first.locator(".bg-accent-lime")).to_be_visible()
         expect(page.locator('input[value="suggestive"]')).to_be_checked()
         expect(button("已分析")).to_be_disabled()
         field.focus()  # Tab moved focus; measure the same floated state as Enter.
@@ -314,10 +363,79 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         floated = field.evaluate(metrics)
         assert abs(floated["x"] - 48) < 1 and floated["gap"] >= -0.25, floated
         button("撤销打标").click()
+        expect(button("移除 artist:ink")).not_to_be_visible()
         expect(button("移除 pony")).not_to_be_visible()
         expect(button("移除 pony tail")).to_be_visible()
         expect(button("移除 smiling")).to_be_visible()
         expect(button("已分析")).to_be_disabled()
+
+        # An artist pick, bare names and pasted credits share one tag identity.
+        artist = page.get_by_role("combobox", name="艺术家", exact=True)
+        assert not artist.evaluate("el => el.required")
+        artist.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'instant'})")
+        artist.fill("star")
+        artists = page.get_by_role("listbox", name="艺术家建议")
+        expect(artists.get_by_role("option")).to_have_count(2)
+        artist.press("ArrowDown")
+        # Inspect the first frame, before a slow test runner can miss the arrival.
+        tracks = artist.evaluate("""async input => {
+            input.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true, cancelable:true}));
+            await new Promise(requestAnimationFrame);
+            const chip = document.querySelector('[data-presence-key="artist:star"]');
+            const runs = [...chip.getAnimations(), ...chip.parentElement.parentElement.getAnimations()];
+            window.creditRuns = runs;
+            for (const a of runs) {
+                a.pause();
+                a.currentTime = a.effect.getComputedTiming().duration * 0.22;
+            }
+            return ["opacity", "transform", "height"].map(key =>
+                runs.some(a => a.effect.getKeyframes().some(k => k[key] !== undefined)));
+        }""")
+        assert tracks == [motion != "off", motion == "standard", motion != "off"], (motion, tracks)
+        expect(page.locator('[role="listbox"][aria-label="艺术家建议"]')).to_have_count(0)
+        page.screenshot(path=out / f"artist-fill-{width}.png")
+        page.evaluate("() => window.creditRuns.forEach(a => a.play())")
+        expect(artist).to_be_focused()
+        expect(credits).to_have_text(["star"])
+        # Pointer dismissal must not trigger the keyboard fallback, even on a focused cross.
+        button("移除 artist:star").focus()
+        button("移除 artist:star").click()
+        expect(artist).not_to_be_focused()
+        capture("empty-credit")
+        # The first existing tag stays in its cell as the artist field expands above it.
+        field.fill("artist:star, solo")
+        offset = field.evaluate("""async input => {
+            const chip = document.querySelector('[data-presence-key="pony tail"]');
+            const top = () => chip.getBoundingClientRect().top - chip.parentElement.getBoundingClientRect().top;
+            const before = top();
+            input.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true, cancelable:true}));
+            await new Promise(requestAnimationFrame);
+            return Math.abs(before - top());
+        }""")
+        assert offset < 1, offset
+        button("移除 solo").click()
+        artist.fill("Dawn Sky，Artist: STAR，Artist：dawn sky")
+        button("添加艺术家").click()
+        expect(credits).to_have_text(["star", "dawn sky"])
+        field.fill("sketch")
+        suggestions.get_by_role("option").filter(has_text="sketch").click()
+        expect(field).to_be_focused()
+        expect(credits).to_have_text(["star", "dawn sky", "sketch"])
+        field.fill("cloud, g4, oc:mint, fluttershy, artist:star, artist：月光, sunprint, sketch")
+        field.press("Enter")
+        expect(credits).to_have_text(["star", "dawn sky", "sketch", "月光", "sunprint"])
+        expect(chips).to_have_text(["oc:mint", "fluttershy", "g4", "pony tail", "smiling", "cloud"])
+        assert ["cloud", "g4", "fluttershy", "sunprint"] in batches, batches
+        assert all("pony tail" not in batch and "sketch" not in batch for batch in batches), batches
+        field.blur()
+        field.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'instant'})")
+        capture("tags")
+        expect(credits.locator(".bg-accent-blue.text-on-accent-blue")).to_have_count(5)
+        for index, hue in enumerate(["iris", "slate", "jade", "honey"]):
+            expect(chips.nth(index).locator(f".bg-accent-{hue}.text-on-accent-{hue}")).to_be_visible()
+        backgrounds = page.locator("form [data-presence-key]").evaluate_all(
+            "els => els.map(el => getComputedStyle(el.firstChild).backgroundColor)")
+        assert len(set(backgrounds)) == 6, backgrounds
 
         # The body must stay below the label after the initial padding would
         # have scrolled away. Use the real, resizable publication editor.
@@ -348,6 +466,22 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         assert description.evaluate(metrics)["gap"] >= 3.75
         description.fill("")
         description.blur()
+
+        # No Enter needed before publishing; clearing the credits also permits submission.
+        button("移除 artist:star").focus()
+        for credit in ["star", "dawn sky", "sketch", "月光", "sunprint"]:
+            expect(button(f"移除 artist:{credit}")).to_be_focused()
+            page.keyboard.press("Enter")
+        expect(artist).to_be_focused()
+        expect(credits).to_have_count(0)
+        if width > 600:
+            artist.fill("Sunrise")
+            field.fill("sunprint")
+        button("发布图片").click()
+        button("确认").click()
+        expect(page.get_by_role("heading", name="发布成功")).to_be_visible()
+        expected = "suggestive, smiling, pony tail, cloud, g4, oc:mint, fluttershy"
+        assert submissions == [expected + (", artist:sunrise, artist:sunprint" if width > 600 else "")], submissions
         assert len(pending) == 1 and not errors, errors
         print(f"Auto-tagging, model forms and routing passed: {width}px {scheme}, {motion}")
     except Exception:

@@ -1,13 +1,15 @@
-"""Gallery video requests: bun run build && bun run test:card-video.
+"""Gallery video requests and detail loading: bun run build && bun run test:card-video.
 
 The browser decodes real VP8 bytes. All API and media requests use local fixtures.
 """
+import io
 import json
 import re
 import sys
 import time
 import urllib.parse
 
+from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 from fixtures import THUMB, GalleryFixtures, image_record, unwrap, vp8_fixture_clip
@@ -24,6 +26,8 @@ class VideoFixtures(GalleryFixtures):
         self.mode = mode
         self.requests = []
         self.pending = []
+        self.hold_video = False
+        self.fail_video = False
         self.posters = []
         self.details = []
 
@@ -31,6 +35,9 @@ class VideoFixtures(GalleryFixtures):
         target = unwrap(route.request.url, self.base)
         if re.search(r'/(?:images|pic)/[0-9]+$', target.path):
             self.details.append(route.request.url)
+        if self.mode.startswith('detail') and target.path.endswith('/images/3000'):
+            self.json(route, {'image': self.video_record})
+            return
         if target.path.replace('/api/v1/json', '') == '/search/images':
             count = 50 if self.mode == 'search' else 12
             records = [image_record(3000 + index) for index in range(count)]
@@ -43,7 +50,8 @@ class VideoFixtures(GalleryFixtures):
                 record['view_url'] = record['view_url'].replace('.png', '.webm')
             # Small originals alias the full file but must still bypass the Worker in previews.
             records[0]['representations']['small'] = records[0]['representations']['full']
-            if self.mode == 'missing':
+            self.video_record = records[0]
+            if self.mode in ('missing', 'detail-no-poster'):
                 reps = records[0]['representations']
                 for key in ('thumb', 'thumb_small', 'thumb_tiny'):
                     reps[key] = reps['full']
@@ -51,7 +59,13 @@ class VideoFixtures(GalleryFixtures):
             return
         if target.path.endswith('.gif'):
             self.posters.append(route.request.url)
-            if self.mode == 'missing' and '/3001/' in target.path:
+            if self.mode == 'detail':
+                # The card runs on to green. Detail must keep the first (red) frame.
+                poster = io.BytesIO()
+                first, last = [Image.new('RGB', (80, 60), color) for color in ('red', 'lime')]
+                first.save(poster, format='GIF', save_all=True, append_images=[last], duration=50)
+                route.fulfill(content_type='image/gif', body=poster.getvalue())
+            elif self.mode == 'missing' and '/3001/' in target.path:
                 route.fulfill(status=404, body='No poster')
             else:
                 route.fulfill(content_type='image/png', body=self.png(3000))
@@ -60,10 +74,10 @@ class VideoFixtures(GalleryFixtures):
             image_id = int(re.search(r'/2024/1/1/(\d+)/', target.path).group(1))
             count = sum(row['id'] == image_id for row in self.requests)
             self.requests.append({'id': image_id, 'url': route.request.url, 'at': time.monotonic()})
-            if image_id == 3000 and self.mode == 'hold' and count == 0:
+            if image_id == 3000 and (self.hold_video or (self.mode == 'hold' and count == 0)):
                 self.pending.append(route)
                 return
-            if self.mode in ('search', 'permanent'):
+            if self.fail_video or self.mode in ('search', 'permanent'):
                 route.fulfill(status=503, content_type='text/plain', body='Temporary media outage')
             else:
                 headers = {'access-control-allow-origin': '*', 'accept-ranges': 'bytes'}
@@ -84,13 +98,93 @@ class VideoFixtures(GalleryFixtures):
         super().__call__(route)
 
 
-def wait_playing(page):
+def wait_playing(page, selector=VIDEO):
     page.wait_for_function(
         '''selector => {
           const video = document.querySelector(selector);
           return video && video.readyState >= 2 && !video.paused && video.muted && video.currentTime > .1;
-        }''', arg=VIDEO, timeout=7000,
+        }''', arg=selector, timeout=7000,
     )
+
+
+def detail_loading(page, context, fixtures, base, hover=False, blocked=False, retry=False):
+    del context, base
+    card = page.locator(CARD)
+    if blocked:
+        page.evaluate("""() => {
+            const play = HTMLVideoElement.prototype.play;
+            HTMLVideoElement.prototype.play = function () {
+                if (this.dataset.imageDetailLayer !== 'final') return play.call(this);
+                this.autoplay = false;
+                return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'));
+            };
+        }""")
+    if hover:
+        card.hover()
+        wait_playing(page)
+    # Delay every video after the click, including any duplicate request for the hover source.
+    fixtures.hold_video = not retry
+    fixtures.fail_video = retry
+    card.locator('a').first.click()
+    expect(page.locator('html')).to_have_attribute('data-image-hero-state', 'detail-idle')
+    detail = page.locator('[data-image-hero-role=detail]')
+    loader = detail.locator('[data-loading-placeholder] .m3e-loading-indicator')
+    if retry:
+        expect(detail.get_by_text('视频加载失败')).to_be_visible()
+        expect(loader).to_have_count(0)
+        fixtures.fail_video = False
+        fixtures.hold_video = True
+        detail.get_by_role('button', name='重试').click()
+    expect(loader).to_be_visible()
+    expect(loader).to_have_css('opacity', '1')
+    final = 'video[data-image-detail-layer=final]'
+    expect(detail.locator(final)).to_have_js_property('readyState', 0)
+    if blocked:
+        expect(detail.locator(final)).to_have_css('pointer-events', 'auto')
+        expect(detail.locator(final)).to_have_css('opacity', '1')
+        expect(detail).not_to_have_attribute('data-image-detail-final-ready', 'true')
+    assert fixtures.pending, fixtures.requests
+    frame = Image.open(io.BytesIO(detail.screenshot())).convert('RGB')
+    x, y = frame.width // 2, frame.height // 2
+    r, g, b = frame.getpixel((x // 2, y))
+    if fixtures.mode == 'detail-no-poster':
+        assert r > 160 and 90 < g < 150, 'Lost the card frame while both videos were pending'
+    else:
+        assert all('/large.' in route.request.url for route in fixtures.pending), fixtures.requests
+        assert r > 180 and g < 50 and b < 50, 'The preview advanced past its first frame'
+    if not blocked:
+        assert frame.getpixel((x, y)) != (r, g, b), 'The preview obscured the loading indicator'
+    fixtures.hold_video = False
+    for route in fixtures.pending:
+        route.fulfill(content_type='video/webm', body=fixtures.clip)
+    fixtures.pending.clear()
+    expect(loader).to_have_count(0)
+    expect(detail.locator(final)).to_have_css('opacity', '1')
+    if blocked:
+        detail.locator(final).evaluate('v => HTMLMediaElement.prototype.play.call(v)')
+    wait_playing(page, final)
+
+
+def detail_switch(page, context, fixtures, base):
+    detail_loading(page, context, fixtures, base)
+    fixtures.hold_video = True
+    detail = page.locator('[data-image-hero-role=detail]')
+    video = detail.locator('video[data-image-detail-layer=final]')
+    loader = detail.locator('[data-loading-placeholder]')
+    for size in ('medium', 'large'):
+        page.evaluate("""size => {
+            const key = 'picpony_detail_video_size';
+            localStorage.setItem(key, size);
+            window.dispatchEvent(new StorageEvent('storage', {key, newValue: size}));
+        }""", size)
+        expect(video).to_have_attribute('src', re.compile('/' + size + r'[.](webm|mp4)$'))
+        # Firefox may reuse the decoded large clip without another request.
+        if size == 'large' and video.evaluate('v => v.readyState >= v.HAVE_CURRENT_DATA'):
+            wait_playing(page, 'video[data-image-detail-layer=final]')
+            expect(loader).to_have_count(0)
+            return
+        expect(video).to_have_js_property('readyState', 0)
+        expect(loader).to_have_css('opacity', '1')
 
 
 def hover_only(page, context, fixtures, base):
@@ -196,8 +290,9 @@ def main():
             assert not fixtures.requests, 'Idle video card fetched media'
             work(page, context, fixtures, base)
             assert not errors, errors
-            assert not fixtures.details, fixtures.details
-            assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.net' for row in fixtures.requests)
+            if not mode.startswith('detail'):
+                assert not fixtures.details, fixtures.details
+                assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.net' for row in fixtures.requests)
             print(json.dumps({'case': name, 'result': 'passed', 'mediaRequests': len(fixtures.requests)}), flush=True)
         except Exception:
             page.screenshot(path=str(output / (name + '.png')))
@@ -255,6 +350,12 @@ def main():
                 matched.add('idle-search')
                 search_page(browser)
             run_case(browser, 'sweep-and-hover', 'healthy', hover_only)
+            run_case(browser, 'detail-poster', 'detail', detail_loading)
+            run_case(browser, 'detail-hover', 'detail', lambda *args: detail_loading(*args, hover=True))
+            run_case(browser, 'detail-no-poster', 'detail-no-poster', lambda *args: detail_loading(*args, hover=True))
+            run_case(browser, 'detail-retry', 'detail', lambda *args: detail_loading(*args, retry=True))
+            run_case(browser, 'detail-blocked', 'detail', lambda *args: detail_loading(*args, blocked=True))
+            run_case(browser, 'detail-switch', 'detail', detail_switch)
             run_case(browser, 'failure-and-reentry', 'permanent', failed_preview)
             run_case(browser, 'leave-cancels-loading', 'hold', cancelled)
             run_case(browser, 'offline', 'healthy', offline)

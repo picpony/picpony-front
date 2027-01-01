@@ -76,6 +76,8 @@ The home gallery/forum pill is the exception:
 
 The selection commit follows the first presented frame through `afterFirstFrame`, or flushes on the next input. The indicator uses cached geometry from ResizeObserver.
 
+The home pill reverses from the latest request, even when two taps arrive before React renders. It adopts a switch started on touch release even if it finishes before the click or fallback selection. With motion off or the engine still loading, save the offset only for the active pane, not a pending selection that never appeared.
+
 Once playback starts, native touch scrolling must leave the strip running, just like wheel scrolling. A touch tap inside a pane settles the strip on release, before a card can open from a moving position. Mouse and pen presses still settle it on pointerdown.
 
 `turnStrip` starts from the displayed pose with the existing launch-speed and remaining-distance rule. Do not replace it with `Animation.reverse()`. A switch to a third tab settles the current run before starting another.
@@ -98,7 +100,9 @@ Standard shared-axis movement uses `PAGER_SPRING`. On wide screens, `columnWindo
 
 Do not animate panel height. Cap a primed press at the resting group height, including grid minima, gaps and following controls. Release the cap on cancellation or before restoring scroll, including inside bounded consoles.
 
-In the main scroller `data-tab-sizing` takes the departing pane out of flow at playback. On reversal from a deeper remembered offset, keep both boxes until the original offset and the vertical compensation are restored together. Bounded windows and panels with following controls keep both boxes throughout.
+In the main scroller `data-tab-sizing` takes the departing pane out of flow at playback. Bounded windows and panels with following controls keep both boxes throughout.
+
+A reversal changes direction, but the scroller still holds the initial destination’s offset. Never save that offset for the vertically compensated pane, even on repeated reversals. When reversing a restore to a deeper offset, keep both boxes until the original offset and the vertical compensation are restored together.
 
 On wide strips the horizontal mask must still cover the taller pane while it leaves. When both panes share an offset, extend the mask with bottom padding and an equal negative margin. Keep the footer and scroll floor at the destination, and restore the box before measuring the settled floor.
 
@@ -106,17 +110,18 @@ Use `TabPanes following` for shared controls that belong below bounded panes of 
 
 Shared-chrome screens retain `holdFloor` while needed to keep the current offset reachable. Release it when scrolling no longer needs it. Other screens clamp against the settled height; see [tab offsets](scrolling.md#tab-offsets).
 
-Clip the run vertically with `overflow-y: clip`, leaving horizontal movement to the scroller or marked window. Restore scroll anchoring at settle. Late content changes use normal reflow.
+Clip the run vertically with `overflow-y: clip`, leaving horizontal movement to the scroller or marked window. When restoring a shallower offset, extend the clip through the top gutter without moving either pane or the footer. Restore scroll anchoring at settle. Late content changes use normal reflow.
 
 `SiteFooter` stays in flow after the route plane, including during a cold load. A placeholder owns its own page end. No response, hydration gate or tab settlement controls footer visibility. Never clone the footer, fade it or attach it to a moving pane.
 
 `pageEndMotion.ts` follows the visible edge immediately. Use the `layout` spring in the owning category (`tabs` or `page`) for standard motion. Start and end at the viewport edge for out-of-view positions. A new destination interrupts from the painted position; loading more content below the fold must not replay the exit. Equal positions, reduced motion and off require no travel. The route snapshot window and its contents counter-translate on the same clock, so old content cannot paint across the edge. The image overlay remains a full-window exit.
 
-Read the plane’s layout size the same way at commit and in the resize observer. At fractional device scales, mixing viewport rectangles and observer sizes can misidentify a subpixel difference as a viewport resize and cancel the footer at its first frame.
+Read the plane’s layout size the same way at commit and in the resize observer. A scroll event can precede the resize that caused it. Never combine the adjusted scroll offset with the old plane height.
 
 `pageLoadingHold.ts` and scroll restoration share the pending markers `data-page-loading` and `data-route-fallback`. Ignore concealed panes and a destination that is only primed. Avoid page-wide `:has()` selectors.
 
 - On a route change, give pending content a minimum height up to the outgoing painted footer edge, capped at the scroller viewport. A short fallback must not crop the held snapshot or inherit a long list’s scroll range. Keep this floor across successive loading states.
+- A cold tab keeps that edge from the empty entering pane through the first read. If the placeholder has room to scroll down, hold the edge in paint until the user scrolls, focuses the footer or the read settles. Otherwise reserve space in flow from the current offset so the footer remains reachable.
 - Only a refresh of the same list can reserve its full measured height.
 - Release the floor when content settles or the route or tab changes, not on wheel or touch. On resize, refit a full viewport floor and release fixed measurements.
 
@@ -156,6 +161,8 @@ Plain routes fade the outgoing clone on FastEffects and the incoming page on Slo
 
 Other transitions stand down while Hero owns the pixels. Use the runtime gate and `setHeroBusyCheck` seam, without importing the engine into general motion.
 
+When navigation replaces a [history layer](design/primitives.md#overlays-and-history), the router may commit before the browser URL changes. Replay deferred writes in order, even across nested layers. Use `afterHistoryWrites` to record the detail background and notify Hero only after those writes land. A newer navigation cancels stale reads.
+
 ## Previous and next picture
 
 A sequence records activation through `openFromSequence`; the viewer reads `useImageNeighbours`. A viewer with no sequence has no invented neighbours.
@@ -188,6 +195,7 @@ Reloaded orphan ladders collapse to their original list. A cold detail without a
 - Reduced motion keeps an 8 px arrival and fade, without shell scaling. Keep direct manipulation, but cut programmatic, keyboard and button slide changes and discrete zooms. Off applies state immediately. Both use the image motion category, including custom settings.
 - Shell depth is leased from portal entry until departure starts, with cleanup on external close or unmount. Overlapping viewers retain depth until the last lease leaves.
 - The portal remains mounted through its actual departure even when the library skips its timer for system reduced motion. Back releases its history layer when departure starts; zoom, paging and focus remain owned by the viewer library.
+- `useLightboxZoom` recognizes two completed taps of the same pointer type near the same point on one image. A drag, pinch, cancellation or slide change breaks the pair. Double-click and double-tap zoom around that point by one 1.5× step, independent of image resolution, and return to fit at maximum zoom. Toolbar and keyboard zoom use the same step. The viewer library handles zoom limits, panning, wheel zoom and pinch zoom.
 
 ### Slideshows
 
@@ -208,6 +216,8 @@ Run the relevant `bun run test:hero`, `bun run test:overlays`, `bun run test:tab
 `bun run test:motion` checks visibility before a cold response, scroll range through the first scroll back, intermediate edge positions in both directions and clipping across a route round trip.
 
 `bun run test:hero --case=lightbox-depth --case=lightbox-back` covers fullscreen arrival geometry, shell depth, motion tiers, rapid close and layered Back on desktop, mobile and wide viewports.
+
+`bun run test:hero --case=lightbox-zoom` checks the focal point on a large original, verifies that consecutive mouse and touch drags pan without changing scale, and compares double-tap, toolbar and keyboard zoom steps.
 
 `bun run test:hero --case=detail-slideshow --case=slideshow-preload --case=history-slideshow --case=direct-back` covers image size selection, playback, read-ahead, delayed images and pages, manual steps, interval changes, missing history items, the final stop, dismissal and a standalone detail without a sequence.
 

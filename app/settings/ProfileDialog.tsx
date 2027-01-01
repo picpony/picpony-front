@@ -10,7 +10,7 @@ import { isRefusal, saveProfile } from '@/lib/api/picpony';
 import { apiErrorMessage } from '@/lib/api/errors';
 import { GENDER_OPTIONS, RACE_OPTIONS, normalizeGender, normalizeRace, optionsWith } from '@/lib/profileFields';
 import { readToken, readUserInfo, type StoredUserInfo } from '@/lib/hooks';
-import { enforceContentGate, todayOnBeijingCalendar } from '@/lib/settingsSync';
+import { SPOILERS_MIN_AGE, enforceContentGate, todayOnBeijingCalendar } from '@/lib/settingsSync';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { sessionUser } from '@/lib/resources';
 import { profileRevision, saveAccountFields, text } from './useAccount';
@@ -177,7 +177,7 @@ export default function ProfileDialog({
           autoComplete="bday"
           max={today}
           value={draft.birthday}
-          helper="用于内容分级：年满 16 岁可选择中等限制"
+          helper={`用于内容分级：年满 ${SPOILERS_MIN_AGE} 岁可选择中等限制`}
           onChange={(event) => {
             set('birthday', event.target.value);
             form.clear('birthday');

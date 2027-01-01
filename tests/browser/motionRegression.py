@@ -10,7 +10,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from fixtures import ADMIN_USER, STAMP, FixtureProxy, create_context, unwrap
+from fixtures import ADMIN_USER, STAMP, FixtureProxy, create_context, image_record, unwrap
 from runtime import REPO_ROOT, launch_browser, output_dir, parse_runner_args
 
 TIERS = [
@@ -154,18 +154,80 @@ def quick_entry(browser, base, proxy):
         page = context.new_page()
         page.add_init_script("""
           window.entryAnimations = [];
-          document.addEventListener('animationstart', event => {
-            if (event.target.matches('.app-splash, main [data-page-content]')) {
-              window.entryAnimations.push(event.animationName);
+          document.addEventListener('animationstart', ({target, animationName}) => {
+            if (target.matches('.app-splash')) {
+              const style = getComputedStyle(target);
+              const fade = ['app-splash-leave', 'app-splash-lift'].includes(animationName);
+              const visibleFade = fade && parseFloat(style.animationDuration) > 0 && style.pointerEvents === 'none';
+              window.entryAnimations.push(visibleFade ? 'fade' : 'invalid exit');
+            } else if (target.closest('.app-splash')) {
+              const wholeIcon = target.matches('svg.splash-art') && parseFloat(getComputedStyle(target).animationDuration) > 0;
+              window.entryAnimations.push(wholeIcon ? animationName : 'unexpected artwork track');
+            } else if (target.matches('main [data-page-content]')) {
+              window.entryAnimations.push(animationName);
             }
           });
         """)
-        page.goto(base + '/', wait_until='networkidle')
+        response = page.goto(base + '/', wait_until='networkidle')
         page.wait_for_function("""() => {
           const page = document.querySelector('main[data-overlayscrollbars-viewport] [data-page-content]');
           return page && !document.querySelector('.app-splash') && getComputedStyle(page).opacity === '1';
         }""")
-        return page.evaluate('window.entryAnimations')
+        return 'class="splash-art"' in response.text(), page.evaluate('window.entryAnimations')
+    finally:
+        context.close()
+
+
+def check_splash(browser, base, proxy, tier, check):
+    """The blocking splash plays once, and yields input only after the brush lands."""
+    context = new_context(browser, base, proxy, 'standard', 'default', width=390, entrance='blocking')
+    try:
+        page = context.new_page()
+        page.add_init_script("""
+          window.splashSteps = [];
+          document.addEventListener('animationstart', ({target}) => {
+            if (target.matches('.splash-aperture')) {
+              const blades = Array.from(target.children, blade => getComputedStyle(blade).fill);
+              window.splashSteps.push(new Set(blades).size);
+              window.splashArt = target.ownerSVGElement;
+            }
+            if (target.matches('.app-splash')) window.splashSteps.push(getComputedStyle(target).pointerEvents);
+          });
+          document.addEventListener('animationend', ({target, animationName}) => {
+            if (target.matches('.splash-brush') && animationName === 'splash-settle') window.splashSteps.push('brush');
+          });
+        """)
+        page.goto(base + '/', wait_until='networkidle')
+        page.locator('.app-splash').wait_for(state='detached')
+        steps = page.evaluate('window.splashSteps')
+        check(tier, 'blocking splash settles the six-colour aperture and brush before releasing input',
+              steps == [6, 'brush', 'none'], steps)
+
+        # Reuse the actual server artwork without relying on the active calendar window.
+        editions = page.evaluate("""() => {
+          const svg = window.splashArt;
+          if (!svg) return [];
+          document.body.append(svg);
+          const {dataset} = document.documentElement;
+          function visible(palette) {
+            dataset.palette = palette;
+            return Array.from(svg.querySelectorAll('[data-season]'))
+              .filter(el => getComputedStyle(el).display !== 'none').map(el => el.dataset.season);
+          }
+          const shown = ['default', 'christmas', 'newyear'].map(visible);
+          delete dataset.entrance;
+          for (const theme of ['default', 'christmas', 'newyear']) {
+            const expected = theme === 'default' ? [] : [theme];
+            const scenes = visible(theme);
+            const tracks = svg.getAnimations({subtree: true});
+            const wholeIcon = tracks.length === 1 && tracks[0].effect.target === svg && tracks[0].animationName === 'fadeIn';
+            if (scenes.join() !== expected.join() || !wholeIcon) return [];
+          }
+          dataset.festive = 'off';
+          return [...shown, visible('christmas'), visible('newyear')];
+        }""")
+        check(tier, 'quick entry keeps the same enabled holiday artwork without animating its parts',
+              editions == [[], ['christmas'], ['newyear'], [], []], editions)
     finally:
         context.close()
 
@@ -319,6 +381,9 @@ def check_page_end(page, base, tier, check):
     }""")
     page.get_by_role('tab', name='系统', exact=True).tap()
     main.locator('[data-tab-pane-active] [data-page-loading]').wait_for()
+    page.wait_for_function('window.endProbe.filter(f => f.pending).length >= 5')
+    check(tier, 'a cold tab does not pull an offscreen footer up before the reader scrolls',
+          page.evaluate('window.endProbe.every(f => !f.visible)'))
     page.mouse.move(185, 295)
     page.mouse.wheel(0, 380)
     page.wait_for_function('window.endProbe.some(f => f.pending && f.scroll > 0)')
@@ -420,6 +485,26 @@ def check_page_end(page, base, tier, check):
               abs(edges[0] - edges[-1]) <= 1 and max(edges) > edges[0] + 10
               and max(abs(b - a) for a, b in zip(edges, edges[1:])) < 80, edges)
 
+        # Let the strip finish before the response. Neither the still-empty pane
+        # nor the loader is a stop on the way from one tall list to another.
+        page.get_by_role('tab', name='公告', exact=True).tap()
+        page.wait_for_function(idle)
+        page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+        mark = page.evaluate('window.endProbe.length')
+        page.get_by_role('tab', name='互动', exact=True).tap()
+        main.locator('[data-tab-pane-active] [data-page-loading]').wait_for()
+        page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+        assert len(pending) == 1
+        pending.pop().fulfill(json={'notifications': [
+            {'id': i + 2, 'kind': 'interaction', 'title': f'Interaction {i}', 'content': 'New activity',
+             'important': False, 'broadcast': False, 'created_at': STAMP, 'read': True} for i in range(12)
+        ], 'next_cursor': None})
+        page.get_by_text('Interaction 0', exact=True).wait_for()
+        page.wait_for_function(idle)
+        run = page.evaluate('i => window.endProbe.slice(i)', mark)
+        check(tier, 'a cold long-to-long switch never exposes the footer, including after tab settlement',
+              run and all(not f['visible'] for f in run), [f['edge'] for f in run])
+
     routes = page.evaluate('Array.from(new Set(window.endProbe.map(f => f.snapshot).filter(Boolean)))')
     check(tier, 'observed both route snapshots unless motion is off',
           routes == ([] if tier.startswith('off/') else ['/policy', '/messages']), routes)
@@ -429,6 +514,139 @@ def check_page_end(page, base, tier, check):
       return frames.every(f => f.solid && f.shown && f.single && f.clipped);
     }''')
     check(tier, 'one solid footer outside both route snapshots, with no overdraw', stable)
+
+    if tier == 'standard/default':
+        # At this offset the short destination is already at its scroll limit.
+        # A downward wheel must still reach the footer before the response.
+        page.set_viewport_size({'width': 375, 'height': 568})
+        page.goto(base + '/messages?tab=announcement', wait_until='networkidle')
+        main.evaluate('s => s.scrollTop = 70')
+        page.get_by_role('tab', name='系统', exact=True).tap()
+        main.locator('[data-tab-pane-active] [data-page-loading]').wait_for()
+        page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+        before = main.evaluate('s => [s.scrollTop, s.scrollHeight - s.clientHeight]')
+        page.mouse.move(185, 295)
+        page.mouse.wheel(0, 380)
+        page.wait_for_function("""() => { const s = document.querySelector('main.app-scroller');
+          return s.querySelector('footer').getBoundingClientRect().top < s.getBoundingClientRect().bottom - 1;
+        }""")
+        check(tier, 'scrolled cold tab keeps the footer within reach', 0 < before[0] < before[1], before)
+        pending.pop().fulfill(json={'notifications': [], 'next_cursor': None})
+
+
+def check_paging(page, base, tier, check):
+    main = page.locator('main.app-scroller')
+    # A short final page and a full page of wrapped labels must both leave the
+    # inline chooser, the scroll offset and the painted footer exactly in place.
+    page.route('**/api/v1/ponies', lambda route: route.fulfill(json={'enabled': True, 'ponies': [
+        {'name': ('Long name ' * 6 if 8 <= i < 16 else 'Pony ') + str(i), 'path': f'pony_{i}'}
+        for i in range(18)
+    ]}))
+    page.goto(base + '/settings?tab=personalise', wait_until='networkidle')
+    pager = main.locator('[data-tab-pane=personalise] [data-pagination]')
+    choices = main.get_by_role('group', name='桌面小马角色')
+    choices.wait_for()
+    for width in (375, 620, 1440):
+        page.set_viewport_size({'width': width, 'height': 568 if width == 375 else 900})
+        main.evaluate('s => s.scrollTop = s.scrollHeight')
+        page.wait_for_function("!document.querySelector('.page-end').getAnimations().length")
+        pager.evaluate("""nav => {
+          const s = nav.closest('main'), end = s.querySelector('footer');
+          const frames = window.pagerFrames = [];
+          function tick() {
+            if (frames !== window.pagerFrames) return;
+            frames.push([s.scrollTop, s.scrollHeight, nav.getBoundingClientRect().top, end.getBoundingClientRect().top]);
+            requestAnimationFrame(tick);
+          }
+          tick();
+        }""")
+        for number in (2, 3, 1):
+            pager.get_by_role('button', name=f'第 {number} 页').tap()
+            pager.locator(f'[aria-current=page][value="{number}"]').wait_for()
+            if number == 2 and width == 375:
+                label = 'Long name ' * 6 + '15'
+                card = choices.get_by_role('button', name=label, exact=True)
+                touch = {'pointerType': 'touch', 'pointerId': 71, 'isPrimary': True}
+                card.dispatch_event('pointerdown', touch)
+                tip = page.get_by_role('tooltip', name=label, exact=True)
+                tip.wait_for()
+                card.dispatch_event('pointerup', touch)
+                card.evaluate('button => button.click()')
+                check(tier, 'holding a long name reveals it without choosing the pony',
+                      card.get_attribute('aria-pressed') == 'false')
+                # Let the touch hint leave. Otherwise Playwright scrolls the page
+                # to find a hit point on the temporarily covered next number.
+                tip.wait_for(state='hidden')
+            if number == 3:
+                check(tier, f'short last page remains in view at {width}px', choices.evaluate("""grid => {
+                  const view = grid.closest('main').getBoundingClientRect();
+                  const labels = grid.querySelectorAll('button > .line-clamp-2');
+                  return labels.length === 2 && [...labels].every(label => {
+                    const box = label.getBoundingClientRect();
+                    return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom;
+                  });
+                }"""))
+        frames = page.evaluate('() => { const f = window.pagerFrames; delete window.pagerFrames; return f; }')
+        poses = list(dict.fromkeys(map(tuple, frames)))
+        check(tier, f'inline paging keeps its geometry at {width}px', len(poses) == 1, poses[:8])
+
+
+def check_gallery_turn(page, base, tier, check):
+    # Warm both pages and exercise both pager modes. Returning to the first
+    # page also removes an empty featured slot while the glide is running.
+    main = page.locator('main.app-scroller')
+    page.route(lambda url: unwrap(url, base).path.endswith('/images/featured'),
+               lambda route: route.fulfill(json={'image': None, 'interactions': []}))
+    page.goto(base + '/?page=2', wait_until='networkidle')
+    feed = main.locator('[data-tab-pane=home-feed]')
+    pager = feed.locator('[data-pagination]')
+    for number, jump in [(3, False), (2, False), (3, True), (1, True), (2, False)]:
+        main.evaluate('s => s.scrollTop = s.scrollHeight')
+        if jump:
+            pager.locator('[aria-current=page]').tap()
+            field = pager.get_by_role('textbox')
+            field.fill(str(number))
+        feed.evaluate("""pane => {
+          const anchor = pane.querySelector('[data-pagination-anchor]'), s = pane.closest('main');
+          const old = anchor.querySelector('[data-masonry-id]');
+          const frames = window.turnFrames = [];
+          function tick() {
+            const inset = anchor.getBoundingClientRect().top - s.getBoundingClientRect().top;
+            frames.push(Math.round(inset));
+            if (old.isConnected) requestAnimationFrame(tick);
+            else frames.done = true;
+          }
+          tick();
+        }""")
+        if jump:
+            field.press('Enter')
+        else:
+            pager.get_by_role('button', name=f'第 {number} 页').tap()
+        feed.locator(f'[data-masonry-id="{(number + 1) * 1000}"]').wait_for()
+        page.wait_for_function('window.turnFrames.done')
+        insets = page.evaluate('window.turnFrames')
+        check(tier, f'gallery page {number} (jump={jump}) swaps at the anchor without a reversal',
+              insets[0] < 0 and abs(insets[-1] - 8) <= 1 and all(b >= a for a, b in zip(insets, insets[1:])), insets)
+
+    page.route(lambda url: unwrap(url, base).path.endswith('/search/images') and 'page=4' in unwrap(url, base).query,
+               lambda route: route.fulfill(json={'images': [image_record(5000)], 'total': 151}))
+    pager.get_by_role('button', name='第 4 页').tap()
+    feed.locator('[data-masonry-id="5000"]').wait_for()
+    pager.get_by_role('button', name='第 2 页').tap()
+    feed.locator('[data-masonry-id="3000"]').wait_for()
+    inset = feed.locator('[data-pagination-anchor]').evaluate("""a =>
+      a.getBoundingClientRect().top - a.closest('main').getBoundingClientRect().top""")
+    check(tier, 'a short page can return to a full page at its anchor', abs(inset - 8) <= 1, inset)
+
+    # The floating home tabs are outside the page scroller. The gallery must
+    # yield even if the reader switches tabs before its glide finishes.
+    page.set_viewport_size({'width': 390, 'height': 844})
+    main.evaluate('s => s.scrollTop = s.scrollHeight')
+    pager.get_by_role('button', name='第 3 页').tap()
+    page.locator('nav[aria-label="首页导航"] [data-tab=forum]').tap()
+    main.locator('[data-tab-pane=forum][data-tab-pane-active]').wait_for()
+    page.wait_for_function("!document.querySelector('[data-tab-pane-leaving], [data-tab-pane=home-feed] .paging-dim')")
+    check(tier, 'switching to the forum takes over the gallery glide', main.evaluate('s => s.scrollTop') == 0)
 
 
 def main():
@@ -450,11 +668,10 @@ def main():
     def run_tier(browser, motion, speed, scale):
         tier = f'{motion}/{speed}'
         if tier == 'standard/default':
-            entries = quick_entry(browser, base, proxy)
-            # Slow hydration can leave the splash to its CSS deadline instead of the JS exit.
-            lifted = 'app-splash-leave' in entries or 'app-splash-lift' in entries
-            check(tier, 'quick entry reveals the page only once through scrollbar setup',
-                  lifted and entries.count('pageIn') == 1, entries)
+            check_splash(browser, base, proxy, tier, check)
+            icon, entries = quick_entry(browser, base, proxy)
+            check(tier, 'quick entry fades the icon in once and the cover out once when the page is presented',
+                  icon and sorted(entries) == ['fade', 'fadeIn', 'pageIn'], entries)
 
         fe, fs, de, ds, se, ss, ly = (round(v * scale) for v in base_roles)
         context = new_context(browser, base, proxy, motion, speed)
@@ -865,6 +1082,23 @@ def main():
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(base + '/')
             page.wait_for_timeout(2500)
+            if tier == 'standard/default':
+                logo = page.locator('a[aria-label="PicPony 首页"]')
+                trace = logo.locator('.logo-trace[data-shown]')
+                logo.tap()
+                trace.wait_for(state='attached', timeout=5000)
+                # Only some engines focus a tapped link. A swipe should not need to move focus.
+                focused = logo.evaluate('el => el === document.activeElement')
+                main = page.locator('main.app-scroller')
+                main.dispatch_event('pointerdown', {'pointerType': 'touch'})
+                main.dispatch_event('pointercancel', {'pointerType': 'touch'})
+                check(tier, 'swiping outside the header logo clears its trace without moving focus',
+                      not trace.count() and logo.evaluate('el => el === document.activeElement') == focused)
+                logo.tap()
+                check(tier, 'tapping the header logo again shows the trace', trace.count() == 1)
+                logo.dispatch_event('pointerdown', {'pointerType': 'touch'})
+                logo.dispatch_event('pointercancel', {'pointerType': 'touch'})
+                check(tier, 'cancelling a touch on the header logo clears its trace', not trace.count())
             drawer = page.locator('#app-sidebar')
             if motion == 'reduced':
                 pose = drawer.evaluate("""el => {
@@ -893,10 +1127,28 @@ def main():
             forum = page.locator('nav[aria-label="首页导航"] [data-tab=forum]')
             items = capture(page, forum.tap, 800)
             got = [a['dur'] for a in items if a['homeGlyph'] and a['name'] == 'clip-path']
-            shown = forum.locator('.home-tab-glyph > svg').evaluate_all("els => els.map(el => getComputedStyle(el).clipPath)")
+            # Capture starts before the tap. Read the final clip after the actual
+            # transition, not while a slow spring is still overshooting 100%.
+            shown = forum.locator('.home-tab-glyph > svg').evaluate_all("""async els => {
+              const clips = els.flatMap(el => el.getAnimations()).filter(a => a.transitionProperty === 'clip-path');
+              await Promise.all(clips.map(a => a.finished));
+              return els.map(el => getComputedStyle(el).clipPath);
+            }""")
             check(tier, 'both home glyphs exchange their outline and fill',
                   got == ([ds] * 4 if motion == 'standard' else []) and len(shown) == 2
                   and '100%' in shown[0] and '100%' not in shown[1], [got, shown])
+
+            if tier == 'standard/default':
+                page.locator('main [data-forum-row="1"]').tap()
+                layout = """card => {
+                  const body = card.querySelector('.bbcode-content').getBoundingClientRect();
+                  return [body.width, Math.round(body.top - card.getBoundingClientRect().top)];
+                }"""
+                copy = page.locator('[data-forum-transform] [role=article]')
+                before = copy.evaluate(layout)
+                copy.wait_for(state='detached')
+                after = page.locator('main [data-forum-card]').evaluate(layout)
+                check(tier, 'phone thread keeps its body width and offset at handoff', before == after, [before, after])
 
             # The gallery tab row is the anchor. Adding a card above it changes scrollTop,
             # not the position of the target just tapped. Only the first feed page has one.
@@ -956,6 +1208,8 @@ def main():
                 check_cold_thread_end(page, base, proxy, tier, check)
             if tier == 'standard/default':
                 check_reply_restore(page, base, tier, check)
+                check_paging(page, base, tier, check)
+                check_gallery_turn(page, base, tier, check)
             check(tier, 'no page errors during touch and route checks', not errors, errors[:3])
         finally:
             context.close()

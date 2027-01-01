@@ -134,6 +134,7 @@ let traversal: Traversal | null = null;
 let lateUntil = 0;
 let missedTraversals = 0;
 const held: HeldWrite[] = [];
+const heldReads: Array<() => void> = [];
 let flushScheduled = false;
 let retryTimer = 0;
 let retries = 0;
@@ -418,8 +419,9 @@ function intercept(kind: 'push' | 'replace', data: unknown, unused: string, url?
       write(kind, sameUrlReplace ? preserveHeroMarker(cleaned) : cleaned, unused, url);
       if (kind === 'push') orphan = false;
     } else {
-      // A navigation (or any other new entry) from inside the layers supersedes them.
-      held.push({ kind, data, unused, url });
+      // A replay can land on a parent layer. Keep this write ahead of any later navigation
+      // while the remaining layers unwind.
+      held.unshift({ kind, data, unused, url });
       supersede();
       return;
     }
@@ -434,6 +436,10 @@ function replayHeld() {
   while (held.length && !traversal) {
     const next = held.shift()!;
     intercept(next.kind, withoutMarker(next.data), next.unused, next.url);
+  }
+  // A parent layer can stay open after a replace. Wait for the writes, not for all layers to close.
+  if (!held.length && heldReads.length) {
+    for (const read of heldReads.splice(0)) queueMicrotask(read);
   }
 }
 
@@ -848,6 +854,21 @@ export function useHistoryLayer(
 /** True when no overlay history layer is mounted and no layer traversal is in flight. */
 export function isHistoryLayersIdle(): boolean {
   return !traversal && !entries.length;
+}
+
+/** Next can commit a route before its URL write lands. Effect cleanup cancels a superseded read. */
+export function afterHistoryWrites(read: () => void) {
+  if (!held.length) {
+    read();
+    return;
+  }
+  let cancelled = false;
+  heldReads.push(() => {
+    if (!cancelled) read();
+  });
+  return () => {
+    cancelled = true;
+  };
 }
 
 /** The history state is a layer entry (ours, or a stale one from before a reload). */

@@ -550,6 +550,39 @@ test('Hero pull gesture uses pan-down on Chromium without adding touchmove liste
   assert.equal(scrollerHub.count('scroll'), 0);
 });
 
+test('Hero leaves a top-edge press and small downward drift available for native scrolling without pan-down', () => {
+  const { mod, scroller, scrollerHub, winHub } = gesturesHarness(false);
+  const candidates = [];
+  const release = mod.bindHeroDismissGesture({
+    target: scroller,
+    scroller,
+    canStart: () => true,
+    onCandidate: (ready) => candidates.push(ready),
+    onPull: () => assert.fail('an upward swipe must not move the pull surface'),
+    onCancel() {},
+    onCommit() {},
+  });
+
+  const pointer = { pointerType: 'touch', isPrimary: true, pointerId: 7, clientX: 120, clientY: 200 };
+  scrollerHub.dispatch('pointerdown', makeEvent({ ...pointer, timeStamp: 10 }));
+  scrollerHub.dispatch('touchstart', { touches: [{ identifier: 1, clientX: 120, clientY: 200 }] });
+  assert.deepEqual(candidates, [], 'do not promote a scroll ancestor under a stationary finger');
+  for (const [clientY, timeStamp] of [
+    [201, 20],
+    [205, 25],
+    [170, 30],
+  ]) {
+    const move = makeEvent({ ...pointer, clientY, timeStamp });
+    const touch = makeEvent({ touches: [{ identifier: 1, clientX: 120, clientY }] });
+    winHub.dispatch('pointermove', move);
+    scrollerHub.dispatch('touchmove', touch);
+    assert.equal(move.defaultPrevented, false);
+    assert.equal(touch.defaultPrevented, false);
+  }
+  assert.deepEqual(candidates, [], 'no layer changes on native scroll');
+  release();
+});
+
 test('Hero pull gesture avoids invalid pan-down on Firefox/Safari and suppresses bounce via non-passive touchmove', () => {
   const { mod, scroller, scrollerHub, winHub } = gesturesHarness(false);
   assert.equal(mod.supportsDirectionalPanDown(), false);
@@ -570,15 +603,17 @@ test('Hero pull gesture avoids invalid pan-down on Firefox/Safari and suppresses
   assert.ok(touchMoveEntry, 'non-passive touchmove fallback attached on FF/Safari');
   assert.equal(touchMoveEntry.passive, false);
 
-  // 1. Downward pull at scrollTop === 0 prevents native bounce both pre-claim and after drag claims.
+  // 1. A downward touchmove can reach axis lock before the corresponding pointermove.
   scrollerHub.dispatch('touchstart', { touches: [{ identifier: 1, clientX: 120, clientY: 100 }] });
   scrollerHub.dispatch(
     'pointerdown',
     makeEvent({ pointerType: 'touch', isPrimary: true, pointerId: 1, clientX: 120, clientY: 100, timeStamp: 10 }),
   );
-  const preClaimDown = makeEvent({ touches: [{ identifier: 1, clientX: 120, clientY: 105 }] });
-  scrollerHub.dispatch('touchmove', preClaimDown);
-  assert.equal(preClaimDown.defaultPrevented, true, 'pre-claim downward pull prevents Safari bounce');
+  const down = makeEvent({
+    touches: [{ identifier: 1, clientX: 120, clientY: 100 + heroConstants.TOUCH_AXIS_LOCK_PX }],
+  });
+  scrollerHub.dispatch('touchmove', down);
+  assert.equal(down.defaultPrevented, true, 'downward pull prevents Safari bounce at axis lock');
 
   winHub.dispatch('pointermove', makeEvent({ pointerId: 1, clientX: 120, clientY: 125, timeStamp: 26 }));
   const claimedMove = makeEvent({ touches: [{ identifier: 1, clientX: 120, clientY: 118 }] });

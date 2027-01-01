@@ -24,6 +24,7 @@ import { shapeHead, shapeLift, shapePath } from '@/lib/mascot/shapeModel';
 import { MOTION_SPEED_SCALE, entranceMotion, motionTier, scaledMs, useMotionTier } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
 import { TOUCH_PRESS_DELAY_MS, TOUCH_SLOP_PX } from '@/lib/ripple';
+import { HANDOFF_MS } from '@/lib/motionTokens';
 import { SPRING_MS } from '@/lib/spring';
 import { springTiming } from '@/lib/springTiming';
 import { clamp, cn } from '@/lib/utils';
@@ -44,9 +45,10 @@ const TIP_GAP_MS = 3000;
     before it settles (`Mascot.module.css` spells the same number), and an enter this soon after a
     leave is the same hover, not a new greeting. */
 const HOVER_GRACE_MS = 150;
-/** The collapsed plate: M3's FAB size, and the largest side of the character tucked into it. */
-const PLATE_PX = 56;
+/** Keep a generous target around the small figure, clear of the home tabs and their focus ring. */
+const PEEK_TARGET_PX = 56;
 const PEEK_PX = 44;
+const CONTROL_GAP_PX = 4;
 /** How far past the character's outline a pointer still counts as on it: a few pixels under a
     mouse, a fingertip's worth under a finger. */
 const HIT_PAD = { fine: 3, coarse: 8 } as const;
@@ -54,15 +56,14 @@ const HIT_PAD = { fine: 3, coarse: 8 } as const;
 const BUBBLE_GAP = 14;
 /** The tail's centre keeps this far in from the bubble's ends, clear of its 16dp corners. */
 const TAIL_INSET = 24;
-/** The bubble keeps this far inside the scroller it is drawn in. */
+/** Clearance from the scroller edge for the bubble and from the footer for the figure. */
 const EDGE_PX = 16;
 /** The collapse control: 32dp, standing 6px out from the art's top-right corner, its target the
     touch floor around it (48 under a finger, the 32dp box itself under a mouse). Where the head
-    reaches that corner — a small figure — it rises until its target keeps `TOOLS_GAP` off the
+    reaches that corner — a small figure — it rises until its target keeps `CONTROL_GAP_PX` off the
     character, so a tap on the hair is the character's. */
 const TOOLS_PX = 32;
 const TOOLS_OUT = 6;
-const TOOLS_GAP = 4;
 const TOUCH_FLOOR = { fine: 24, coarse: 48 } as const;
 /** It reaches this far in from the art's right edge; a bubble over that strip stands 8px above it,
     which keeps its tail off it too. */
@@ -75,7 +76,7 @@ type Bubble = { kind: 'tip' | 'hold'; text: string };
 const dwellFor = (text: string) => Math.min(12_000, Math.max(4_500, 3_000 + text.length * 90));
 
 /**
- * 绘云彩彩 rests above the bottom navigation. A tap or desktop hover requests a tip;
+ * 绘云彩彩 rests in the bottom-right corner. A tap or desktop hover requests a tip;
  * holding the character or Space for a second and a half opens 彩彩 AI. A drag scrolls
  * the page instead. Collapse leaves a small peek in the corner.
  *
@@ -110,6 +111,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   const control = useRef<HTMLButtonElement | null>(null);
   const stage = useRef<HTMLDivElement | null>(null);
   const figure = useRef<HTMLSpanElement | null>(null);
+  const cancelExpansion = useRef<(() => void) | null>(null);
   const bubbleNode = useRef<HTMLDivElement | null>(null);
   const reaction = useRef<HTMLSpanElement | null>(null);
   /* Whether the bubble is open, for the timers that run outside a render; when it last began to
@@ -159,10 +161,9 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   const artW = aspect >= 1 ? size : Math.round(size * aspect);
   const artH = aspect >= 1 ? Math.round(size / aspect) : size;
   const peek = PEEK_PX / Math.max(artW, artH);
-  /* Scaled about its bottom-right corner, the figure would shrink into the plate's corner; these
-     carry it to the plate's centre. */
-  const peekX = -(PLATE_PX - artW * peek) / 2;
-  const peekY = -(PLATE_PX - artH * peek) / 2;
+  // Centre the scaled art in its target, keeping the bottom-right transform origin for expansion.
+  const peekX = (artW * peek - PEEK_TARGET_PX) / 2;
+  const peekY = (artH * peek - PEEK_TARGET_PX) / 2;
   const visible = active && ready;
   const open = bubbleOpen && shown && !collapsed;
 
@@ -191,7 +192,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
             top: -TOOLS_OUT - reach,
             bottom: TOOLS_PX - TOOLS_OUT + reach,
           },
-          TOOLS_GAP,
+          CONTROL_GAP_PX,
         ),
       )
     : 0;
@@ -224,6 +225,12 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
       cancelAnimationFrame(settle);
     };
   }, [visible]);
+
+  // A reversed transition must not announce a greeting or finish a later expansion.
+  useLayoutEffect(() => {
+    if (!visible || collapsed) return;
+    return () => cancelExpansion.current?.();
+  }, [visible, collapsed]);
 
   /* Away (another route's media, a dialog, the keyboard) or collapsed, nothing is in progress.
      Spelled out on the refs rather than calling `endHold`/`closeBubble`, which are declared below:
@@ -304,10 +311,8 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     node.style.setProperty('--bubble-tail', `${tail}px`);
   }, [bubble, artW, artH]);
 
-  /* Clamp the mascot's lowest reachable floor 16px above the live `.site-footer` inside `#app-main`.
-     Scroll updates lock 1:1 (`data-footer-tracking`) while route swaps and layout resizes glide on
-     `.lift`'s spring; `--mascot-footer-lift` is retained across away fades so the figure never
-     drops into the footer while leaving (docs/companions.md#loading-and-visibility). */
+  /* Keep the footer floor through away fades. Only scrolling tracks it 1:1; layout changes use
+     the lift spring (docs/companions.md#loading-and-visibility). */
   useLayoutEffect(() => {
     const lift = liftNode.current;
     const scroller = getAppScroller();
@@ -317,6 +322,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     // Use the destination edge: the lift has its own spring and must not sample a slide mid-flight.
     const plane = scroller.querySelector<HTMLElement>('[data-page-plane]');
     if (!plane) return;
+    const tabs = document.querySelector<HTMLElement>('[data-home-tabs] [role="tablist"]');
     let lastPx = -1;
     let trackingTimer = 0;
 
@@ -331,21 +337,30 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
           lift.removeAttribute('data-footer-tracking');
         }, 120);
       }
-      if (px > 0) lift.style.setProperty('--mascot-footer-lift', `${px}px`);
-      else lift.style.removeProperty('--mascot-footer-lift');
+      if (px > 0) lift.style.setProperty('--mascot-footer-floor', `${px + EDGE_PX}px`);
+      else lift.style.removeProperty('--mascot-footer-floor');
+    };
+
+    const sync = (tracking: boolean) => {
+      const scrollerRect = scroller.getBoundingClientRect();
+      const top = plane.getBoundingClientRect().bottom;
+      // The pill stays mounted across routes. Measure its real width (including unread badges)
+      // only on layout changes, and use its untransformed centre during the page handoff.
+      if (!tracking && tabs) {
+        const room = lift.getBoundingClientRect().right - tabs.getBoundingClientRect().right;
+        if (room >= PEEK_TARGET_PX + CONTROL_GAP_PX) {
+          const offset = tabs.offsetTop + (tabs.offsetHeight + PEEK_TARGET_PX) / 2;
+          lift.style.setProperty('--mascot-tab-offset', `${offset}px`);
+        } else lift.style.removeProperty('--mascot-tab-offset');
+      }
+      write(computeFooterOverlap(scrollerRect.bottom, scrollerRect.height, top), tracking);
     };
 
     const resizeObserver = new ResizeObserver(() => sync(false));
     resizeObserver.observe(scroller);
     if (visual) resizeObserver.observe(visual);
     resizeObserver.observe(plane);
-
-    const sync = (tracking: boolean) => {
-      const scrollerRect = scroller.getBoundingClientRect();
-      const top = plane.getBoundingClientRect().bottom;
-      const px = computeFooterOverlap(scrollerRect.bottom, scrollerRect.height, top);
-      write(px, tracking);
-    };
+    if (tabs) resizeObserver.observe(tabs, { box: 'border-box' });
 
     const onScroll = () => sync(true);
     const onResize = () => sync(false);
@@ -467,19 +482,17 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     requestAnimationFrame(() => control.current?.focus({ preventScroll: true }));
   }
   function expand() {
+    // Only a user expansion beside the pill needs to lift before growing. Keep route arrivals
+    // on the page clock, and read the cached geometry rather than laying out on the click.
+    const lift = liftNode.current;
+    if (lift?.style.getPropertyValue('--mascot-tab-offset')) lift.setAttribute('data-expanding', '');
     setCollapsed(false);
     lastTip.current = { at: Date.now(), text: '' };
-    /* Spoken once the figure has grown back, so the bubble rises out of the full figure — on the
-       figure's own transition end, not a fixed delay, which at 缓慢 opened the bubble out of a
-       figure still growing. The bound is the wall-clock rule's, for a transition that never
-       reports (关闭 runs none). */
+    // Wait for the actual transform. The watchdog also covers motion off (no transition event).
     const node = figure.current;
-    let spoken = false;
     const greet = () => {
-      if (spoken) return;
-      spoken = true;
-      node?.removeEventListener('transitionend', onEnd);
-      window.clearTimeout(bound);
+      if (cancelExpansion.current !== cancel) return;
+      cancel();
       present({ kind: 'tip', text: '我回来啦' });
     };
     const onEnd = (event: TransitionEvent) => {
@@ -488,8 +501,15 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     node?.addEventListener('transitionend', onEnd);
     const bound = window.setTimeout(
       greet,
-      motionTier('ambient') === 'off' ? 0 : SPRING_MS.defaultSpatial * MOTION_SPEED_SCALE.slow + 50,
+      motionTier('ambient') === 'off' ? 0 : (HANDOFF_MS + SPRING_MS.defaultSpatial) * MOTION_SPEED_SCALE.slow + 50,
     );
+    const cancel = () => {
+      lift?.removeAttribute('data-expanding');
+      node?.removeEventListener('transitionend', onEnd);
+      window.clearTimeout(bound);
+      cancelExpansion.current = null;
+    };
+    cancelExpansion.current = cancel;
   }
 
   /* ---- The hold: 1.5s to 彩彩 AI ------------------------------------------------------------- */
@@ -684,7 +704,11 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
 
   return (
     <div data-mascot-dock="" className={cn(styles.dock, 'z-page-chrome')}>
-      <div ref={liftNode} data-state={shown ? 'shown' : 'hidden'} className={styles.lift}>
+      <div
+        ref={liftNode}
+        data-state={shown ? 'shown' : 'hidden'}
+        className={cn(styles.lift, collapsed ? styles.collapsed : styles.expanded)}
+      >
         <div
           ref={stage}
           data-mascot=""
@@ -694,17 +718,10 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
           data-speaking={open ? '' : undefined}
           aria-hidden={!shown || undefined}
           inert={!shown || undefined}
-          className={cn(
-            styles.stage,
-            collapsed ? styles.collapsed : styles.expanded,
-            instant && styles.instant,
-            'group',
-          )}
+          className={cn(styles.stage, instant && styles.instant, 'group')}
           style={
             {
-              '--box-w': `${artW}px`,
-              '--box-h': `${artH}px`,
-              '--plate': `${PLATE_PX}px`,
+              '--peek-target': `${PEEK_TARGET_PX}px`,
               '--art-w': `${artW}px`,
               '--art-h': `${artH}px`,
               '--peek': String(peek),
@@ -757,7 +774,6 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
           <button
             ref={control}
             type="button"
-            data-ripple={collapsed ? 'inner' : undefined}
             /* The ring keeps a band of the page's surface inside it: the figure stands over whatever
                the page shows, a picture included, and the band gives the ring the edge it has
                everywhere else (docs/design/colour.md#focus). */
@@ -781,13 +797,6 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
               endPress('cancel');
             }}
           >
-            {/* The plate is the collapsed control's ripple host, aligned with `IconButton variant="quiet"`:
-                neutral circle at rest, tonal rounded square under a pointer, tighter corners on press. */}
-            <span
-              data-ripple-host=""
-              className={cn(styles.plate, 'bg-surface-container-highest text-on-surface forced-boundary shadow-e2')}
-              aria-hidden="true"
-            />
             <span
               className={styles.hit}
               style={hitPath && !collapsed ? { clipPath: `path('${hitPath}')` } : undefined}
@@ -826,8 +835,6 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
             </span>
           </button>
 
-          {/* Tucks the figure into its plate: aligned with the detail page's pinned page actions
-              (`quiet`, neutral disc at rest becoming the tonal rounded square under a pointer). */}
           <div className={cn(styles.tools, 'hover-reveal')} inert={collapsed || undefined}>
             <IconButton variant="quiet" size="sm" aria-label="收起吉祥物" onClick={collapse} icon={<MdExpandMore />} />
           </div>

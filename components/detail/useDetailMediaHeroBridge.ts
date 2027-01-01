@@ -15,16 +15,10 @@ export interface DetailMediaHeroBridgeOptions {
   onFinalReady?: DetailMediaReadyCallback;
   onPreviewFailed?: (surfaceId: string) => void;
   onMediaUnavailable?: (surfaceId: string) => void;
-  /** Runs when preview readiness publishes (e.g. `DetailVideo` updating `paintedSrc`). */
-  onPreviewMarkedReady?: () => void;
   /** Runs when final readiness publishes, before preview-fallback gating. */
   onFinalMarkedReady?: () => void;
-  /** Runs inside `markPreviewFailed` right after switching the DOM active flag. */
-  onBeforePreviewFailed?: () => void;
   /** Runs inside `markFinalFailed` before escalating media unavailability. */
   onFinalMarkedFailed?: () => void;
-  /** Runs when `previewSrc` changes, before resetting preview refs. */
-  onPreviewSourceChange?: () => void;
   /** Runs when `finalSrc` changes, before resetting final refs. */
   onFinalSourceChange?: () => void;
 }
@@ -46,11 +40,8 @@ export function useDetailMediaHeroBridge({
   onFinalReady,
   onPreviewFailed,
   onMediaUnavailable,
-  onPreviewMarkedReady,
   onFinalMarkedReady,
-  onBeforePreviewFailed,
   onFinalMarkedFailed,
-  onPreviewSourceChange,
   onFinalSourceChange,
 }: DetailMediaHeroBridgeOptions) {
   const targetRef = useRef<HTMLDivElement>(null);
@@ -60,11 +51,8 @@ export function useDetailMediaHeroBridge({
   const onFinalReadyRef = useRef(onFinalReady);
   const onPreviewFailedRef = useRef(onPreviewFailed);
   const onMediaUnavailableRef = useRef(onMediaUnavailable);
-  const onPreviewMarkedReadyRef = useRef(onPreviewMarkedReady);
   const onFinalMarkedReadyRef = useRef(onFinalMarkedReady);
-  const onBeforePreviewFailedRef = useRef(onBeforePreviewFailed);
   const onFinalMarkedFailedRef = useRef(onFinalMarkedFailed);
-  const onPreviewSourceChangeRef = useRef(onPreviewSourceChange);
   const onFinalSourceChangeRef = useRef(onFinalSourceChange);
   const previewReadyRef = useRef(false);
   const finalReadyRef = useRef(false);
@@ -106,7 +94,6 @@ export function useDetailMediaHeroBridge({
     clearPreviewFallback();
     previewReadyRef.current = true;
     publishPreviewReady();
-    onPreviewMarkedReadyRef.current?.();
   }, [clearPreviewFallback, publishPreviewReady]);
 
   /**
@@ -123,7 +110,6 @@ export function useDetailMediaHeroBridge({
     if (previewFailedRef.current) return;
     previewFailedRef.current = true;
     targetRef.current?.setAttribute('data-image-detail-hero-active', 'false');
-    onBeforePreviewFailedRef.current?.();
     const failedSurfaceId = surfaceIdRef.current;
     if (failedSurfaceId) onPreviewFailedRef.current?.(failedSurfaceId);
     if (finalReadyRef.current) markPreviewReady();
@@ -178,23 +164,17 @@ export function useDetailMediaHeroBridge({
     onFinalReadyRef.current = onFinalReady;
     onPreviewFailedRef.current = onPreviewFailed;
     onMediaUnavailableRef.current = onMediaUnavailable;
-    onPreviewMarkedReadyRef.current = onPreviewMarkedReady;
     onFinalMarkedReadyRef.current = onFinalMarkedReady;
-    onBeforePreviewFailedRef.current = onBeforePreviewFailed;
     onFinalMarkedFailedRef.current = onFinalMarkedFailed;
-    onPreviewSourceChangeRef.current = onPreviewSourceChange;
     onFinalSourceChangeRef.current = onFinalSourceChange;
   }, [
-    onBeforePreviewFailed,
     onFinalMarkedFailed,
     onFinalMarkedReady,
     onFinalReady,
     onFinalSourceChange,
     onMediaUnavailable,
     onPreviewFailed,
-    onPreviewMarkedReady,
     onPreviewReady,
-    onPreviewSourceChange,
   ]);
 
   useLayoutEffect(() => {
@@ -203,7 +183,6 @@ export function useDetailMediaHeroBridge({
     if (!target) return;
 
     if (previous.previewSrc !== previewSrc) {
-      onPreviewSourceChangeRef.current?.();
       previewReadyRef.current = false;
       previewFailedRef.current = false;
       clearPreviewFallback();

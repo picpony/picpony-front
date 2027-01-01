@@ -101,6 +101,105 @@ test('direct, private and external images fail once; a successful preload makes 
   assert.equal(image.src, edge + 'large.png');
 });
 
+function zoomModule(hooks) {
+  return loadTsModule('components/useLightboxZoom.ts', {
+    globals: { HTMLImageElement: ImageNode },
+    overrides: {
+      ...hooks.dependencies,
+      '@/lib/ripple': loadTsModule('lib/ripple.ts', { fallbackProxy: true }),
+    },
+  });
+}
+
+test('lightbox zoom pairs only completed taps, never a second press or a cancelled gesture', () => {
+  const hooks = createReactHarness();
+  const { zoom, gestures, reset } = hooks.render(zoomModule(hooks).useLightboxZoom);
+  const changes = [];
+  zoom.ref.current = { zoom: 2, minZoom: 1, maxZoom: 40, changeZoom: (...args) => changes.push(args) };
+  const target = new ImageNode();
+  const currentTarget = { getBoundingClientRect: () => ({ left: 10, top: 20, width: 400, height: 300 }) };
+  const mouse = { target, pointerType: 'mouse', pointerId: 1, button: 0, isPrimary: true, clientX: 250, clientY: 160 };
+  const at = (timeStamp, props) => ({ currentTarget, nativeEvent: { ...mouse, timeStamp, ...props } });
+  function tap(time, props, duration = 20) {
+    gestures.onPointerDownCapture(at(time, props));
+    gestures.onPointerUpCapture(at(time + duration, props));
+  }
+
+  const touch = { pointerType: 'touch', pointerId: 2 };
+  for (const [reason, second] of [
+    ['too far apart', () => tap(60, { clientX: 310 })],
+    ['too late', () => tap(650)],
+    ['different image', () => tap(60, { target: new ImageNode() })],
+    ['different device', () => tap(60, touch)],
+    ['secondary button', () => tap(60, { button: 2 })],
+    ['long second press', () => tap(60, {}, 350)],
+    [
+      'secondary release',
+      () => {
+        gestures.onPointerDownCapture(at(60));
+        gestures.onPointerUpCapture(at(80, { button: 1 }));
+      },
+    ],
+    [
+      'chorded buttons',
+      () => {
+        gestures.onPointerDownCapture(at(60));
+        gestures.onPointerMoveCapture(at(70, { buttons: 5 }));
+        gestures.onPointerUpCapture(at(80));
+      },
+    ],
+  ]) {
+    reset();
+    tap(0);
+    second();
+    assert.equal(changes.length, 0, reason);
+  }
+  for (const interrupt of [
+    reset,
+    gestures.onPointerCancelCapture,
+    gestures.onWheelCapture,
+    gestures.onKeyDownCapture,
+  ]) {
+    reset();
+    tap(0);
+    interrupt();
+    tap(60);
+    assert.equal(changes.length, 0, interrupt.name);
+  }
+
+  reset();
+  tap(0);
+  gestures.onPointerDownCapture(at(60));
+  assert.equal(changes.length, 0, 'the second press may yet turn into a drag');
+  gestures.onPointerMoveCapture(at(70, { buttons: 1, clientX: 280 }));
+  gestures.onPointerUpCapture(at(80));
+  tap(100);
+  assert.equal(changes.length, 0, 'returning to the origin cannot undo a drag');
+
+  reset();
+  gestures.onPointerDownCapture(at(0));
+  gestures.onPointerUpCapture(at(20, { clientX: 310 }));
+  tap(60, { clientX: 310 });
+  assert.equal(changes.length, 0, 'a drag can end without an intermediate move event');
+
+  reset();
+  tap(0, touch);
+  gestures.onPointerDownCapture(at(60, touch));
+  gestures.onPointerDownCapture(at(70, { ...touch, pointerId: 3, isPrimary: false }));
+  gestures.onPointerUpCapture(at(80, touch));
+  tap(120, touch);
+  assert.equal(changes.length, 0, 'a pinch breaks the pair');
+  gestures.onPointerLeave(); // Implicit touch release.
+  tap(180, { ...touch, pointerId: 4 });
+  assert.deepEqual(changes, [[3, false, 40, -10]]);
+
+  zoom.ref.current.zoom = zoom.ref.current.maxZoom;
+  tap(240);
+  tap(300);
+  assert.deepEqual(changes[1], [1, false, 40, -10]);
+  hooks.dispose();
+});
+
 test('the image tier cuts discrete lightbox motion without cutting the viewer fade or finger gesture', () => {
   const springs = loadTsModule('lib/spring.ts');
   for (const tier of ['standard', 'reduced', 'off']) {
@@ -110,6 +209,7 @@ test('the image tier cuts discrete lightbox motion without cutting the viewer fa
       fallbackProxy: true,
       overrides: {
         ...hooks.dependencies,
+        '@/components/useLightboxZoom': zoomModule(hooks),
         '@/lib/spring': springs,
         '@/lib/appearance': {
           useMotionTier: (category) => (category === 'image' ? tier : 'standard'),

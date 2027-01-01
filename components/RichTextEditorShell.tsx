@@ -38,7 +38,7 @@ export const EDITOR_MIN_HEIGHT: Record<RichTextEditorSize | 'default', readonly 
 /** Shared geometry for the loaded field and its lazy placeholder. */
 export const EDITOR_FRAME_CLASS_NAME = 'rich-text-editor m3-field-surface relative w-full min-w-0';
 export const EDITOR_TOOLBAR_CLASS_NAME =
-  'flex min-h-[calc(max(32px,var(--touch-floor))+9px)] border-b border-outline-variant';
+  'min-h-[calc(max(32px,var(--touch-floor))+9px)] border-b border-outline-variant p-1';
 
 /**
  * The editor's footprint while its chunk loads: preserves the exact toolbar and editing-area

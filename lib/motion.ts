@@ -27,6 +27,5 @@ export {
 } from './motion/tabs';
 export { getAppScroller, heroOwnsScreen, setHeroBusyCheck } from './appScroller';
 export { setThemeWipeGuard } from './pageTransit';
-export { setTabIntent } from './tabIntent';
 export { spawnRipple } from './ripple';
 export { scrollAppToTop, scrollAppToElement } from './scrollTo';

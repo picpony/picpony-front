@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
-import { flush, plain, readRepoFile } from '../helpers/env.mjs';
+import { deferred, flush, plain, readRepoFile } from '../helpers/env.mjs';
 import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('coreConsistency');
 
 const { formatCount } = await import('@/lib/format.ts');
+const heightMotion = await import('@/lib/heightMotion.ts');
 const { validateNewPassword, passwordLength } = await import('@/lib/validation.ts');
 
 const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
@@ -931,8 +932,7 @@ for (const kind of ['Image', 'Video']) {
   }
 }
 
-test('tag groups keep their distinct navigation actions and independent expansion limits', () => {
-  const pushes = [];
+test('tag groups share a single entry action and keep independent expansion limits', () => {
   const selected = [];
   const expanded = [];
   const { jsxRuntime } = createReactHarness();
@@ -949,10 +949,7 @@ test('tag groups keep their distinct navigation actions and independent expansio
   });
   const { default: TagList } = load('components/TagList.tsx', {
     react,
-    'react-icons/md': { MdInfoOutline: 'Info' },
-    '@/components/IconButton': { default: 'IconButton' },
     'react/jsx-runtime': jsxRuntime,
-    '@/lib/hero/runtime': { getImageHeroNavigation: () => ({ push: (...args) => pushes.push(args) }) },
     '@/components/Button': { default: 'Button' },
     '@/components/Chip': { default: 'Chip' },
     '@/components/EmptyState': { default: 'EmptyState' },
@@ -983,13 +980,7 @@ test('tag groups keep their distinct navigation actions and independent expansio
   const chips = collect(tree, 'Chip');
   assert.equal(chips.length, 3);
   chips.forEach((chip) => chip.props.onClick());
-  assert.equal(new URL(pushes[0][0], 'https://app.invalid').searchParams.get('q'), 'artist:one & two');
-  assert.equal(new URL(pushes[1][0], 'https://app.invalid').searchParams.get('q'), 'oc:pony');
-  assert.deepEqual(selected, ['safe']);
-  const entries = collect(tree, 'IconButton');
-  assert.equal(entries.length, 2);
-  entries.forEach((e) => e.props.onClick());
-  assert.deepEqual(selected, ['safe', 'artist:one & two', 'oc:pony']);
+  assert.deepEqual(selected, ['artist:one & two', 'oc:pony', 'safe']);
   /* The glossary's name is shown, the real tag is named on demand, and the count sits outside the
      truncating label, so a long name cannot hide it. */
   const spans = collect(chips[2], 'span');
@@ -1494,6 +1485,7 @@ test('FollowHeight skips dead pre-commit height writes, batches sibling animatio
         isImageHeroStepAnimating: () => stepAnimating,
         isImageHeroTransitionRunning: () => heroRunning,
       },
+      '@/lib/heightMotion': heightMotion,
       '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
     },
     { queueMicrotask },
@@ -1751,6 +1743,45 @@ test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates z
   assert.equal(hookCalls, 0, 'zero hooks called across passive Stage chrome');
 });
 
+test('Collapse holds the scroller only for its own height transition, including a reversal', async () => {
+  const frames = [];
+  const { default: Collapse } = load('components/Collapse.tsx', {
+    'react/jsx-runtime': createReactHarness().jsxRuntime,
+    '@/lib/heightMotion': load('lib/heightMotion.ts', {}, { requestAnimationFrame: (fn) => frames.push(fn) }),
+    '@/lib/utils': { cn: (...args) => args.join(' ') },
+  });
+  const attrs = new Map();
+  const scroller = { setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k) };
+  const propertyName = 'grid-template-rows';
+  const opening = deferred();
+  const closing = deferred();
+  let current = opening;
+  const panel = {
+    closest: () => scroller,
+    getAnimations: () => [{ playState: 'running', transitionProperty: propertyName, finished: current.promise }],
+  };
+  const { onTransitionRun } = Collapse({ open: true, children: null }).props;
+  const start = (target, property) =>
+    onTransitionRun({ currentTarget: panel, nativeEvent: { target, propertyName: property } });
+  start(panel, 'opacity');
+  start({}, propertyName);
+  assert.equal(attrs.size, 0);
+
+  start(panel, propertyName);
+  assert.equal(attrs.get('data-follow-height-running'), 'true');
+  current = closing;
+  start(panel, propertyName);
+  opening.reject();
+  await Promise.resolve();
+  assert.equal(attrs.get('data-follow-height-running'), 'true');
+  closing.resolve();
+  await Promise.resolve();
+  frames.shift()();
+  assert.equal(attrs.get('data-follow-height-running'), 'true', 'cover the final ResizeObserver delivery');
+  frames.shift()();
+  assert.equal(attrs.size, 0);
+});
+
 test('FollowHeight ref-counts data-follow-height-running on its enclosing scroller across overlapping animations and unmount', async () => {
   const { default: FollowHeight } = load(
     'components/FollowHeight.tsx',
@@ -1769,6 +1800,7 @@ test('FollowHeight ref-counts data-follow-height-running on its enclosing scroll
         isImageHeroStepAnimating: () => false,
         isImageHeroTransitionRunning: () => false,
       },
+      '@/lib/heightMotion': heightMotion,
       '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
     },
     { queueMicrotask },
@@ -2009,6 +2041,7 @@ test('FollowHeight skips sub-1px deltas and animates >= 1px expansions', async (
         isImageHeroStepAnimating: () => false,
         isImageHeroTransitionRunning: () => false,
       },
+      '@/lib/heightMotion': heightMotion,
       '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
     },
     { queueMicrotask },

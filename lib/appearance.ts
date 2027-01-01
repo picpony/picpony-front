@@ -136,14 +136,11 @@ export type SchemeSetting = ColorScheme | 'system';
 export type MotionSetting = MotionMode | 'system';
 
 /**
- * 入场动画, three ways. `off` (关闭): the app volunteers no motion of its own. The other two play the
- * entrances, and a cold load opens on the full-screen splash, the mark writing itself on in the
- * middle of the screen (`SplashScreen`); they differ in what ends it. `non-blocking` (不阻塞, the
- * default): the page — the splash leaves as soon as the page has loaded, mid-stroke if need be.
- * `blocking` (阻塞): the mark — the page waits behind the splash until the signature has landed.
+ * `入场动画` controls volunteered entrances. On a cold load, `non-blocking` shows the static
+ * icon until the hydrated page is presented; `blocking` plays the complete animation.
+ * `off` skips the splash and other volunteered motion.
  */
 export type EntranceMode = 'blocking' | 'non-blocking' | 'off';
-export const DEFAULT_ENTRANCE_MODE: EntranceMode = 'non-blocking';
 
 /* `SchemeSetting` needs no validation list — derived from two booleans, not read as a string;
    the other two come straight out of storage. */
@@ -395,7 +392,7 @@ export function motionCustomEffects(): MotionCustomEffects {
 /**
  * Whether an entrance may play — false only when `data-entrance` says `off`. Separate from the
  * tier: the tier bounds motion a gesture you asked for may use; this decides whether the app
- * volunteers any (results cascade, `Reveal`, the cold load's signature — motion that happens *to*
+ * volunteers any (results cascade, `Reveal`, the cold load's splash — motion that happens *to*
  * you). Every reader is a call site, not a token: a `--motion-entrance` multiplier beside
  * `--motion-scale` had to come out — two keyframes serve entrances and gestures at once (see
  * globals.css). Route changes, pane swaps, overlays, status feedback are the tier's business.
@@ -1012,7 +1009,6 @@ export const useMotionEnabled = () =>
   useAppearance(() => MOTION_CATEGORIES.some(({ id }) => motionTier(id) !== 'off'), true);
 export const useMotionScale = (category: MotionCategory) => useAppearance(() => motionScale(category), 1);
 export const useEntranceMotion = () => useAppearance(entranceMotion, true);
-export const useEntranceMode = () => useAppearance(entranceMode, DEFAULT_ENTRANCE_MODE);
 
 /**
  * The reactive tier, for the hook that keeps firing all session (`useStaggerGrid` re-runs on every

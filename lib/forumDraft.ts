@@ -27,8 +27,6 @@ export interface ForumDraft {
   cover: string | null;
   /** Without a cover, the post's first picture stands in. */
   firstImageAsCover: boolean;
-  /** Every picture uploaded while writing — candidates for the first-picture cover. */
-  images: string[];
 }
 
 export interface SavedDraft extends ForumDraft {
@@ -45,7 +43,6 @@ export const EMPTY_DRAFT: ForumDraft = {
   groups: [],
   cover: null,
   firstImageAsCover: true,
-  images: [],
 };
 
 const keyOf = (userId: string, postId: number | null) => `${LS_KEYS.forumDraft}:${userId}:${postId ?? 'new'}`;
@@ -83,7 +80,6 @@ function parse(raw: string | null): SavedDraft | null {
       groups: strings(record.groups),
       cover: text(record.cover) || null,
       firstImageAsCover: record.firstImageAsCover !== false,
-      images: strings(record.images),
       savedAt: Number.isFinite(Number(record.savedAt)) ? Number(record.savedAt) : Date.now(),
     };
     return isEmptyDraft(draft) ? null : draft;

@@ -1,7 +1,7 @@
 /* The mascot: one figure standing at the bottom-right of the content area.
 
    Six nested boxes, each owning one transform so no two clocks ever write the same property:
-   `.lift` (above the route's bottom navigation) › `.stage` (shown / hidden) › `.figure` (expanded /
+   `.lift` (bottom clearance) › `.stage` (shown / hidden) › `.figure` (expanded /
    collapsed) › `.pose` (hover lift, silhouette shadow) › `.squash` (the press) › `.react` (the hop
    when it speaks, WAAPI). A CSS transition outranks a WAAPI animation on the same property, which
    is why the hop has a box of its own.
@@ -14,41 +14,37 @@
    so speed scales the whole interaction and the off tier collapses transitions. */
 
 .dock {
+  --mascot-bottom-inset: max(16px, env(safe-area-inset-bottom));
   position: sticky;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: var(--mascot-bottom-inset);
   height: 0;
   width: 0;
   margin-left: auto;
   pointer-events: none;
 }
 
-/* A floating element sits above a navigation bar, never across it (M3). The home route's pill
-   publishes its band's height as `--app-bottom-chrome`; the figure rises by whatever of it its
-   own inset does not already clear. A transform, so the move between routes is composited.
-
-   **On the pill's own legs**, so the two move as one: down on the pill's leaving leg (FastEffects)
-   as the page that had it goes, up on its arriving leg (80ms behind the page, 320ms,
-   decelerate) as `/` fades in — `data-bottom-chrome` says which way the band went. On a spring of
-   its own the figure rose on a different clock from the pill it was making room for. */
+/* Follow bottom chrome on the page clock, gated by the ambient setting. A visible footer
+   always wins over a lower position, including the space beside the home tabs. */
 .lift {
-  /* The pill's clock (the page tier's speed), gated by the ambient switch that owns the figure. */
   --motion-pill-scale: calc(var(--motion-scale-page) * var(--motion-enabled-ambient));
-  --mascot-bottom-inset: max(16px, env(safe-area-inset-bottom));
+  --mascot-clearance: max(var(--mascot-bottom-inset), var(--app-bottom-chrome, 0px) + 4px);
   position: absolute;
   right: max(16px, env(safe-area-inset-right));
   bottom: 0;
   transform: translateY(
     calc(
-      -1 *
-        max(
-          0px,
-          var(--app-bottom-chrome, 0px) + 4px - var(--mascot-bottom-inset),
-          var(--mascot-footer-lift, 0px) + 16px - var(--mascot-bottom-inset)
-        )
+      var(--mascot-bottom-inset) -
+        max(var(--mascot-tab-floor, var(--mascot-clearance)), var(--mascot-footer-floor, 0px))
     )
   );
   transition: transform calc(var(--motion-base-spring-fast-effects) * var(--motion-pill-scale))
     var(--ease-spring-effects);
+}
+
+/* The band height is absent without the home pill, the offset absent without room. In either
+   case the lift falls back to ordinary clearance. Other bars always reserve their full height. */
+:global([data-home-bar]) .collapsed {
+  --mascot-tab-floor: calc(var(--app-bottom-chrome) - var(--mascot-tab-offset));
 }
 
 :global(html[data-bottom-chrome]) .lift {
@@ -56,6 +52,14 @@
      layout spring, after the page's hand-off. */
   transition: transform calc(var(--motion-base-spring-layout) * var(--motion-pill-scale)) var(--ease-spring-effects)
     calc(var(--motion-base-handoff) * var(--motion-pill-scale));
+}
+
+/* On expansion the lift leads and the figure follows. On collapse the smaller figure goes
+   first, so neither direction sweeps across the tab labels. */
+:global(html[data-bottom-chrome] [data-home-bar]) .expanded[data-expanding] {
+  --motion-pill-scale: var(--motion-scale-ambient);
+  --mascot-grow-delay: calc(var(--motion-base-handoff) * var(--motion-scale-ambient));
+  transition-delay: 0s;
 }
 
 /* Scroll-driven footer clearance locks 1:1 to `#app-main` without rubber-band lag.
@@ -75,8 +79,8 @@
 
 .stage {
   position: relative;
-  width: var(--box-w);
-  height: var(--box-h);
+  width: var(--art-w);
+  height: var(--art-h);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -117,7 +121,6 @@
   position: absolute;
   inset: 0;
   display: block;
-  isolation: isolate;
   padding: 0;
   border: 0;
   background: none;
@@ -130,7 +133,7 @@
    inline from the outline the server read off the artwork, which clips hit-testing with the paint,
    so a pointer over the artwork's transparent margins or between a wing and the tail is the page's,
    and hover, press and the pointer cursor answer the character alone. Until the outline lands, an
-   ellipse inscribed in the art's box stands in. Collapsed, the whole plate. */
+   ellipse inscribed in the art's box stands in. Collapsed, the small button is the target. */
 .hit {
   position: absolute;
   inset: 0;
@@ -149,23 +152,16 @@
   clip-path: ellipse(47% 47% at 50% 52%);
 }
 
-/* Collapsed, the plate is the target and the ring follows it: aligned with `IconButton
-   variant="quiet"` at the 56dp step — a 50% circle at rest that morphs into a 16dp tonal rounded
-   square under a pointer and draws in to 12dp on press. A percentage reaches the circle without
-   clamping the corner transition. The stage itself keeps the art's box in both states — it used to
-   switch to the plate's in one frame, which dropped an open bubble 184px onto the figure and
-   showed the plate as a disc the art's size for a frame on the way back. A rounded border box is
-   also a rounded hit-test region, so the plate's corners pass taps through. */
+/* Resize only the target and focus ring. The stage stays at full size so neither the bubble
+   nor the figure jumps when switching states. */
 .collapsed .control {
   inset: auto 0 0 auto;
-  width: var(--plate);
-  height: var(--plate);
+  width: var(--peek-target);
+  height: var(--peek-target);
 }
 
-.collapsed .control,
 .collapsed .hit {
-  border-radius: 50%;
-  transition: border-radius var(--duration-spring-default-effects) var(--ease-spring-effects);
+  border-radius: inherit;
 }
 
 .figure {
@@ -175,103 +171,14 @@
   width: var(--art-w);
   height: var(--art-h);
   transform-origin: 100% 100%;
-  /* Opening: DefaultSpatial (the drawer's opening spring). */
-  transition:
-    transform calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-ambient))
-      var(--ease-spring-default-spatial),
-    opacity calc(var(--motion-base-spring-default-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects);
+  transition: transform calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-ambient))
+    var(--ease-spring-default-spatial) var(--mascot-grow-delay, 0s);
 }
 
-/* Collapsed: the original's corner peek, given a plate — the character tucked into a round chip
-   at the corner. A translucent figure on its own, the original's form, all but vanished over a
-   busy gallery picture; on the plate it is a clear, quiet control. Closing on FastEffects, the
-   drawer's closing response; the figure travels into the plate's centre as it shrinks. */
 .collapsed .figure {
   transform: translate(var(--peek-x), var(--peek-y)) scale(var(--peek));
   transition: transform calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient))
     var(--ease-spring-effects);
-}
-
-/* The plate: 56dp container aligned with `IconButton variant="quiet"`'s shape and material
-   semantics (neutral `surface-container-highest` circle at rest, tonal `secondary-container` 16dp
-   square under a pointer with `ripple-secondary`, 12dp pressed square) while keeping floating
-   `e2` elevation over scrolling content. Behind the figure (`z-index: -1` inside `.control`'s
-   isolated stacking context), so the character's own silhouette shadow stays on top of it. */
-.plate {
-  position: absolute;
-  inset: auto 0 0 auto;
-  width: var(--plate);
-  height: var(--plate);
-  border-radius: 50%;
-  transform-origin: 50% 50%;
-  opacity: 0;
-  transform: scale(0.6);
-  transition:
-    opacity calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
-    transform calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
-    background-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    color var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    border-radius var(--duration-spring-default-effects) var(--ease-spring-effects);
-}
-
-.plate::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: currentColor;
-  opacity: 0;
-  transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
-}
-
-.collapsed .plate {
-  opacity: 1;
-  transform: none;
-  transition:
-    opacity calc(var(--motion-base-spring-default-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
-    transform calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-ambient))
-      var(--ease-spring-default-spatial),
-    background-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    color var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    border-radius var(--duration-spring-default-effects) var(--ease-spring-effects);
-}
-
-@media (hover: hover) {
-  .collapsed .control:hover .plate {
-    background-color: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
-    --ripple-color: var(--md-sys-color-secondary-ink);
-  }
-
-  .collapsed .control:hover .plate::before {
-    opacity: var(--md-sys-state-hover-opacity);
-  }
-
-  .collapsed .control:hover:not([data-pressed]),
-  .collapsed .control:hover:not([data-pressed]) .plate,
-  .collapsed .control:hover:not([data-pressed]) .hit {
-    border-radius: var(--radius-lg);
-  }
-}
-
-.collapsed .control:focus-visible .plate::before {
-  opacity: var(--md-sys-state-focus-opacity);
-}
-
-/* Pressed corners take precedence over hover and hold while the pointer stays down, matching
-   `IconButton`'s M3 Expressive press morph (`data-pressed` comes from `RippleLayer`). */
-.collapsed .control[data-pressed],
-.collapsed .control[data-pressed] .plate,
-.collapsed .control[data-pressed] .hit {
-  border-radius: var(--radius-md);
-}
-
-/* Restore the flat pressed state layer when press waves are disabled, matching `state-layer`. */
-:global(html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off']))
-  .collapsed
-  .control:active
-  .plate::before {
-  opacity: var(--md-sys-state-pressed-opacity);
 }
 
 /* Blocks, all three: they are spans (the button may hold only phrasing content), and a transform
@@ -304,7 +211,7 @@
     transition-delay: calc(150ms * var(--motion-scale-ambient));
   }
 
-  .expanded .control:hover .pose {
+  .control:hover .pose {
     transform: translateY(-3px) scale(1.035);
     filter: drop-shadow(var(--md-sys-elevation-drop-3));
     transition-delay: 0s;
@@ -313,7 +220,7 @@
   /* A press puts the lifted figure back on the ground for the squash below to push into. The rule
      names `:hover` too because under a mouse the pointer is always over what it presses: without
      it, the hover rule's extra pseudo-class outranked the press and held the figure up. */
-  .expanded[data-pressed] .control:hover .pose {
+  .stage[data-pressed] .control:hover .pose {
     transform: none;
     filter: drop-shadow(var(--md-sys-elevation-drop-2));
   }
@@ -330,15 +237,13 @@
     var(--ease-spring-fast-spatial);
 }
 
-.expanded[data-pressed] .squash {
+.stage[data-pressed] .squash {
   transform: scale(1.05, 0.93);
-  transition: transform calc(var(--motion-base-spring-fast-spatial) * var(--motion-scale-ambient))
-    var(--ease-spring-fast-spatial);
 }
 
 /* A zero spring duration alone would jump straight to the lifted or squashed pose.
    Keep hover ink and the hold countdown, but leave the artwork at rest. */
-:global(html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])) .expanded :is(.pose, .squash) {
+:global(html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])) .stage :is(.pose, .squash) {
   transform: none;
 }
 

@@ -75,6 +75,16 @@ A new revision or local dictionary edit clears the glossary and notifies other t
 
 Keep the artist and OC sections separate. Rank the full regular list by [tag category](design/colour.md#tag-categories) before applying the visible limit, preserving source order within each category. Fetch counts only for the visible slice. Late colours can paint immediately. After the 1,500 ms layout window, order, label and count changes wait until the list is off screen.
 
+Every image-detail tag chip opens the same glossary dialog with the full tag name, including any `artist:` or `oc:` prefix. Use `搜索此标签` in the dialog to start a search.
+
+### Upload tags
+
+The optional artist field accepts names with or without `artist:`. Show credits as removable names in that field only. Route artist tags from either field, suggestions and automatic tagging to the same row. An explicit namespace such as `oc:` wins over a namesake. The regular list and its count exclude credits.
+
+Colour and rank the chips by [tag category](design/colour.md#tag-categories), preserving insertion order within a category. Use explicit namespaces, ratings and picked categories immediately. Batch the remaining tags through the shared glossary, including pasted, restored and automatic tags. Keep the original draft keys for undo.
+
+Commit both fields before validation. Count and submit each resolved `artist:name` only once, including it in the minimum and the `tag_input` length limit. Do not wait for a lookup or let a late answer change the snapshot being confirmed.
+
 ### Home cache and filtering
 
 The home feed uses a 120-second process memo with an inner `no-store` fetch. [Anonymous gallery reads](../lib/derpi.server.ts) for the feed, featured image and direct picture page share a process-local backoff. Their 2.5-second request budget includes checking [gallery protection](request-lines.md#gallery-scheduler). Reuse only a shared bootstrap deadline less than five seconds old; otherwise coalesce concurrent anonymous status checks without caching the result. Never share an address-specific answer. A `500` or `501` uses the gallery protection deadline. A `429` or other 5xx pauses new upstream reads for at least 15 seconds, respecting a longer `Retry-After`. A late response cannot shorten the pause.
@@ -176,6 +186,7 @@ Each entry declares storage keys, cloud keys, fallback and scope. Account reads 
 - Entrance mode also syncs, through `introAnimationEnabled` and `introAnimationBlocking`. Its `device` scope controls logout retention, not whether it synchronizes.
 - Image detail layout (`detailLayout`: `stacked` / `split`) uses `device` scope, mirrors into `COOKIE_KEYS.detailLayout` and `html[data-detail-layout]` (reconciled in the pre-paint script and cross-tab `storage` listener) so direct `/pic/[id]` SSR and overlays render the active geometry on first paint.
 - Image detail touch-gesture and narrow-screen button toggles (`detailMobilePullDismiss`, `detailMobileSwipeStep`, `detailMobileStepButtons`, all defaulting to `true`) use `device` scope under `个性化` → `图片详情页`. `detailMobileStepButtons` mirrors into `COOKIE_KEYS.detailMobileStepButtons` and `html[data-detail-mobile-step='off']` (reconciled in the pre-paint script and cross-tab `storage` listener) so `HeroStage` and the routed overlay share identical narrow-screen geometry from first paint.
+- `showSidebarContentFilter` defaults to `true` and uses `device` scope. It only controls the [sidebar slider](design/layout.md#navigation-geometry); toggling it preserves `contentFilter` and does not change the browsing fingerprint.
 - The `spoilers` filter requires a saved age of at least 16 on the Beijing calendar; the `developer` filter requires developer mode. Recheck on logout, account reads and profile saves.
 
 Add a setting through one registry entry. Mirror SSR-visible values into cookies on installation and sync startup.

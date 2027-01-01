@@ -2,15 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import Button from '@/components/Button';
-import IconButton from '@/components/IconButton';
-import { MdInfoOutline } from 'react-icons/md';
 import Chip from '@/components/Chip';
 import EmptyState from '@/components/EmptyState';
 import FollowHeight from '@/components/FollowHeight';
 import { DETAIL_TAG_SECTIONS, DetailTagPlaceholder, DetailTagSection } from '@/components/detail/DetailTagSections';
 import { useTooltip } from '@/components/Tooltip';
 import { formatCount } from '@/lib/format';
-import { getImageHeroNavigation } from '@/lib/hero/runtime';
 import { tagCategory, tagCategoryChip, tagChipColors } from '@/lib/tagCategories';
 import { tagTranslationKey } from '@/lib/tagTranslations';
 
@@ -149,16 +146,6 @@ function buildSectionLayoutKey(
   return key;
 }
 
-const LOCATION_NAVIGATION = {
-  push: (href: string) => {
-    if (typeof window !== 'undefined') window.location.assign(href);
-  },
-};
-
-function navigateToTagSearch(prefixedTag: string) {
-  (getImageHeroNavigation() ?? LOCATION_NAVIGATION).push(`/search?q=${encodeURIComponent(prefixedTag)}`);
-}
-
 /**
  * A picture's tags in three sections — artists, OCs, the rest — each a row of chips.
  *
@@ -260,28 +247,16 @@ export default function TagList({
             <>
               <div className="flex flex-wrap gap-2">
                 {visible.map((tag) => {
-                  const full = section.prefix + tag;
-                  const chip = (
+                  const fullTag = section.prefix + tag;
+                  return (
                     <TagChip
                       key={tag}
                       tag={tag}
                       label={labelOf(tag, appliedTranslations, section.prefix)}
                       count={isRegular ? appliedCounts?.[tag] : undefined}
-                      colors={colors ?? tagChipColors(tag, categories?.[tagTranslationKey(full)])}
-                      onClick={() => (section.prefix ? navigateToTagSearch(full) : onTagClick(full))}
+                      colors={colors ?? tagChipColors(tag, categories?.[tagTranslationKey(fullTag)])}
+                      onClick={() => onTagClick(fullTag)}
                     />
-                  );
-                  if (!section.prefix) return chip;
-                  return (
-                    <span key={tag} className="inline-flex min-w-0 max-w-full items-center gap-1">
-                      {chip}
-                      <IconButton
-                        icon={<MdInfoOutline />}
-                        size="sm"
-                        aria-label={'查看词条 ' + full}
-                        onClick={() => onTagClick(full)}
-                      />
-                    </span>
                   );
                 })}
               </div>

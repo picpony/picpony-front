@@ -672,6 +672,7 @@ test('FollowHeight track never clips growing loading panes and holds primed pres
       isImageHeroStepAnimating: () => false,
       isImageHeroTransitionRunning: () => false,
     },
+    '@/lib/heightMotion': load('lib/heightMotion.ts'),
     '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
   };
   vm.runInNewContext(
