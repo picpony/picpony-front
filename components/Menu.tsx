@@ -71,6 +71,8 @@ export default function Menu({
      the cascading-render trap: `Menu` stays mounted while closed (it is `Popover`
      that unmounts), so there is no remount to reset state. */
   const [chosenIndex, setChosenIndex] = useState(-1);
+  // Trigger clicks and other controlled closes do not go through handleClose.
+  if (!open && chosenIndex !== -1) setChosenIndex(-1);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const popoverRef = useRef<PopoverHandle | null>(null);
   useImperativeHandle(
@@ -90,19 +92,11 @@ export default function Menu({
     0,
     items.findIndex((i) => !i.disabled),
   );
-  const activeIndex = chosenIndex < 0 ? firstEnabled : chosenIndex;
+  const activeIndex = items[chosenIndex] && !items[chosenIndex].disabled ? chosenIndex : firstEnabled;
 
-  /* Closing forgets the caret, so the next open starts at the top again. In the
-     close handler rather than an effect, because closing is an event.
-
-     **The menu returns focus itself**, before the caller hears about it. Focus is on
-     an item inside the panel, and the panel goes inert the moment it starts leaving —
-     so a caller that ignored `refocus` (the only one did) dropped a keyboard user
-     onto the body after Escape or after running an item. Owning it here makes the
-     docblock's promise true for every caller. */
+  // Restore keyboard focus before the departing menu becomes inert.
   const handleClose = useCallback(
     (refocus: boolean) => {
-      setChosenIndex(-1);
       if (refocus) anchorRef.current?.focus();
       onClose(refocus);
     },
@@ -203,9 +197,11 @@ export default function Menu({
           tabIndex={index === activeIndex ? 0 : -1}
           onClick={() => run(item)}
           onKeyDown={onKeyDown}
-          onPointerEnter={() => {
-            if (!item.disabled && (focusOnOpen || popoverRef.current?.element?.contains(document.activeElement)))
-              setChosenIndex(index);
+          // Opening under a stationary pointer is not a choice. Keep the initial keyboard
+          // focus until the pointer actually moves, and never follow a touch scroll.
+          onPointerMove={(event) => {
+            if (event.pointerType === 'touch' || item.disabled || index === activeIndex) return;
+            if (focusOnOpen || popoverRef.current?.element?.contains(document.activeElement)) setChosenIndex(index);
           }}
           data-ripple=""
           /* An 8dp row corner inside the panel's 16dp corner and 8dp inset.

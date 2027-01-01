@@ -682,7 +682,7 @@ test('the post form checks every field, blocks on an upload, sends once and keep
   await submit();
   assert.equal(created.length, 0);
   assert.equal(byLabel(tree, '标题').props.error, '标题至少需要 5 个字符', 'the message is the field’s');
-  assert.equal(byType(tree, 'DynamicComponent').props.invalid, true, 'and an empty body is flagged at the editor');
+  assert.equal(byType(tree, 'DynamicComponent').props.error, '请输入正文', 'the editor owns its error too');
   assert.deepEqual(toasts, [], 'no toast for a problem that belongs to a field');
 
   byLabel(tree, '标题').props.onChange({ target: { value: '一个足够长的标题' } });

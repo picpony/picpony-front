@@ -111,6 +111,7 @@ test('rich text holds upload busy through the last image insertion and releases 
       ...hooks.dependencies,
       react: { ...hooks.react, useImperativeHandle() {} },
       '@tiptap/react': { useEditor: () => editor },
+      '@/components/Field': { Field: 'Field', useFieldControl: () => ({ control: {} }) },
       '@/lib/hooks': { readToken: () => token },
       '@/lib/bbcode': { htmlToBBCode: (value) => value },
       '@/components/richTextExtensions': { richTextExtensions: () => [] },

@@ -231,7 +231,8 @@ There is no general scroll-driven reveal helper. Use the existing entrance owner
 
 `Menu focusOnOpen={false}` supports contextual actions without moving text focus. Keyboard
 navigation still moves focus once it enters the menu. `handleRef` exposes the shared popover's
-frame and scroller for focus ownership checks; ordinary menus keep their default initial focus.
+frame and scroller for focus ownership checks. Ordinary menus focus the first available action.
+Opening under a stationary pointer or scrolling by touch does not move focus to a different row.
 Menu owns a 24 dp leading icon slot and SVG size; icon size must not inherit its label's font size.
 
 Use the overlay hooks for focus, scroll locks and dismissal. A normal modal makes the app root inert; `aria-hidden` alone is insufficient.

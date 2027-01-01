@@ -149,7 +149,6 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
   const editor = useRef<RichTextEditorHandle>(null);
   const categoryId = useId();
   const contentId = useId();
-  const contentErrorId = useId();
 
   /* ----- the draft on this device ---------------------------------------------------------- */
 
@@ -389,17 +388,11 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
             size="post"
             label="正文"
             placeholder={category === 'commission' ? '输入约稿说明（价格、周期、要求等）…' : '输入帖子内容…'}
-            invalid={Boolean(errors.content)}
-            describedBy={errors.content ? contentErrorId : undefined}
+            error={errors.content}
             handleRef={editor}
             onUploaded={addImage}
             onUploadingChange={setEditorBusy}
           />
-          {errors.content && (
-            <p id={contentErrorId} role="alert" className="mt-1 text-body-s text-error">
-              {errors.content}
-            </p>
-          )}
         </div>
       )}
 

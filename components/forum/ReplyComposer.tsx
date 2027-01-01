@@ -74,7 +74,6 @@ export default function ReplyComposer({
   const editor = useRef<RichTextEditorHandle>(null);
   const cardRef = useRef<HTMLElement>(null);
   const headingId = useId();
-  const errorId = useId();
   const blank = isBlankRichText(content);
   /* The reply target as it is now, for a send that lands after the reader picked another. */
   const latestReplyTo = useRef(replyTo);
@@ -135,6 +134,8 @@ export default function ReplyComposer({
   /* Ctrl/⌘+Enter sends, as in every composer; plain Enter is a new paragraph. */
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || isImeEvent(event)) return;
+    // A portalled editor panel is a React child, but its shortcuts belong to the panel.
+    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     event.preventDefault();
     void submit();
   };
@@ -179,16 +180,10 @@ export default function ReplyComposer({
             size="reply"
             label={replyTo ? `回复 ${replyTo.username}` : '回复内容'}
             placeholder={replyTo ? `回复 ${replyTo.username}…` : '输入回复内容…'}
-            invalid={error !== null}
-            describedBy={error ? errorId : undefined}
+            error={error}
             handleRef={editor}
             onUploadingChange={setUploading}
           />
-          {error && (
-            <p id={errorId} role="alert" className="mt-3 text-body-s text-error">
-              {error}
-            </p>
-          )}
           <div className="mt-3 flex justify-end">
             <Button
               variant="filled"

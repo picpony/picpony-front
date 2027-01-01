@@ -41,6 +41,61 @@ def check_editor_focus(editor):
     assert active == '1' and '0px 0px 0px 2px' in ring and radius == '8px', (active, ring, radius)
 
 
+def check_toolbar(page, editor, text, width, motion):
+    toolbar = editor.get_by_role('toolbar', name='格式')
+    bold = toolbar.get_by_role('button', name='加粗', exact=True)
+    more = toolbar.get_by_role('button', name='更多格式', exact=True)
+    size = 48 if width < 500 else 32
+    expect(toolbar).to_have_css('height', f'{size}px')
+    expect(text).to_have_css('padding-left', '12px' if width < 640 else '16px')
+    expect(bold).to_have_attribute('aria-pressed', 'false')
+    expect(bold).to_have_css('border-top-left-radius', '50%')
+    expect(bold.locator('svg')).to_have_css('width', '20px')
+    if width >= 500:
+        bold.hover()
+        page.mouse.down()
+        expect(bold.locator('[data-ripple-host] .ripple')).to_have_count(1)
+        expect(bold).to_have_css('border-top-left-radius', '8px')
+        page.mouse.up()
+    else:
+        bold.tap()
+    expect(bold).to_have_attribute('aria-pressed', 'true')
+    expect(bold).to_have_css('border-top-left-radius', '12px')
+    expect(text).to_be_focused()
+    bold.click()
+    expect(bold).to_have_attribute('aria-pressed', 'false')
+
+    positions = '''bar => [...bar.querySelectorAll('button')].filter(b => !b.closest('[inert]'))
+        .map(b => [b.getAttribute("aria-label"), b.offsetLeft, b.offsetTop, b.offsetWidth, b.offsetHeight])'''
+    first = toolbar.evaluate(positions)
+    assert all(button[-2:] == [size, size] for button in first), first
+    if more.count():
+        expect(more).to_have_attribute('aria-expanded', 'false')
+        expect(toolbar.get_by_role('button', name='重做', exact=True)).to_have_count(0)
+        toolbar.evaluate('''bar => {
+            window.__toolbarTransitions = [];
+            bar.addEventListener('transitionrun', e => window.__toolbarTransitions.push(e.propertyName));
+        }''')
+        if width < 500:
+            more.tap()
+        else:
+            more.click()
+        expect(more).to_have_attribute('aria-expanded', 'true')
+        expect(text).to_be_focused()
+        settle(toolbar)
+        expanded = toolbar.evaluate(positions)
+        assert expanded[:len(first)] == first and len(expanded) == 20, expanded
+        expect(more.locator('svg')).to_have_css('rotate', '180deg')
+        tracks = page.evaluate('window.__toolbarTransitions')
+        if motion == 'off':
+            assert not tracks, tracks
+        else:
+            assert 'grid-template-rows' in tracks and 'rotate' in tracks, tracks
+    else:
+        assert len(first) == 19, first
+    assert toolbar.evaluate('bar => bar.scrollWidth <= bar.clientWidth')
+
+
 def open_color(page, editor, name='文字颜色'):
     if not editor.get_by_role('button', name=name, exact=True).count():
         editor.get_by_role('button', name='更多格式', exact=True).click()
@@ -78,6 +133,21 @@ def check_link_selection(page, text):
     form.get_by_role('button', name='插入', exact=True).click()
     expect(text).to_have_text('阅读<b>社区</b>。')
     expect(text.locator('a')).to_have_text('<b>社区</b>')
+
+    # A mixed text/link selection opens a menu. The same trigger then owns the edit dialog.
+    text.press('ControlOrMeta+A')
+    link = page.get_by_role('toolbar', name='格式').get_by_role('button', name='插入链接')
+    expect(link).to_have_attribute('aria-haspopup', 'menu')
+    link.press('ArrowDown')
+    edit = page.get_by_role('menuitem', name='修改链接')
+    expect(edit).to_be_focused()
+    edit.press('Enter')
+    expect(link).to_have_attribute('aria-haspopup', 'dialog')
+    expect(page.get_by_role('dialog', name='修改链接').get_by_role('textbox')).to_be_focused()
+    link.click()
+    expect(link).to_have_attribute('aria-expanded', 'false')
+    expect(text).to_be_focused()
+    assert page.evaluate('getSelection().toString()') == '阅读<b>社区</b>。'
     text.press('ControlOrMeta+z')
     expect(text).to_have_text('阅读小马故事。')
     expect(text.locator('a')).to_have_count(0)
@@ -96,6 +166,38 @@ def check_link_selection(page, text):
     text.press('ControlOrMeta+k')
     edit_link_address(page, text, 'https://example.test/edit')
     expect(text.locator('a strong, strong a')).to_have_text('阅读小马故事。')
+
+
+def check_toolbar_reflow(page, editor, text):
+    more = editor.get_by_role('button', name='更多格式', exact=True)
+    undo = editor.get_by_role('button', name='撤销', exact=True)
+    table = editor.get_by_role('button', name='插入表格', exact=True)
+    grid = page.get_by_role('dialog', name='插入表格', exact=True)
+    # Resize the container without a window resize or scroll to reposition the popup.
+    table.click()
+    expect(grid.get_by_role('group')).to_be_focused()
+    editor.evaluate("el => el.style.width = '240px'")
+    expect(grid).not_to_be_visible()
+    expect(text).to_be_focused()
+    expect(more).to_have_attribute('aria-expanded', 'false')
+    editor.evaluate("el => el.style.removeProperty('width')")
+    undo.focus()
+    editor.evaluate("el => el.style.width = '240px'")
+    expect(more).to_be_focused()
+    editor.evaluate("el => el.style.removeProperty('width')")
+    expect(text).to_be_focused()
+
+
+def check_reply_panel_shortcut(page, base):
+    page.goto(base + '/forum/1', wait_until='networkidle')
+    reply = page.get_by_role('region', name='发表回复')
+    text = reply.get_by_role('textbox')
+    text.fill('未发送的草稿')
+    reply.get_by_role('button', name='插入表格', exact=True).click()
+    grid = page.get_by_role('dialog', name='插入表格').get_by_role('group')
+    grid.press('ControlOrMeta+Enter')
+    expect(text.locator('table')).to_be_visible()
+    expect(text).to_contain_text('未发送的草稿')
 
 
 def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion, results, failures):
@@ -137,15 +239,17 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         assert frame['corners'] == ['8px'] * 4, frame
         assert frame['borders'] == ['0px'] * 4, frame
         assert frame['fill'] != 'rgba(0, 0, 0, 0)' and frame['active'] == '0', frame
-        text.click()
-        more = editor.get_by_role('button', name='更多格式', exact=True)
-        if not editor.get_by_role('button', name='重做', exact=True).count():
-            if width < 500:
-                more.tap()
-            else:
-                more.click()
-            expect(more).to_have_attribute('aria-expanded', 'true')
-            expect(text).to_be_focused()
+        page.get_by_role('textbox', name='标题', exact=False).fill('小马的友谊故事')
+        text.evaluate("el => el.closest('form').requestSubmit()")
+        expect(text).to_have_attribute('aria-invalid', 'true')
+        expect(text).to_be_focused()
+        assert text.evaluate("""el => {
+            const support = document.getElementById(el.getAttribute('aria-describedby'));
+            return support?.textContent === '请输入正文' &&
+                support.getBoundingClientRect().top - el.closest('.rich-text-editor').getBoundingClientRect().bottom === 4 &&
+                getComputedStyle(support).paddingLeft === getComputedStyle(el).paddingLeft;
+        }""")
+        check_toolbar(page, editor, text, width, motion)
         undo = editor.get_by_role('button', name='撤销', exact=True)
         redo = editor.get_by_role('button', name='重做', exact=True)
         for command in (undo, redo):
@@ -158,6 +262,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
                 page.mouse.click(*point)
             expect(text).to_be_focused()
         text.fill('小马的友谊故事')
+        expect(text).not_to_have_attribute('aria-invalid', 'true')
         text.press('End')
         expect(undo).to_be_enabled()
         undo.click()
@@ -170,9 +275,12 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         expect(text).to_be_focused()
         expect(redo).to_be_disabled()
         check_editor_focus(editor)
+        if name == 'desktop':
+            check_toolbar_reflow(page, editor, text)
         image = editor.get_by_role('button', name='插入图片', exact=True)
         expect(image).to_be_enabled()
         expect(image).to_have_attribute('aria-haspopup', 'menu')
+        expect(image).to_have_attribute('aria-expanded', 'false')
         menu = page.get_by_role('menu', name='插入图片', exact=True)
 
         if width >= 500:
@@ -193,14 +301,19 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         else:
             image.tap()
         expect(menu).to_be_visible()
+        expect(image).to_have_attribute('aria-expanded', 'true')
+        expect(image).to_have_css('border-top-left-radius', '12px')
         settle(menu)
         check_editor_focus(editor)
         expect(menu.get_by_role('menuitem', name='上传图片', exact=True)).to_be_focused()
         if width >= 500:
             page.mouse.move(8, 80)
             expect(menu).to_be_visible()
+            page.keyboard.press('End')
+            expect(menu.get_by_role('menuitem', name='网络图片', exact=True)).to_be_focused()
             image.click()
             expect(menu).not_to_be_visible()
+            expect(text).to_be_focused()
             image.hover()
             page.wait_for_timeout(150)
             expect(menu).not_to_be_visible()
@@ -211,6 +324,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
             page.keyboard.press('Escape')
             expect(menu).not_to_be_visible()
             expect(image).to_be_focused()
+            expect(image).to_have_attribute('aria-expanded', 'false')
             text.click()
             text.press('End')
             expect(image).to_be_enabled()
@@ -230,6 +344,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         else:
             image.tap()
             expect(menu).not_to_be_visible()
+            expect(text).to_be_focused()
             image.tap()
             expect(menu).to_be_visible()
             settle(menu)
@@ -312,6 +427,9 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         else:
             assert not tracks, tracks
         color = open_color(page, editor)
+        selected = color.get_by_role('button', name='选择颜色 #000000', exact=True)
+        expect(selected).to_have_attribute('aria-pressed', 'true')
+        expect(selected).to_be_focused()
         color.get_by_role('button', name='默认文字颜色', exact=True).click()
         expect(color).not_to_be_visible()
         expect(text.locator('span[style*="color"]')).to_have_count(0)
@@ -332,7 +450,15 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         expect(editor.get_by_role('button', name='插入表格', exact=True)).to_be_focused()
         editor.get_by_role('button', name='插入表格', exact=True).click()
         expect(table).to_be_visible()
-        table.locator('[data-table-cell][data-row="1"][data-col="2"]').click()
+        cell = table.locator('[data-table-cell][data-row="1"][data-col="2"]')
+        if width >= 500:
+            cell.hover()
+            page.mouse.down()
+            page.mouse.move(1, 1)
+            page.mouse.up()
+            expect(text.locator('table')).to_have_count(0)
+            expect(table).to_be_visible()
+        cell.click()
         expect(table).not_to_be_visible()
         expect(text.locator('table tr')).to_have_count(2)
         expect(text.locator('table tr').first.locator('th,td')).to_have_count(3)
@@ -351,6 +477,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
 
         if name == 'desktop':
             check_link_selection(page, text)
+            check_reply_panel_shortcut(page, base)
 
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
         assert not writes, writes
