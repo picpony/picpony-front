@@ -17,7 +17,19 @@ import { readToken } from '@/lib/hooks';
 import { formatDateTime } from '@/lib/format';
 import { randomId } from '@/lib/utils';
 import { acceptSchedule } from '@/lib/scheduleState';
-import { checkPlan, describe, editNode, rate, outcomeLabel, type Dashboard } from '@/lib/routeDashboard';
+import {
+  checkPlan,
+  configureKeys,
+  hasKeyRoutes,
+  keyOrigin,
+  keyLabel,
+  keyTargets,
+  describe,
+  editNode,
+  rate,
+  outcomeLabel,
+  type Dashboard,
+} from '@/lib/routeDashboard';
 import {
   defaults,
   relayDefaults,
@@ -235,7 +247,7 @@ function invalidateDashboards(token: string) {
 }
 
 type Draft = { revision: number; plan: Plan };
-type Snapshot = Schedule & Partial<Pick<Dashboard, 'history' | 'events'>>;
+type Snapshot = Schedule & Partial<Pick<Dashboard, 'history' | 'events' | 'key_origins'>>;
 
 async function writePlan(token: string, { revision, plan }: Draft) {
   try {
@@ -297,7 +309,9 @@ function Editor({
     nodes.splice(to, 0, ...nodes.splice(from, 1));
     change({ nodes });
   }
-  const invalid = checkPlan(p);
+  const origins = data.key_origins ?? [];
+  const customKeys = hasKeyRoutes(p);
+  const invalid = checkPlan(p, data.key_origins);
   const scores: Record<string, number> = p.mode === 'legacy' || invalid ? {} : simulate(p, op, disabled);
   const group = Number(scope.slice(1));
   const active = p.nodes.find((n) => 'n' + n.id === scope);
@@ -305,9 +319,14 @@ function Editor({
   function save() {
     if (locked || stale || !ready || invalid || (!draft && data.plan)) return;
     const snapshot = draft ?? { revision: data.revision, plan: p };
+    const receivers = p.nodes.filter((n) => n.key_pass && n.enabled).map(keyLabel);
+    const account =
+      customKeys && !p.shadow && p.mode !== 'legacy'
+        ? '个人读取将通过以下线路的自营中转访问 derpibooru.org，请确认接收线路：\n' + receivers.join('\n')
+        : '个人读取仍通过默认自营中转访问 derpibooru.org。';
     confirmThen(
       '确认保存调度策略',
-      `确定要更新全站公开图库读取策略吗？当前版本为 v${snapshot.revision}，本次保存不影响媒体和私有请求。`,
+      `确定更新全站读取策略（v${snapshot.revision}）吗？\n\n${account}\n\n公开图库不携带 API Key。`,
       () =>
         mutation.run(
           () => writePlan(token, snapshot),
@@ -397,6 +416,7 @@ function Editor({
               disabled={p.nodes.filter((n) => n.kind === 'custom').length >= 10}
               onClick={() => {
                 const node = newNode(randomId(), 'custom', '备用线路', 1);
+                if (customKeys) node.key_pass = false;
                 change({ nodes: [...p.nodes, node] });
                 expand(node.id);
               }}
@@ -404,6 +424,23 @@ function Editor({
               添加线路
             </Button>
           </div>
+          {data.key_origins && (
+            <div className="space-y-2 rounded-lg bg-surface-container-low p-4">
+              <ToggleSwitch
+                layout="row"
+                label="按线路分配 API Key 请求"
+                checked={customKeys}
+                onChange={(enabled) => change({ nodes: configureKeys(p, enabled, origins) })}
+              />
+              <AdminNote>
+                {!customKeys
+                  ? '个人收藏、上传记录和过滤器使用默认自营中转。开启后可在线路详情中指定接收线路。'
+                  : p.mode === 'legacy' || p.shadow
+                    ? '当前模式仍使用默认自营中转。切换到正式调度后，以下规则才会生效。'
+                    : '个人读取按调度分组选线，仅经可信自营中转发送一次。公开图库不带 Key，发布和身份核验不受影响。'}
+              </AdminNote>
+            </div>
+          )}
           <div className="divide-y divide-outline-variant rounded-lg bg-surface-container-low px-3">
             {p.nodes.map((n, i) => {
               const open = expanded === n.id;
@@ -411,6 +448,9 @@ function Editor({
               const name = n.name.trim() || '未命名线路';
               const kind = n.kind === 'custom' ? n.url || '待填写地址' : n.kind === 'direct' ? '原站直连' : '自营中转';
               const patch = (v: Partial<RouteNode>) => change(editNode(p, n.id, v));
+              const trusted = origins.includes(keyOrigin(n));
+              const targets = keyTargets(p, n, origins);
+              const target = targets.find((t) => t.id === n.key_target);
               return (
                 <div
                   className="py-1"
@@ -450,6 +490,7 @@ function Editor({
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
                           <span className="truncate text-title-s">{name}</span>
+                          {n.disable_cooldown && <span className="shrink-0 text-label-s text-primary">无故障冷却</span>}
                           <span className="shrink-0 rounded-sm bg-surface-container-high px-2 py-0.5 text-label-s">
                             {groups[n.group]}
                           </span>
@@ -459,6 +500,9 @@ function Editor({
                           {n.enabled
                             ? (p.mode === 'weighted' ? '权重 ' + n.weight + ' · ' : '') + n.timeout / 1000 + ' 秒'
                             : '已停用'}
+                          {customKeys &&
+                            n.enabled &&
+                            (n.key_pass ? ' · Key 透传' : target ? ' · Key → ' + target.name : ' · 待指定接收线路')}
                         </span>
                       </span>
                       <MdExpandMore
@@ -551,7 +595,53 @@ function Editor({
                           />
                         ))}
                       </div>
-                      {n.kind === 'relay' ? (
+                      {customKeys && (
+                        <div className="min-w-0 space-y-3 rounded-md bg-surface-container p-3">
+                          <ToggleSwitch
+                            label="API Key 透传"
+                            layout="row"
+                            checked={!!n.key_pass}
+                            disabled={!trusted && !n.key_pass}
+                            onChange={(enabled) => patch({ key_pass: enabled })}
+                          />
+                          {!n.key_pass && (
+                            <Select
+                              label="有 API Key 时改走"
+                              value={target?.id ?? ''}
+                              placeholder={targets.length ? '选择接收线路' : '暂无可用接收线路'}
+                              options={[
+                                ...(!n.enabled ? [{ label: '暂不指定', value: '' }] : []),
+                                ...targets.map((t) => ({
+                                  label: t.kind === 'custom' ? t.name + ' · ' + t.url : t.name,
+                                  value: t.id,
+                                })),
+                              ]}
+                              disabled={!targets.length && n.enabled}
+                              onChange={(v) => patch({ key_target: v || undefined })}
+                            />
+                          )}
+                          <AdminNote>
+                            {!trusted
+                              ? '服务器尚未为此线路配置可信中转。个人 Key 不会发往公开地址。'
+                              : n.key_pass
+                                ? '由本站后端通过此线路的可信中转读取个人数据。'
+                                : target
+                                  ? '仅个人读取改走「' + target.name + '」，普通请求仍走本线路。'
+                                  : '接收线路必须已启用并开启透传，不支持连续转交。'}
+                          </AdminNote>
+                        </div>
+                      )}
+                      <ToggleSwitch
+                        layout="row"
+                        label="禁用冷却规则"
+                        checked={n.disable_cooldown ?? false}
+                        onChange={(disable_cooldown) => patch({ disable_cooldown })}
+                      />
+                      {n.disable_cooldown ? (
+                        <AdminNote>
+                          普通故障不再让本线路暂停，仍统计失败并按策略接管。原站保护、限流和服务端指定的等待时间仍有效。
+                        </AdminNote>
+                      ) : n.kind === 'relay' ? (
                         <>
                           <h4 className="text-title-s">中转专用冷却</h4>
                           <FormGrid>
@@ -597,6 +687,9 @@ function Editor({
               onChange={scopeSet}
             />
             <OptionsPanel label="冷却时间设置">
+              {active?.disable_cooldown && (
+                <AdminNote>此线路已禁用普通故障冷却，重新启用后恢复以下故障规则。</AdminNote>
+              )}
               <RulesEditor
                 base={scope === 'all' ? defaults : inherited}
                 values={active?.rules ?? p.groups[group] ?? p.rules}
