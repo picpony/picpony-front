@@ -45,6 +45,7 @@ import FeaturedBanner, { FeaturedBannerSkeleton } from '@/components/FeaturedBan
 import MasonryGrid from '@/components/MasonryGrid';
 import ImageGridSkeleton from '@/components/ImageGridSkeleton';
 import Pagination from '@/components/Pagination';
+import { DERPI_MAX_PAGE } from '@/lib/subscriptionHref';
 import ErrorRetry from '@/components/ErrorRetry';
 import EmptyState from '@/components/EmptyState';
 import ForumPane, { type ForumSeed } from '@/components/forum/ForumPane';
@@ -69,6 +70,8 @@ function hasFeatured(view: GalleryView, page: number) {
 
 /** Derpibooru's page size for the feed (`lib/api/derpi.ts` asks for 50). */
 const FEED_PAGE_SIZE = 50;
+const feedPages = ({ total }: { total: number }) =>
+  total > 0 ? Math.min(DERPI_MAX_PAGE, Math.ceil(total / FEED_PAGE_SIZE)) : undefined;
 
 const VIEW_TABS = [
   { value: 'home-feed' as const, label: '全部' },
@@ -233,7 +236,7 @@ function PagedImages<T>({
   page: number;
   onPageChange: (page: number) => void;
   hasMore?: (data: T) => boolean;
-  totalPages?: (data: T) => number;
+  totalPages?: (data: T) => number | undefined;
   onPrefetchPage: (page: number) => void;
   sequenceFor: (
     images: PonyImage[],
@@ -556,7 +559,7 @@ function FeedList({
           return {
             ids: result.images.map((image) => image.id),
             previews: result.images,
-            totalPages: result.total > 0 ? Math.ceil(result.total / FEED_PAGE_SIZE) : null,
+            totalPages: feedPages(result) ?? null,
           };
         },
         reveal: (id, target) => reveal(id, target, anchor),
@@ -573,7 +576,8 @@ function FeedList({
       onPageChange={turnPage}
       /* `total`, not "a full page means more": a feed whose last page is exactly full offered a
          next page that was empty. */
-      hasMore={(data) => (data.total > 0 ? page * FEED_PAGE_SIZE < data.total : data.images.length === FEED_PAGE_SIZE)}
+      totalPages={feedPages}
+      hasMore={(data) => page < DERPI_MAX_PAGE && data.images.length === FEED_PAGE_SIZE}
       onPrefetchPage={(next) => homeFeed.prefetch({ page: next, sort, fp })}
       sequenceFor={sequenceFor}
       failureTitle="图片加载失败"

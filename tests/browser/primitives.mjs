@@ -95,6 +95,7 @@ function Fixture(){
   const [count,setCount]=useState(3),[checked,setChecked]=useState(true),[on,setOn]=useState(false);
   const [q,setQ]=useState(''),[pw,setPw]=useState(''),[avatar,setAvatar]=useState('http://127.0.0.1:9/broken.png');
   const [positioning,setPositioning]=useState(false);
+  const [page,setPage]=useState(3);
   const [foldOpen,setFoldOpen]=useState(false),[foldLocked,setFoldLocked]=useState(false);
   window.fx={setBusy:v=>flushSync(()=>setBusy(v)),setCount:v=>flushSync(()=>setCount(v)),setChecked:v=>flushSync(()=>setChecked(v)),setAvatar:v=>flushSync(()=>setAvatar(v)),code:()=>code,positioning:()=>flushSync(()=>setPositioning(true))};
   window.codeValue=code;
@@ -123,6 +124,7 @@ function Fixture(){
     <div id="checkbox"><Checkbox checked={checked} onChange={setChecked} label="勾选"/></div>
     <div id="pager-a"><Pagination currentPage={1} hasMore={false} onPageChange={()=>{}} scrollToTop={false}/></div>
     <div id="pager-b"><Pagination currentPage={3} hasMore onPageChange={()=>{}} scrollToTop={false}/></div>
+    <div id="pager-jump"><Pagination currentPage={page} totalPages={999} onPageChange={setPage} guardPageChange={go=>{window.log.push('guard');go()}} scrollToTop={false}/></div>
     <div id="more"><LoadMoreButton onClick={()=>window.log.push('more')} isLoading={busy}/></div>
     <ToggleSwitch checked={on} onChange={setOn} label="开关" description="说明文字" layout="row"/>
     <div id="fill"><EmptyState fill title="页面不存在"/></div>

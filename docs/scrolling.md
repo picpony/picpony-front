@@ -67,7 +67,7 @@ One explicit page turn creates one native history entry, including jumps and tur
 - `Pagination` finds `[data-pagination-anchor]` through `closest()`; the marker must be an ancestor, not a sibling.
 - An overlay's scrolling body also carries `data-app-scroll-container`. Modal and Sheet already supply it.
 - Several pagers can share an enclosing anchor.
-- Without `totalPages`, show only the current page and a possible next page.
+- With a known total, activate the current number to replace the pager row with a page field. Enter or the check button uses the same guarded page turn; Escape cancels. Cursor lists without a total never offer arbitrary jumps.
 - A waiting pager blocks repeat activation without disabling the focused button. Retained rows must be inert for both keyboard and pointer for the duration of the paging dim.
 - Retain rows during a page read with scoped `keepPrevious`; see [Data requests](data-requests.md#resource-snapshots).
 
