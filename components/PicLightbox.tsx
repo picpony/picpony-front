@@ -17,6 +17,7 @@ import { SLIDESHOW_LOOKAHEAD, SlideshowButton, SlideFrame } from '@/components/L
 import Slider from '@/components/Slider';
 import Spinner from '@/components/Spinner';
 import { lightboxToastSlot } from '@/components/Toast';
+import { useLightboxZoom } from '@/components/useLightboxZoom';
 import { MOTION_SPEED_SCALE, useMotionScale, useMotionTier } from '@/lib/appearance';
 import { COMPONENT_SPRING_MS, SPRING_MS, springLinear } from '@/lib/spring';
 import { useHistoryLayer } from '@/lib/historyLayers';
@@ -157,6 +158,7 @@ export default function PicLightbox({
   const scale = useMotionScale('image');
   const standard = useMotionTier('image') === 'standard';
   const portalId = useId();
+  const { zoom, gestures, reset: resetZoomGesture } = useLightboxZoom();
   const releaseBackground = useRef<{
     acquireDepth: () => void;
     releaseDepth: () => void;
@@ -215,12 +217,15 @@ export default function PicLightbox({
       open={open}
       close={finishClose}
       className="pic-lightbox"
-      portal={{ container: { id: portalId } }}
+      portal={{ container: { id: portalId, ...gestures } }}
       slides={slides}
       index={index}
       controller={{ ref: controller }}
       on={{
-        view: ({ index }) => onView?.(index),
+        view: ({ index }) => {
+          resetZoomGesture();
+          onView?.(index);
+        },
         entering: () => {
           closeTurn.current += 1;
           if (exitTimer.current !== null) clearTimeout(exitTimer.current);
@@ -269,10 +274,7 @@ export default function PicLightbox({
           navigation: springLinear('layout'),
         },
       }}
-      zoom={{
-        maxZoomPixelRatio: 3,
-        scrollToZoom: true,
-      }}
+      zoom={zoom}
       counter={{ separator: ' / ', container: { className: 'rounded-full bg-media-plate' } }}
       labels={{
         Lightbox: '图片查看器',

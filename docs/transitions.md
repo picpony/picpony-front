@@ -188,6 +188,7 @@ Reloaded orphan ladders collapse to their original list. A cold detail without a
 - Reduced motion keeps an 8 px arrival and fade, without shell scaling. Keep direct manipulation, but cut programmatic, keyboard and button slide changes and discrete zooms. Off applies state immediately. Both use the image motion category, including custom settings.
 - Shell depth is leased from portal entry until departure starts, with cleanup on external close or unmount. Overlapping viewers retain depth until the last lease leaves.
 - The portal remains mounted through its actual departure even when the library skips its timer for system reduced motion. Back releases its history layer when departure starts; zoom, paging and focus remain owned by the viewer library.
+- `useLightboxZoom` recognizes two completed taps of the same pointer type near the same point on one image. A drag, pinch, cancellation or slide change breaks the pair. Double-click and double-tap zoom around that point by one 1.5× step, independent of image resolution, and return to fit at maximum zoom. Toolbar and keyboard zoom use the same step. The viewer library handles zoom limits, panning, wheel zoom and pinch zoom.
 
 ### Slideshows
 
@@ -208,6 +209,8 @@ Run the relevant `bun run test:hero`, `bun run test:overlays`, `bun run test:tab
 `bun run test:motion` checks visibility before a cold response, scroll range through the first scroll back, intermediate edge positions in both directions and clipping across a route round trip.
 
 `bun run test:hero --case=lightbox-depth --case=lightbox-back` covers fullscreen arrival geometry, shell depth, motion tiers, rapid close and layered Back on desktop, mobile and wide viewports.
+
+`bun run test:hero --case=lightbox-zoom` checks the focal point on a large original, verifies that consecutive mouse and touch drags pan without changing scale, and compares double-tap, toolbar and keyboard zoom steps.
 
 `bun run test:hero --case=detail-slideshow --case=slideshow-preload --case=history-slideshow --case=direct-back` covers image size selection, playback, read-ahead, delayed images and pages, manual steps, interval changes, missing history items, the final stop, dismissal and a standalone detail without a sequence.
 
