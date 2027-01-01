@@ -931,8 +931,7 @@ for (const kind of ['Image', 'Video']) {
   }
 }
 
-test('tag groups keep their distinct navigation actions and independent expansion limits', () => {
-  const pushes = [];
+test('tag groups share a single entry action and keep independent expansion limits', () => {
   const selected = [];
   const expanded = [];
   const { jsxRuntime } = createReactHarness();
@@ -949,10 +948,7 @@ test('tag groups keep their distinct navigation actions and independent expansio
   });
   const { default: TagList } = load('components/TagList.tsx', {
     react,
-    'react-icons/md': { MdInfoOutline: 'Info' },
-    '@/components/IconButton': { default: 'IconButton' },
     'react/jsx-runtime': jsxRuntime,
-    '@/lib/hero/runtime': { getImageHeroNavigation: () => ({ push: (...args) => pushes.push(args) }) },
     '@/components/Button': { default: 'Button' },
     '@/components/Chip': { default: 'Chip' },
     '@/components/EmptyState': { default: 'EmptyState' },
@@ -983,13 +979,7 @@ test('tag groups keep their distinct navigation actions and independent expansio
   const chips = collect(tree, 'Chip');
   assert.equal(chips.length, 3);
   chips.forEach((chip) => chip.props.onClick());
-  assert.equal(new URL(pushes[0][0], 'https://app.invalid').searchParams.get('q'), 'artist:one & two');
-  assert.equal(new URL(pushes[1][0], 'https://app.invalid').searchParams.get('q'), 'oc:pony');
-  assert.deepEqual(selected, ['safe']);
-  const entries = collect(tree, 'IconButton');
-  assert.equal(entries.length, 2);
-  entries.forEach((e) => e.props.onClick());
-  assert.deepEqual(selected, ['safe', 'artist:one & two', 'oc:pony']);
+  assert.deepEqual(selected, ['artist:one & two', 'oc:pony', 'safe']);
   /* The glossary's name is shown, the real tag is named on demand, and the count sits outside the
      truncating label, so a long name cannot hide it. */
   const spans = collect(chips[2], 'span');
