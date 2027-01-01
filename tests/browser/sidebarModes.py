@@ -56,6 +56,10 @@ SETTLED = """() => !document.getAnimations().some(a => {
 
 
 def make_interceptor(proxy, *, me_override=None, feed_requests=None):
+    # Keep writes for reloads within this context, not for the next user scenario.
+    if me_override is not None:
+        me_override = me_override.copy()
+
     def intercepted(route):
         parsed = urllib.parse.urlparse(route.request.url)
         if feed_requests is not None and '/search/images' in route.request.url:
@@ -70,11 +74,13 @@ def make_interceptor(proxy, *, me_override=None, feed_requests=None):
             route.fulfill(content_type='application/json', body=json.dumps({'user': me_override}))
             return
         if me_override is not None and parsed.path == '/api/v1/me/preferences' and route.request.method == 'PUT':
-            body = json.loads(route.request.post_data or '{}')
-            route.fulfill(
-                content_type='application/json',
-                body=json.dumps({'settings': body.get('settings', {}), 'revision': 2}),
-            )
+            me_override['settings'] = route.request.post_data_json['settings']
+            me_override['settings_revision'] += 1
+            route.fulfill(json={
+                'settings': me_override['settings'],
+                'revision': me_override['settings_revision'],
+                'adjustments': [],
+            })
             return
         proxy(route)
 
@@ -138,6 +144,7 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
     proxy = FixtureProxy(base, fixtures_url)
     adult_user = {
         **ADMIN_USER,
+        'csrfToken': 'fixture-csrf',
         'birthday': '1998-05-10',
         'created_at': '2024-01-01T00:00:00Z',
         'profile_revision': 1,
@@ -271,6 +278,31 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
         page.wait_for_function(SETTLED)
         st_settings = page.evaluate(FILTER_STATE)
         assert st_settings['open'] == 'false' and st_settings['inert'] and st_settings['height'] == 0, st_settings
+
+        # Hide the shortcut by keyboard. The settings selector still works, including across reloads.
+        toggle = page.get_by_role('switch', name='显示侧边栏分级滑块', exact=True)
+        expect(toggle).to_be_checked()
+        toggle.press('Space')
+        expect(toggle).not_to_be_checked()
+        expect(slider).to_have_count(0)
+        page.get_by_role('combobox', name='内容分级', exact=True).click()
+        with page.expect_response(lambda res: res.url.endswith('/me/preferences') and
+                                  res.request.post_data_json['settings'].get('contentFilter') == 'spoilers') as saved:
+            page.get_by_role('option', name='中等限制（Spoilers）', exact=True).click()
+        assert saved.value.request.post_data_json['settings']['showSidebarContentFilter'] is False
+
+        page.goto(base, wait_until='networkidle')
+        hidden = page.evaluate(FILTER_STATE)
+        assert not hidden['mounted'] and hidden['stored'] == 'spoilers', hidden
+        assert abs(hidden['gapHomeToForum'] - 2) <= 1, hidden
+
+        page.locator('#app-sidebar a[href="/settings"]').click()
+        expect(toggle).not_to_be_checked()
+        page.get_by_text('显示侧边栏分级滑块', exact=True).click()
+        expect(toggle).to_be_checked()
+        page.locator('#app-sidebar a[href="/"]').click()
+        expect(slider).to_be_visible()
+        expect(slider).to_have_attribute('aria-valuetext', '中等限制')
     finally:
         context.close()
 

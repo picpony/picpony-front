@@ -18,7 +18,7 @@ interface SidebarContentFilterProps {
 
 /**
  * Quiet tonal content-filter sub-shelf docked beneath 首页 inside the sidebar's browse run.
- * Omitted completely when signed out or under the age gate (`spoilersBlockedBy(user) !== null`).
+ * Omitted when turned off or ineligible. Only changes to the level affect browsing.
  * Shares the single `contentFilter` synced setting with `/settings` (`app/settings/PreferencesPane.tsx`),
  * refreshing the home gallery immediately via the browsing fingerprint with zero extra network reads.
  */
@@ -27,11 +27,11 @@ export default function SidebarContentFilter({ visible }: SidebarContentFilterPr
   /* Full session record (carries `birthday` for `spoilersBlockedBy`), unlike `SidebarUser`. */
   const { user } = useSession();
   const developer = useStoredBoolean(LS_KEYS.developer);
+  const showSlider = useSyncedSetting('showSidebarContentFilter');
   const filter = useSyncedSetting('contentFilter');
 
-  const blocked = spoilersBlockedBy(user);
-  const model = buildContentFilterSliderModel(filter, blocked, developer);
-  if (!model.available) return null;
+  const model = buildContentFilterSliderModel(filter, spoilersBlockedBy(user), developer);
+  if (!showSlider || !model.available) return null;
 
   const handleValueChange = (nextIndex: number) => {
     const next = resolveFilterSelection(model, nextIndex);
@@ -75,7 +75,6 @@ export default function SidebarContentFilter({ visible }: SidebarContentFilterPr
           max={model.stops.length - 1}
           step={1}
           value={model.valueIndex}
-          disabled={!model.available}
           ticks
           aria-label="内容分级"
           valueText={(index) => model.stops[index]?.label ?? model.currentStop.label}

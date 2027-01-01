@@ -730,6 +730,7 @@ export const API_RELAY_SETTING = 'useHongKongRelay';
 export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   ...mascotSettings,
   contentFilterSetting,
+  storedBoolean('showSidebarContentFilter', LS_KEYS.showSidebarContentFilter, true),
   storedBoolean('banAnthro', LS_KEYS.banAnthro, false, { effects: ['browsing'] }),
   storedBoolean('banDiscomfort', LS_KEYS.banDiscomfort, true, { effects: ['browsing'] }),
   storedBoolean('onlyPony', LS_KEYS.onlyPony, false, { effects: ['browsing'] }),
@@ -780,6 +781,7 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
 /** The ids `SYNCED_SETTINGS` holds, with the value each one carries. */
 export interface SyncedValues {
   contentFilter: string;
+  showSidebarContentFilter: boolean;
   banAnthro: boolean;
   banDiscomfort: boolean;
   onlyPony: boolean;

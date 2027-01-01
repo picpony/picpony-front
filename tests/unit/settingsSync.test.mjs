@@ -58,6 +58,7 @@ sync.setSettingsSyncNotifier((message) => notices.push(message));
 /** The account the fake bridge answers with; a test edits it to play another device. */
 let serverUser = null;
 let reads = 0;
+let browsingChanges = 0;
 sync.bindSettingsSync({
   refreshSession: async (token) => {
     reads += 1;
@@ -68,7 +69,9 @@ sync.bindSettingsSync({
   writeSession: (_token, settings) => {
     serverUser = { ...serverUser, settings: structuredClone(settings) };
   },
-  afterBrowsingChange: () => {},
+  afterBrowsingChange: () => {
+    browsingChanges += 1;
+  },
 });
 
 const ACCOUNT = {
@@ -136,6 +139,7 @@ beforeEach((t) => {
   writes = [];
   notices.length = 0;
   reads = 0;
+  browsingChanges = 0;
   failNext = 0;
   failWritesStatus = 0;
   serverUser = null;
@@ -231,6 +235,42 @@ test('a stale copy is read again before it becomes the base of a write', async (
   assert.equal(reads, readsBefore + 1);
   assert.equal(writes.at(-1).mascotSizeMobile, 'large', 'the other device’s change survives our write');
   assert.equal(writes.at(-1).showChineseTags, false);
+});
+
+test('a fresh device restores a hidden sidebar slider without resetting the cloud level', () => {
+  setupSignedIn(ACCOUNT, { contentFilter: 'spoilers', showSidebarContentFilter: false });
+  assert.equal(sync.readSyncedSetting('showSidebarContentFilter'), false);
+  assert.equal(sync.readSyncedSetting('contentFilter'), 'spoilers');
+  assert.equal(writes.length, 0);
+});
+
+test('sidebar slider visibility syncs without changing the selected level or refreshing browsing', async (t) => {
+  setupSignedIn();
+  assert.equal(sync.readSyncedSetting('showSidebarContentFilter'), true);
+  const before = browsingChanges;
+
+  sync.changeSyncedSetting('showSidebarContentFilter', false);
+  assert.equal(values.get(LS_KEYS.showSidebarContentFilter), 'false');
+  await settle(t);
+  assert.equal(writes.at(-1).showSidebarContentFilter, false);
+  assert.equal(writes.at(-1).contentFilter, 'spoilers');
+
+  const settings = { ...serverUser.settings, showSidebarContentFilter: true };
+  sync.adoptCloudSettings(ACCOUNT.token, { ...serverUser, settings }, Date.now());
+  assert.equal(sync.readSyncedSetting('showSidebarContentFilter'), true);
+  assert.equal(sync.readSyncedSetting('contentFilter'), 'spoilers');
+  assert.equal(browsingChanges, before);
+});
+
+test('中等限制 unlocks at Beijing midnight on the sixteenth birthday', (t) => {
+  const account = { birthday: '2010-12-05' };
+  t.mock.timers.setTime(Date.parse('2026-12-04T15:59:59.999Z'));
+  assert.equal(sync.spoilersBlockedBy(account), 'too-young');
+  assert.equal(sync.gatedContentFilter('spoilers', account), 'safe');
+
+  t.mock.timers.tick(1);
+  assert.equal(sync.spoilersBlockedBy(account), null);
+  assert.equal(sync.gatedContentFilter('spoilers', account), 'spoilers');
 });
 
 test('the content filter stays inside its gate', () => {

@@ -44,6 +44,7 @@ export const SITE_STATUS_CACHE_TAG = 'site-status';
 export const LS_KEYS = {
   userInfo: 'user_info',
   contentFilter: 'trixie_content_filter',
+  showSidebarContentFilter: 'picpony_show_sidebar_content_filter',
   banAnthro: 'trixie_ban_anthro',
   banDiscomfort: 'trixie_ban_discomfort',
   onlyPony: 'trixie_only_pony',
