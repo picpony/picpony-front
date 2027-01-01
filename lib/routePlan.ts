@@ -24,6 +24,8 @@ export type RouteNode = {
   enabled: boolean;
   weight: number;
   ops: Operation[];
+  key_pass?: boolean;
+  key_target?: string;
   timeout: number;
   rules: Rules;
 };

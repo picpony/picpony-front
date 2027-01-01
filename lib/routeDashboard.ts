@@ -19,6 +19,7 @@ export type Count = {
   total_ms: number;
 };
 export type Dashboard = Schedule & {
+  key_origins?: string[];
   counts: Count[];
   history: { plan: Plan; revision: number; actor: number; created: string }[];
   clients: number;
@@ -84,7 +85,14 @@ export function describe(rows: Count[]) {
   };
 }
 export function editNode(plan: Plan, id: string, patch: Partial<RouteNode>): Plan {
-  return { ...plan, nodes: plan.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) };
+  const nodes = plan.nodes.map((n) => {
+    if (n.id !== id) return n;
+    const next = { ...n, ...patch };
+    if (next.url !== n.url && n.key_pass) next.key_pass = false;
+    if (next.key_pass) delete next.key_target;
+    return next;
+  });
+  return { ...plan, nodes };
 }
 
 /** Match the scheduler’s public DNS roots, not the base line’s more permissive URL list. */
@@ -105,7 +113,32 @@ function publicOrigin(value: string) {
   }
 }
 
-export function checkPlan(p: Plan) {
+export const keyOrigin = (n: RouteNode) => (n.kind === 'custom' ? n.url : n.kind);
+export const keyLabel = (n: RouteNode) =>
+  n.kind === 'custom' ? n.url : n.kind === 'relay' ? 'PicPony 自营中转' : 'Derpibooru 直连中转';
+export const hasKeyRoutes = (p: Plan) => p.nodes.some((n) => n.key_pass !== undefined || n.key_target !== undefined);
+
+export function configureKeys(p: Plan, enabled: boolean, origins: string[]): RouteNode[] {
+  const relay = p.nodes.find((n) => n.kind === 'relay' && n.enabled && origins.includes(keyOrigin(n)));
+  return p.nodes.map((node) => {
+    const next = { ...node };
+    delete next.key_target;
+    delete next.key_pass;
+    if (enabled) {
+      next.key_pass = node === relay;
+      if (node !== relay && node.enabled && relay) next.key_target = relay.id;
+    }
+    return next;
+  });
+}
+
+export function keyTargets(p: Plan, source: RouteNode, origins?: string[]) {
+  return p.nodes.filter(
+    (n) => n.id !== source.id && n.enabled && n.key_pass && (!origins || origins.includes(keyOrigin(n))),
+  );
+}
+
+export function checkPlan(p: Plan, origins?: string[]) {
   if (
     !Object.hasOwn(modes, p.mode) ||
     typeof p.shadow !== 'boolean' ||
@@ -170,6 +203,20 @@ export function checkPlan(p: Plan) {
     const key = n.url || n.kind;
     if (seen.has(key)) return '线路地址不能重复';
     seen.add(key);
+  }
+  if (hasKeyRoutes(p)) {
+    if (!p.nodes.some((n) => n.enabled)) return '请至少启用一条可透传线路';
+    for (const n of p.nodes) {
+      if (typeof n.key_pass !== 'boolean' || (n.key_pass && n.key_target !== undefined))
+        return n.name + '：请检查 API Key 透传设置';
+      if (n.key_pass && origins && !origins.includes(keyOrigin(n))) return n.name + '：尚未配置可信中转';
+      if (
+        !n.key_pass &&
+        (n.enabled || n.key_target !== undefined) &&
+        !keyTargets(p, n).some((t) => t.id === n.key_target)
+      )
+        return n.name + '：请选择已启用且允许透传的接收线路';
+    }
   }
   if (p.mode !== 'legacy' && operations.some((op) => !p.nodes.some((n) => n.enabled && n.ops.includes(op))))
     return '请为每种接口至少启用一条线路';

@@ -19,7 +19,45 @@ const {
   retryAt,
   untilTime,
 } = await import('@/lib/routePlan');
-const { describe, checkPlan } = await import('@/lib/routeDashboard');
+const { describe, checkPlan, configureKeys, keyTargets, hasKeyRoutes, editNode } = await import('@/lib/routeDashboard');
+
+test('editing a receiver origin revokes forwarding even if the replacement is trusted', () => {
+  const p = initialPlan();
+  const old = 'https://a.example.org',
+    url = 'https://b.example.org';
+  const origins = ['relay', old, url];
+  p.nodes = configureKeys(p, true, origins);
+  p.nodes.push({ ...newNode('other', 'custom', '接收', 1, old), key_pass: true });
+  const changed = editNode(p, 'other', { url });
+  assert.equal(changed.nodes[2].key_pass, false);
+  assert.equal(p.nodes[2].key_pass, true);
+  assert.match(checkPlan(changed, origins), /接收线路/);
+  assert.equal(checkPlan(editNode(changed, 'other', { key_target: 'relay' }), origins), '');
+  assert.deepEqual(keyTargets(p, p.nodes[1], ['relay']), [p.nodes[0]]);
+});
+
+test('account reads require a trusted, enabled one-hop receiver without changing public routing', () => {
+  const p = initialPlan();
+  const before = structuredClone(p);
+  const origins = ['relay'];
+  p.nodes = configureKeys(p, true, origins);
+  assert.equal(hasKeyRoutes(p), true);
+  assert.equal(checkPlan(p, origins), '');
+  const [relay, direct] = p.nodes;
+  assert.equal(direct.key_target, relay.id);
+  assert.deepEqual(keyTargets(p, direct), [relay]);
+  relay.enabled = false;
+  assert.match(checkPlan(p, origins), /接收线路/);
+  relay.enabled = true;
+  direct.key_target = direct.id;
+  assert.match(checkPlan(p, origins), /接收线路/);
+  direct.key_pass = true;
+  delete direct.key_target;
+  assert.match(checkPlan(p, origins), /可信中转/);
+  assert.equal(checkPlan(p, ['relay', 'direct']), '');
+  p.nodes = configureKeys(p, false, origins);
+  assert.deepEqual(p, before);
+});
 const { proxyFetch } = await import('@/lib/api/client');
 const { acceptSchedule, galleryBlock, lastGalleryChoice, restricted } = await import('@/lib/api/galleryScheduler');
 const { relayRestriction, beforeGallery, relayFailure } = await import('@/lib/galleryGate.server');
