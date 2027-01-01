@@ -156,6 +156,8 @@ Plain routes fade the outgoing clone on FastEffects and the incoming page on Slo
 
 Other transitions stand down while Hero owns the pixels. Use the runtime gate and `setHeroBusyCheck` seam, without importing the engine into general motion.
 
+When navigation replaces a [history layer](design/primitives.md#overlays-and-history), the router may commit before the browser URL changes. Replay deferred writes in order, even across nested layers. Use `afterHistoryWrites` to record the detail background and notify Hero only after those writes land. A newer navigation cancels stale reads.
+
 ## Previous and next picture
 
 A sequence records activation through `openFromSequence`; the viewer reads `useImageNeighbours`. A viewer with no sequence has no invented neighbours.

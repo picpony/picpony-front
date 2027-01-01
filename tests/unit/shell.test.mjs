@@ -2603,15 +2603,12 @@ function createHistoryLayersHarness({ pushLimit = Infinity, withNavigationApi = 
     };
   }
 
-  let latestEffectCleanup = null;
+  const layerCleanups = [];
   let effectSeq = 0;
   const reactStub = {
     useRef: (initial) => ({ current: initial }),
     useLayoutEffect: (fn) => fn(),
-    useEffect: (fn) => {
-      latestEffectCleanup?.();
-      latestEffectCleanup = fn() ?? null;
-    },
+    useEffect: (fn) => layerCleanups.push(fn()),
   };
   const document = { documentElement: { dataset: {} } };
   const mod = load(
@@ -2636,12 +2633,54 @@ function createHistoryLayersHarness({ pushLimit = Infinity, withNavigationApi = 
     getNavNavigateCount: () => navNavigateCount,
     getNavCanceledCount: () => navCanceledCount,
     openHookLayer: (onClose = () => {}) => mod.useHistoryLayer(true, onClose),
-    closeHookLayer: () => {
-      latestEffectCleanup?.();
-      latestEffectCleanup = null;
-    },
+    closeHookLayer: () => layerCleanups.pop()?.(),
   };
 }
+
+test('historyLayers preserves write order and cancels stale reads across nested dismissals', async () => {
+  const h = createHistoryLayersHarness({ withNavigationApi: false });
+  h.window.history.replaceState({ __NA: true }, '', '/messages?tab=chat');
+  h.openHookLayer();
+  h.openHookLayer();
+  await flush();
+
+  const reads = [];
+  const read = () => reads.push(h.window.location.pathname);
+  h.mod.afterHistoryWrites(read);
+  assert.deepEqual(reads, ['/messages'], 'an open layer alone does not block reads');
+  assert.deepEqual(h.traversals, []);
+
+  // The first replay lands on the parent layer, so navigation has to wait a second time.
+  h.closeHookLayer();
+  h.window.history.pushState({ __NA: true }, '', '/pic/1');
+  const cancel = h.mod.afterHistoryWrites(read);
+  cancel();
+  h.window.history.replaceState({ __NA: true }, '', '/pic/2');
+  h.mod.afterHistoryWrites(read);
+  assert.deepEqual(reads, ['/messages']);
+  await flush();
+  assert.deepEqual(reads, ['/messages', '/pic/2']);
+  assert.deepEqual(
+    h.entries.map((entry) => new URL(entry.href).pathname),
+    ['/messages', '/pic/2'],
+  );
+  assert.deepEqual(h.traversals, [-1, -1]);
+});
+
+test('a held same-URL replace releases reads without closing the parent layer', async () => {
+  const h = createHistoryLayersHarness();
+  h.openHookLayer();
+  h.openHookLayer();
+  await flush();
+  h.closeHookLayer();
+  h.window.history.replaceState({ __NA: true, page: 'updated' }, '', '/');
+  const reads = [];
+  h.mod.afterHistoryWrites(() => reads.push(h.window.history.state.page));
+  await flush();
+  assert.deepEqual(reads, ['updated']);
+  assert.equal(h.mod.isHistoryLayerState(h.window.history.state), true);
+  assert.deepEqual(h.traversals, [-1]);
+});
 
 test('historyLayers falls back to Navigation API when history.pushState is silently dropped', async () => {
   const h = createHistoryLayersHarness({ pushLimit: 1, withNavigationApi: true });

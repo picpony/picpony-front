@@ -40,6 +40,7 @@ import { useAuthModal } from './AuthModal';
 import { useConfirm } from './ConfirmDialog';
 import { BackgroundLocationProvider, useBackgroundSearchParams } from './BackgroundLocation';
 import { readDetailBackground, rememberDetailBackground } from '@/lib/detailBackground';
+import { afterHistoryWrites } from '@/lib/historyLayers';
 import { bindResourceRefresh, clearAllResources, SKIP, useResource } from '@/lib/resource';
 import { clearScreenState } from '@/lib/screenState';
 import { sessionUser, tagEntry, tagSuggestions, unreadCounts } from '@/lib/resources';
@@ -621,14 +622,13 @@ export default function AppLayout({
       ? null
       : frozenBackgroundSearch;
   useLayoutEffect(() => {
-    // The browser URL may still be the source during render; Next writes it during commit.
-    // The helper checks the committed pathname, so do not gate on the render-time URL here.
-    if (isImageDetailOpen && frozenBackgroundSearch !== null) {
+    if (!isImageDetailOpen || frozenBackgroundSearch === null) return;
+    return afterHistoryWrites(() => {
       rememberDetailBackground(pathname, {
         pathname: backgroundPathname,
         search: frozenBackgroundSearch,
       });
-    }
+    });
   }, [isImageDetailOpen, pathname, backgroundPathname, frozenBackgroundSearch]);
   const onHome = backgroundPathname === '/';
   /* The hero owns the same pixels during a flight, so the route cross-fade stands down while
@@ -654,7 +654,8 @@ export default function AppLayout({
 
   // The Stage only subscribes to Hero state; router commits must not suspend its flight.
   useEffect(() => {
-    observeImageHeroClientNavigation(`${pathname}${liveSearch ? `?${liveSearch}` : ''}`);
+    const href = `${pathname}${liveSearch ? `?${liveSearch}` : ''}`;
+    return afterHistoryWrites(() => observeImageHeroClientNavigation(href));
   }, [pathname, liveSearch]);
 
   const getRevealOrigin = useCallback(() => {
