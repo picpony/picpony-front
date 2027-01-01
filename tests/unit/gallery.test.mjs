@@ -66,31 +66,64 @@ test('an optimizer failure is not retried on the same URL: it steps directly to 
   assert.equal(next.url, RAW);
 });
 
-test('direct retries wait with exponential backoff and cache-bust, then give up', () => {
-  let attempt = loader.createInitialAttempt(RAW, { optimize: false });
-  const waits = [];
-  let guard = 0;
-  while (!attempt.giveUp && guard++ < 20) {
-    attempt = loader.resolveNextAttempt(RAW, attempt);
-    if (!attempt.giveUp) {
-      assert.match(attempt.url, /retry=\d+/, 'each direct retry busts the cached failure');
-      waits.push(attempt.delayMs);
-    }
+test('an optional proxy and two direct requests exhaust the image budget', () => {
+  const optimized = loader.createInitialAttempt(RAW);
+  const direct = loader.resolveNextAttempt(RAW, optimized);
+  const cachedSrc = `${RAW}?retry=123`;
+  const cached = loader.createInitialAttempt(RAW, { cachedSrc });
+  assert.equal(cached.url, cachedSrc);
+  for (const first of [direct, cached, loader.createInitialAttempt(RAW, { optimize: false })]) {
+    assert.equal(first.optimized, false);
+    assert.equal(first.directAttempts, 1);
+    const retry = loader.resolveNextAttempt(RAW, first);
+    assert.equal(retry.directAttempts, 2);
+    assert.match(retry.url, /[?]retry=\d+$/);
+    assert.equal(loader.getRawImageUrl(retry.url), RAW);
+    assert.ok(retry.delayMs >= 375 && retry.delayMs <= 625);
+    const stop = loader.resolveNextAttempt(RAW, retry);
+    assert.equal(stop.giveUp, true);
+    assert.equal(loader.resolveNextAttempt(RAW, stop), stop);
   }
-  assert.ok(attempt.giveUp, 'the ladder ends');
-  assert.equal(waits.length, 2, 'two direct retries');
-  for (let i = 1; i < waits.length; i += 1) {
-    assert.ok(waits[i] > waits[i - 1] * 1.1, `the backoff grows (${waits.join(', ')})`);
-  }
-  assert.ok(waits[0] >= 375 && waits.at(-1) <= 8_000 * 1.25, 'bounded: half a second to eight');
-  assert.equal(loader.resolveNextAttempt(RAW, attempt), attempt, 'a given-up attempt stays given up');
 });
 
-test('the backoff is jittered and capped', () => {
-  for (let n = 1; n <= 12; n += 1) {
-    const ms = loader.backoffDelay(n);
-    const base = Math.min(8_000, 500 * 2 ** (n - 1));
-    assert.ok(ms >= base * 0.75 && ms <= base * 1.25, `${n}: ${ms}`);
+test('a 404 size switch counts as a direct request and never starts another retry budget', () => {
+  const small = RAW.replace('medium.png', 'small.png');
+  const image = { representations: { medium: RAW, small } };
+  const fallback = mediaSize.galleryStillFallback(image, 'medium');
+  assert.equal(fallback, small);
+  assert.equal(mediaSize.galleryStillFallback(image, 'small'), null);
+  const optimized = loader.createInitialAttempt(RAW);
+  const direct = loader.resolveNextAttempt(RAW, optimized);
+  const firstSmall = loader.resolveNextAttempt(RAW, optimized, fallback);
+  const lastSmall = loader.resolveNextAttempt(RAW, direct, fallback);
+  for (const attempt of [firstSmall, lastSmall]) {
+    assert.equal(attempt.url, small);
+    assert.equal(attempt.optimized, false);
+    assert.equal(attempt.delayMs, 0);
+    assert.equal(loader.resolveNextAttempt(RAW, attempt, fallback).giveUp, true);
+  }
+  const retry = loader.resolveNextAttempt(RAW, firstSmall);
+  assert.ok(retry.url.startsWith(`${small}?retry=`));
+  assert.equal(loader.resolveNextAttempt(RAW, retry).giveUp, true);
+  assert.equal(loader.resolveNextAttempt(RAW, lastSmall).giveUp, true);
+  const lastMedium = loader.resolveNextAttempt(RAW, direct);
+  assert.equal(loader.resolveNextAttempt(RAW, lastMedium, fallback).giveUp, true);
+  assert.equal(loader.resolveNextAttempt(RAW, optimized, null).giveUp, true);
+});
+
+test('a cached small URL with a retry parameter cannot restart medium or switch size again', () => {
+  const small = RAW.replace('medium.png', 'small.png');
+  const cached = loader.createInitialAttempt(RAW, { cachedSrc: `${small}?retry=123` });
+  assert.equal(loader.resolveNextAttempt(RAW, cached, small).giveUp, true);
+  const retry = loader.resolveNextAttempt(RAW, cached);
+  assert.equal(loader.getRawImageUrl(retry.url), small);
+  assert.equal(loader.resolveNextAttempt(RAW, retry).giveUp, true);
+});
+
+test('a missing or aliased small thumbnail never falls back to thumb, full or another picture', () => {
+  const thumb = RAW.replace('medium.png', 'thumb.png');
+  for (const small of [undefined, RAW, thumb, RAW.replace('medium.png', 'full.png'), 'https://example.org/small.png']) {
+    assert.equal(mediaSize.galleryStillFallback({ representations: { medium: RAW, small, thumb } }, 'medium'), null);
   }
 });
 
@@ -901,7 +934,8 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
     (node) => node.type === 'Image',
   );
   assert.equal(optimizedImg.props.src, '/_next/image?url=cached');
-  optimizedImg.props.onError();
+  assert.equal(optimizedImg.props.onError, undefined, 'Next would replay a failed SSR request');
+  optimizedImg.props.onErrorCapture();
   const fallback = findElement(
     h1.harness.render(() => optimizedEl.type(optimizedEl.props)),
     (node) => node.type === 'Image',
@@ -927,6 +961,6 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
       h3.harness.render(() => el.type(el.props)),
       (n) => n.type === 'Image',
     );
-  show().props.onError();
+  show().props.onErrorCapture();
   assert.equal(show().props.src, origin, 'the failed absolute currentSrc already spent the relay attempt');
 });

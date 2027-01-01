@@ -99,7 +99,7 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 
 `COOKIE_KEYS.galleryImageSize`, `COOKIE_KEYS.detailImageSize`, `COOKIE_KEYS.slideshowImageSize` and `COOKIE_KEYS.detailVideoSize` mirror the device-local media size preferences, and `MediaSizeProvider` (`components/SsrMediaProviders.tsx`) makes server markup and the client's first attempt agree. Browser requests use the selected [media line](request-lines.md#media-delivery); shared records always keep canonical URLs.
 
-`lib/mediaSize.ts` owns the Derpibooru rendition selection rules, `IMAGE_QUALITY` (`82`) and semantic `MEDIA_SIZES` presets. Philomena (`ImageView.thumb_urls/2`) populates all eight standard `representations` keys on every visible record (automatically pointing ungenerated smaller slots to `full.<ext>`), so selectors read their target standard slot directly without cross-slot fallback (`full` also accepts `view_url`). `lib/mediaSizeStore.ts` owns the device-local gallery (`small` / `medium` default), detail image and slideshow image (independent `medium` / `large` default) and detail video (`follow` default / `medium` / `large` / `full`) preferences exposed under `性能与加速`.
+`lib/mediaSize.ts` owns the Derpibooru rendition selection rules, `IMAGE_QUALITY` (`82`) and semantic `MEDIA_SIZES` presets. Philomena (`ImageView.thumb_urls/2`) populates all eight standard `representations` keys on every visible record (automatically pointing ungenerated smaller slots to `full.<ext>`), so initial selection reads the target slot directly (`full` also accepts `view_url`). `lib/mediaSizeStore.ts` owns the device-local gallery (`small` / `medium` default), detail image and slideshow image (independent `medium` / `large` default) and detail video (`follow` default / `medium` / `large` / `full`) preferences exposed under `性能与加速`.
 
 | Image | Delivery |
 | --- | --- |
@@ -113,7 +113,9 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 
 Let the browser paint incoming image data on gallery cards, in detail and in the lightbox. Do not start a second image fetch. Keep the preview underneath the detail image after the opening handoff. For a [parallel original](request-lines.md#original-image-connection), `OriginalPreview` decodes contiguous bytes into a temporary canvas while the verified file is pending. Only the verified result replaces it. Partial painting depends on the format, decoder and buffering along the route. A partial frame is never a decoded cache hit or a signal to advance a slideshow.
 
-A failed cached optimizer URL counts as the one optimizer attempt. `lib/imageLoader.ts` then allows at most three browser attempts per load. An accelerator failure consumes one retry to switch immediately to the same file on `derpicdn.net`; retries never switch back. Direct failures use 500 ms and 1 s backoff (±25% jitter). Offline holds do not spend this budget.
+`lib/imageLoader.ts` allows one optional optimizer or accelerator request and at most two direct CDN requests per load. A reused URL counts toward its route’s limit. `FadeInImage` checks for missed errors at hydration without reissuing the request. A failed proxy switches to the CDN immediately. A repeat of the same direct request uses `?retry=` after 500 ms (±25% jitter). Offline failures pause the current attempt. After all attempts fail, manual retry or reconnect starts a new load.
+
+For stills in `ImageCard`, a confirmed `404` on `medium` uses the next available direct attempt for the same picture’s published `small` thumbnail, without waiting. A `404` on `small` or a missing fallback ends the current load. Read the status from Resource Timing, not a separate probe. Other failures, including unavailable status, use the normal retry policy on the current size.
 
 Do not allow open `?url=` proxy hosts in Next's optimizer. `next.config.ts` restricts `localPatterns` to `/api/v1/media/**` (empty query) and `remotePatterns` to `derpicdn.net/img/**`, disables redirects (`maximumRedirects: 0`), caps `maximumResponseBody` at 15 MB, uses a single quality (`qualities: [82]`), and narrows widths to `imageSizes: [64, 128, 256, 384]` and `deviceSizes: [640, 960, 1280, 1920]`. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
 
@@ -148,6 +150,7 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 | `bun run perf:pageturn` | No blank in-view card or late hiding of painted cards |
 | `bun run perf:sharpness:assert` | Controlled-CDN flyer upgrade before landing |
 | `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline and Save-Data |
+| `node tests/browser/run.mjs --script=tests/browser/galleryThumbnails.py` | Home thumbnail request limits, 404 fallback, manual retry and reconnect |
 | `node tests/browser/run.mjs --script=tests/browser/partialImage.py` | A split JPEG visibly paints before the second half arrives, once per rendition |
 
 Measure image work at DPR 2. The sharpness probe must sample `.image-hero-flyer-image`, not the underlying detail layer.

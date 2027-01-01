@@ -20,6 +20,7 @@ import { speculationAllowed } from '@/lib/resource';
 import {
   ANIMATED_MAX_DENSITY,
   galleryImageSource,
+  galleryStillFallback,
   galleryStillSource,
   galleryVideoSource,
   IMAGE_QUALITY,
@@ -196,6 +197,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
               key={`${attemptKey}:${animatedSrc}`}
               lookAhead={lookAhead && !animated}
               src={animatedSrc}
+              notFoundSrc={animated ? undefined : galleryStillFallback(image, gallerySize)}
               alt={name}
               /* Fall back to the card's own aspect box rather than 0 — `0` is
                  not a valid next/image dimension, and the API omits width and
@@ -211,6 +213,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
               /* Animated renditions are already sized for the card; the optimizer would pass
                  them through untouched anyway. */
               unoptimized={animated}
+              onLoad={failed ? () => setFailed(false) : undefined}
               onGiveUp={markFailed}
             />
           )}

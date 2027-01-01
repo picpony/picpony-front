@@ -5,6 +5,7 @@ import { startTransition, useEffect, useEffectEvent, useLayoutEffect, useRef, us
 import { MdBrokenImage } from '@/components/icons/shell';
 import {
   createInitialAttempt,
+  imageReturned404,
   isResilientImageUrl,
   LOAD_TIMEOUT_MS,
   OPTIMIZER_ACTIVE,
@@ -74,6 +75,8 @@ interface FadeInImageProps extends ImageProps {
   lookAhead?: boolean;
   /** A missing optional video poster should never start an image retry ladder. */
   singleAttempt?: boolean;
+  /** On 404, switch to this source or stop on null. Omit to use ordinary retries. */
+  notFoundSrc?: string | null;
   /**
    * Draw the loading placeholder underneath while the image decodes. On by default; turn it
    * off where the parent already paints something meaningful behind the image
@@ -100,13 +103,8 @@ interface FadeInImageProps extends ImageProps {
 /**
  * Gallery images paint as the browser decodes them. Completion dismisses the placeholder and
  * records a cache hit; other surfaces keep their normal arrival transition.
- * **Every image has a way to fail.** A Derpibooru picture walks the ladder in
- * `lib/imageLoader.ts`; any other URL gets the optimizer and then one browser-direct try of the
- * same URL (so an optimizer outage cannot blank avatars and covers either). Each retry waits its
- * backoff, a failure while the device is offline waits for the connection instead of spending
- * the ladder, and when it is spent the plate says 图片加载失败 in the app's own vocabulary —
- * never the alt text, which for a Derpibooru row was the upload's file name. A given-up image
- * tries again from the top when the device comes back online.
+ * Derpibooru pictures follow docs/scrolling.md#image-delivery-and-ssr. Other remote images
+ * get one direct attempt if optimization fails. Offline failures wait for connectivity.
  *
  * The outer component keys the inner on the source and delivery flag (`unoptimized`),
  * so a new picture or delivery mode starts a fresh ladder and cache lookup.
@@ -138,8 +136,8 @@ interface LoadState {
   generation: number;
 }
 
-function initialState(src: string, optimize: boolean): LoadState {
-  const attempt = createInitialAttempt(src, { optimize });
+function initialState(src: string, optimize: boolean, cachedSrc?: string): LoadState {
+  const attempt = createInitialAttempt(src, { optimize, cachedSrc });
   return { attempt, shown: attempt, generation: 0 };
 }
 
@@ -149,6 +147,7 @@ function FadeInImageInner({
   eager = false,
   lookAhead = false,
   singleAttempt = false,
+  notFoundSrc,
   shimmer = true,
   placeholderVariant = 'default',
   placeholderSize,
@@ -188,15 +187,17 @@ function FadeInImageInner({
   );
   // The optimizer only sees the canonical URL.
   const firstSrc = !unoptimized && OPTIMIZER_ACTIVE ? src : directSrc;
-  const [load, setLoad] = useState<LoadState>(() => initialState(firstSrc, !unoptimized));
+  const [load, setLoad] = useState<LoadState>(() => initialState(firstSrc, !unoptimized, cachedSrc));
   const timerRef = useRef(0);
   const { attempt, shown, generation } = load;
   const displaySrc = isStatic ? props.src : (cachedSrc ?? shown.url);
   const displayUnoptimized = Boolean(unoptimized || cachedSrc || !shown.optimized);
+  // Only direct CDN thumbnails need CORS for Resource Timing to expose the HTTP status.
+  const readCdnStatus = notFoundSrc !== undefined && displayUnoptimized && isResilientImageUrl(cachedSrc ?? shown.url);
   // currentSrc is absolute, but the same-origin relay is a relative URL in the ladder.
   const sameAsInitial = Boolean(
     cachedSrc &&
-    (unoptimized || !shown.optimized) &&
+    !shown.optimized &&
     (cachedSrc === shown.url || (shown.url.startsWith('/') && cachedSrc === window.location.origin + shown.url)),
   );
   const displayKey =
@@ -220,18 +221,12 @@ function FadeInImageInner({
   const givenUp = attempt.giveUp;
 
   /** Decide the next attempt after the shown one failed. */
-  const advance = () => {
+  const advance = (fallbackSrc?: string | null) => {
     setServerFrame(false);
     setLoad((state) => {
       if (state.shown !== shown || state.attempt !== shown || state.attempt.giveUp) return state;
-      const next: LoadAttempt =
-        isStatic || singleAttempt
-          ? { ...state.attempt, giveUp: true }
-          : useLayers
-            ? resolveNextAttempt(directSrc, state.attempt)
-            : state.attempt.optimized
-              ? { ...state.attempt, optimized: false }
-              : { ...state.attempt, giveUp: true };
+      const canRetry = !isStatic && !singleAttempt && (useLayers || shown.optimized);
+      const next = canRetry ? resolveNextAttempt(directSrc, shown, fallbackSrc) : { ...shown, giveUp: true };
       return {
         ...state,
         attempt: next,
@@ -255,12 +250,11 @@ function FadeInImageInner({
     }
     if (cachedSrc) {
       setCachedSrc(undefined);
-      // A cached optimizer candidate already spent the one optimizer attempt.
-      if (sameAsInitial || (shown.optimized && new URL(cachedSrc, window.location.origin).pathname === '/_next/image'))
-        advance();
-      return;
+      // A different cached URL may fail without ever trying the initial route.
+      const usedOptimizer = shown.optimized && new URL(cachedSrc, window.location.origin).pathname === '/_next/image';
+      if (!sameAsInitial && !usedOptimizer) return;
     }
-    advance();
+    advance(notFoundSrc !== undefined && imageReturned404(imgRef.current) ? notFoundSrc : undefined);
   };
 
   // Native lazy loading may fetch several screens ahead. Observe the fixed-size frame instead,
@@ -280,19 +274,13 @@ function FadeInImageInner({
     return whenNear(frame, root?.contains(frame) ? root : null, lookAhead, () => startTransition(() => setArmed(true)));
   }, [armed, givenUp, displayKey, lookAhead]);
 
-  // 单次加载超时保护：超时未 onload 视同失败，走降级链
-  /* What the timeout does when it fires is an effect event: reading the element and walking the
-     ladder are not reasons to restart the timer. (It was a suppressed dependency warning, and the
-     React Compiler skips any component that carries one — this one rendered unmemoised for every
-     picture in the app, R12-010.) */
-  const onLoadTimeout = useEffectEvent(() => {
-    /* The element, not a flag: a cached picture can fire its load before this effect runs. */
-    const img = imgRef.current;
-    if (!(img?.complete && img.naturalWidth > 0)) fail();
-  });
+  const reportFailure = useEffectEvent(fail);
   useEffect(() => {
     if (isStatic || givenUp || attempt !== shown || heldOffline || !armed) return;
-    timerRef.current = window.setTimeout(() => onLoadTimeout(), LOAD_TIMEOUT_MS);
+    timerRef.current = window.setTimeout(() => {
+      const img = imgRef.current;
+      if (!(img?.complete && img.naturalWidth > 0)) reportFailure();
+    }, LOAD_TIMEOUT_MS);
     return () => window.clearTimeout(timerRef.current);
   }, [attempt, shown, generation, cachedSrc, givenUp, heldOffline, isStatic, armed]);
 
@@ -358,6 +346,9 @@ function FadeInImageInner({
        so remounted grids and folder cards stay opaque with no loading indicator flash. */
     const img = imgRef.current;
     const complete = Boolean(img?.complete && img.naturalWidth > 0);
+    // Next reassigns src for onError, replaying failed SSR requests. Capture live errors and
+    // recover ones missed before hydration from the existing element instead.
+    if (img?.complete && !complete) reportFailure();
     if (complete && img && cacheKey) {
       rememberLoadedImageSrc(cacheKey, img.currentSrc || img.src, img.naturalWidth, img.naturalHeight);
     }
@@ -376,9 +367,10 @@ function FadeInImageInner({
      transitions they batch with the page instead of interrupting it; the fade starts a frame
      or two later, which nobody can see. */
   const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
-    window.clearTimeout(timerRef.current);
     const img = e.currentTarget;
-    if (cacheKey && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    if (!img.naturalWidth) return; // Next also replays load for a complete but broken SSR image.
+    window.clearTimeout(timerRef.current);
+    if (cacheKey && img.naturalHeight > 0) {
       rememberLoadedImageSrc(cacheKey, img.currentSrc || img.src, img.naturalWidth, img.naturalHeight);
     }
     startTransition(() => setIsLoaded(true));
@@ -415,12 +407,13 @@ function FadeInImageInner({
           key={displayKey}
           src={displaySrc}
           unoptimized={displayUnoptimized}
+          crossOrigin={readCdnStatus ? 'anonymous' : props.crossOrigin}
           alt={props.alt || ''}
           ref={imgRef}
           className={`${className || ''} ${isLoaded || paintAsServed || paintImmediate ? 'opacity-100' : 'opacity-0'} relative${cachedSrc ? '' : ' transition-opacity spring-default-effects'}`}
           onLoad={handleLoad}
-          onError={singleAttempt ? undefined : fail}
-          onErrorCapture={singleAttempt ? fail : undefined}
+          onError={undefined}
+          onErrorCapture={fail}
           loading={props.loading ?? (eager || cachedSrc || (lookAhead && armed) ? 'eager' : 'lazy')}
           decoding={props.decoding ?? (cachedSrc ? 'sync' : 'async')}
         />

@@ -384,11 +384,13 @@ test('a failed accelerated request immediately switches to direct and never goes
   for (const base of [EDGE, RELAY, absoluteRelay, REMOTE_RELAY]) {
     const url = `${base}${path}/large.png#t=0.1`;
     const initial = createInitialAttempt(url, { optimize: false });
+    assert.equal(initial.directAttempts, 0);
     const direct = resolveNextAttempt(url, initial);
     assert.equal(direct.url, raw + '#t=0.1');
     assert.equal(direct.delayMs, 0);
-    assert.equal(direct.retries, 1);
+    assert.equal(direct.directAttempts, 1);
     const retry = resolveNextAttempt(url, direct);
+    assert.equal(retry.directAttempts, 2);
     assert.ok(retry.url.startsWith(raw));
     assert.match(retry.url, /\?retry=\d+#t=0\.1$/);
     assert.ok(retry.delayMs > 0);

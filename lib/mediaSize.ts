@@ -9,8 +9,8 @@ import { derpiVideoPosterUrl } from '@/lib/videoFormat';
  * Every visible image/video record (JPEG, PNG/APNG, GIF, SVG, WebM) always populates all 8
  * standard `representations` keys (`thumb_tiny`, `thumb_small`, `thumb`, `small`, `medium`,
  * `large`, `tall`, `full`). Whenever the original already fits inside a rendition box, the
- * server fills that key directly with `full.<ext>`. Therefore selectors read their single
- * standard slot directly with no multi-slot fallback chain (`full` also accepts `view_url`).
+ * server fills that key directly with `full.<ext>`. Initial selection reads a single standard
+ * slot (`full` also accepts `view_url`). Only a failed card request needs smaller renditions.
  */
 
 export type GalleryImageSize = 'small' | 'medium';
@@ -197,6 +197,16 @@ export function galleryStillSource(
   size: GalleryImageSize = DEFAULT_GALLERY_IMAGE_SIZE,
 ): string {
   return readSlot(image, size);
+}
+
+/** Only a distinct small thumbnail of the same picture can replace a failed medium. */
+export function galleryStillFallback(image: MediaImageCandidate, size: GalleryImageSize): string | null {
+  if (size !== 'medium') return null;
+  const medium = readSlot(image, 'medium');
+  const small = readSlot(image, 'small');
+  const directory = medium.slice(0, medium.lastIndexOf('/') + 1);
+  if (!directory || small === medium || !small.startsWith(directory)) return null;
+  return /^small\.(?:jpe?g|png|webp|avif|apng)$/i.test(small.slice(directory.length)) ? small : null;
 }
 
 /** Video stream for a gallery card hover preview (`small`). */

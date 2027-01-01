@@ -192,7 +192,7 @@ test('buildVideoSources orders webm/mp4 by codec support and strips retry parame
   assert.deepEqual(videoFormat.buildVideoSources(RAW_MP4, 'mp4'), [{ src: RAW_MP4, type: 'video/mp4' }]);
 });
 
-test('lib/imageLoader delivers media directly from derpicdn.net with exponential-backoff retries', () => {
+test('lib/imageLoader delivers media directly from derpicdn.net with one retry', () => {
   assert.equal(mediaSize.isVideoImage({ format: 'webm' }), true);
   assert.equal(mediaSize.isVideoImage({ representations: { thumb: RAW_THUMB_WEBM } }), true);
   assert.equal(mediaSize.isVideoImage({ format: 'gif', representations: { thumb: RAW_THUMB_GIF } }), false);
@@ -203,8 +203,9 @@ test('lib/imageLoader delivers media directly from derpicdn.net with exponential
   assert.equal(videoInit.url, RAW_WEBM);
 
   const retried = loader.resolveNextAttempt(RAW_WEBM, videoInit);
-  assert.equal(retried.retries, 1);
+  assert.equal(retried.directAttempts, 2);
   assert.ok(retried.url.startsWith(`${RAW_WEBM}?retry=`));
+  assert.equal(loader.resolveNextAttempt(RAW_WEBM, retried).giveUp, true);
 });
 
 test('mediaFacts exposes poster and MP4 resolution without SSR hydration drift', () => {
