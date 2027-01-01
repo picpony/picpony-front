@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { MdRefresh } from '@/components/icons/common';
+import { MdClose, MdVisibility, MdVisibilityOff } from '@/components/icons/shell';
 import { MdPets } from '@/components/icons/settings';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
@@ -19,31 +20,32 @@ import { showToast } from '@/components/Toast';
 import { useTooltip } from '@/components/Tooltip';
 import { SettingsSection, SettingsRow, ROW_STACK_CLASS } from '@/app/settings/SettingsRow';
 import { useSession, readToken } from '@/lib/hooks';
+import { useMotionTier } from '@/lib/appearance';
 import { ponyCatalog, myPonies } from '@/lib/desktopPonies/queries';
-import {
-  filterPonies,
-  PONY_PAGE_SIZE,
-  ponyNameParts,
-  ponyPreview,
-  samePonySelection,
-} from '@/lib/desktopPonies/chooser';
+import { filterPonies, PONY_PAGE_SIZE, ponyNameParts, samePonySelection } from '@/lib/desktopPonies/chooser';
 import { useResource, SKIP } from '@/lib/resource';
 import { MAX_PONIES, saveMyPonies, type PonyCatalog, type PonyChoice } from '@/lib/api/desktopPonies';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { ICON } from '@/lib/icons';
 import { clamp, cn } from '@/lib/utils';
 import PonyPreview from './PonyPreview';
+import { setPreviewPaused, usePreviewPaused } from './previewPause';
 import styles from './PoniesSettings.module.css';
 
 /** A run of choices costs one write: the selection is saved once it has been still this long. */
 const SAVE_AFTER_MS = 700;
 
-export default function PoniesSettings() {
+export default function PoniesSettings({ active }: { active: boolean }) {
   const { token, ready } = useSession();
   /* Public catalogue read decides whether desktop ponies are enabled site-wide for both signed-in
      and signed-out visitors; hides the section until confirmed enabled so disabled sites never
      flash a sign-in prompt or placeholder. */
   const catalog = useResource(ponyCatalog, {});
+  /* Settings panes stay mounted. Leaving this tab must release the frame just like navigating away. */
+  useEffect(() => {
+    if (!active) return;
+    return () => setPreviewPaused(false);
+  }, [active, token, catalog.data?.enabled]);
   if (catalog.data?.enabled !== true) return null;
   return (
     <PonySelection
@@ -87,6 +89,8 @@ function PonySelection({
 }) {
   /* Signed out the section is a sign-in prompt, and reads no account selection. */
   const selection = useResource(myPonies, token ? { token } : SKIP);
+  const ambient = useMotionTier('ambient');
+  const previewPaused = usePreviewPaused();
   const [draft, setDraft] = useState<string[] | null>(null);
   const [query, setQuery] = useState('');
   const [onlySelected, setOnlySelected] = useState(false);
@@ -179,13 +183,13 @@ function PonySelection({
       action: { label: '撤销', onClick: () => changeLatest.current(before) },
     });
   }
-  function toggle(name: string, selected: boolean) {
-    if (selected) {
+  function toggle(name: string) {
+    if (chosen.includes(name)) {
       change(chosen.filter((item) => item !== name));
       return;
     }
     if (atLimit) {
-      showToast(`最多选择 ${MAX_PONIES} 个角色`, 'info');
+      showToast('已选满，请先移除一个角色', 'info');
       return;
     }
     change([...chosen, name]);
@@ -211,16 +215,28 @@ function PonySelection({
     selection.refresh();
   };
   const loading = selection.data === undefined;
-  const status =
-    saveState === 'pending' || saveState === 'saving'
-      ? '正在保存…'
-      : saveState === 'error'
-        ? `未能保存：${apiErrorMessage(saveError)}`
-        : saveState === 'saved'
-          ? '已保存'
-          : offline.length
-            ? `${offline.join('、')}已下线，不会出现在页面上`
-            : `最多 ${MAX_PONIES} 个；减弱或关闭动画时暂停显示`;
+  const saveLabel =
+    saveState === 'pending' || saveState === 'saving' ? '正在保存…' : saveState === 'saved' ? '已保存' : '';
+  function lineupHint() {
+    if (saveState === 'error') {
+      return (
+        <span role="alert" className="text-error">
+          未能保存：{apiErrorMessage(saveError)}
+        </span>
+      );
+    }
+    if (offline.length) return `${offline.join('、')}已下线，不会出现在页面上`;
+    if (ambient !== 'standard') return `装饰动效已${ambient === 'off' ? '关闭' : '减弱'}，桌面小马暂停显示`;
+    if (!chosen.length) return `从下方选择最多 ${MAX_PONIES} 个角色陪你浏览`;
+    if (previewPaused) return '暂时隐藏，离开此标签后恢复';
+    if (atLimit) return '已选满，点击已选角色即可移除';
+    return (
+      <>
+        <span className="pointer-coarse:hidden">点击小马查看台词，拖动调整位置</span>
+        <span className="pointer-fine:hidden">轻触已选角色即可移除</span>
+      </>
+    );
+  }
   const action =
     saveState === 'error' ? (
       <Button variant="tonal" size="xs" onClick={() => void flush()}>
@@ -253,7 +269,17 @@ function PonySelection({
       icon={<MdPets size={ICON.control} />}
       actions={
         token ? (
-          <IconButton aria-label="刷新桌面小马" loading={refreshing} onClick={refresh} icon={<MdRefresh />} />
+          <>
+            {ambient === 'standard' && (chosen.length > 0 || previewPaused) && (
+              <IconButton
+                aria-label={previewPaused ? '显示桌面小马' : '暂时隐藏桌面小马'}
+                selected={previewPaused}
+                onClick={() => setPreviewPaused(!previewPaused)}
+                icon={previewPaused ? <MdVisibility /> : <MdVisibilityOff />}
+              />
+            )}
+            <IconButton aria-label="刷新桌面小马" loading={refreshing} onClick={refresh} icon={<MdRefresh />} />
+          </>
         ) : undefined
       }
       status={
@@ -278,18 +304,15 @@ function PonySelection({
           <SettingsRow
             label={
               <span className="tabular-nums">
-                {chosen.length
-                  ? atLimit
-                    ? `已选满 ${MAX_PONIES} 个`
-                    : `已选 ${chosen.length} / ${MAX_PONIES}`
-                  : '尚未选择角色'}
+                已选 {chosen.length} / {MAX_PONIES}
               </span>
             }
-            supporting={
-              <span role="status" aria-atomic="true">
-                {status}
+            badge={
+              <span role="status" className="text-body-s text-on-surface-variant">
+                {saveLabel}
               </span>
             }
+            supporting={lineupHint()}
             action={action}
           >
             <Lineup
@@ -297,7 +320,7 @@ function PonySelection({
               ponies={ponies}
               disabled={!canEdit}
               fallbackFocus={() => search.current}
-              onRemove={(name) => toggle(name, true)}
+              onRemove={toggle}
             />
           </SettingsRow>
           <div className={cn(ROW_STACK_CLASS, styles.chooser)} data-pagination-anchor="">
@@ -324,66 +347,59 @@ function PonySelection({
                 只看已选
               </Chip>
             </div>
-            {matches.length ? (
-              <>
-                <p className="flex items-center justify-between gap-3 text-body-s text-on-surface-variant">
-                  <span className="tabular-nums">
-                    {query.trim() ? `找到 ${matches.length} 个角色` : onlySelected ? '已选的角色' : '全部角色'}
-                  </span>
-                  {pages > 1 && (
-                    <span className="tabular-nums">{`${(currentPage - 1) * PONY_PAGE_SIZE + 1}–${Math.min(currentPage * PONY_PAGE_SIZE, matches.length)} / ${matches.length}`}</span>
-                  )}
-                </p>
-                <div className={styles.grid} role="group" aria-label="桌面小马角色">
-                  {pageChoices.map((pony) => {
-                    const selected = chosen.includes(pony.name);
-                    const display = ponyNameParts(pony.name);
-                    return (
-                      <Card
-                        key={pony.name}
-                        interactive
-                        variant="filled"
-                        padding="sm"
-                        className={styles.choice}
-                        aria-pressed={selected}
-                        aria-label={pony.name}
-                        onClick={() => toggle(pony.name, selected)}
-                      >
-                        <span className={styles.mark} aria-hidden="true">
-                          <CheckGlyph className="size-4" />
-                        </span>
-                        <PonyPreview key={pony.path} pony={pony} />
-                        <span className={cn(styles.name, selected ? 'text-label-l-emphasized' : 'text-label-l')}>
-                          {display.name}
-                        </span>
-                        <span className={cn(styles.variant, 'text-body-s', !selected && 'text-on-surface-variant')}>
-                          {display.variant || ' '}
-                        </span>
-                      </Card>
-                    );
-                  })}
-                </div>
-              </>
-            ) : (
-              <EmptyState
-                size="inline"
-                title={onlySelected && !chosen.length ? '尚未选择角色' : '无匹配角色'}
-                description={query.trim() ? '可尝试输入角色的中文或英文名称' : undefined}
-                action={
-                  <Button
-                    variant="text"
-                    onClick={() => {
-                      setQuery('');
-                      setOnlySelected(false);
-                      setPage(1);
-                      search.current?.focus();
-                    }}
-                  >
-                    查看全部角色
-                  </Button>
-                }
-              />
+            {matches.length > 0 && (
+              <p className="flex items-center justify-between gap-3 text-body-s text-on-surface-variant">
+                <span className="tabular-nums">
+                  {query.trim() ? `找到 ${matches.length} 个角色` : onlySelected ? '已选的角色' : '全部角色'}
+                </span>
+                {pages > 1 && (
+                  <span className="tabular-nums">{`${(currentPage - 1) * PONY_PAGE_SIZE + 1}–${Math.min(currentPage * PONY_PAGE_SIZE, matches.length)} / ${matches.length}`}</span>
+                )}
+              </p>
             )}
+            <PresenceList
+              items={pageChoices}
+              getKey={(pony) => pony.name}
+              variant="grid"
+              resetKey={JSON.stringify([query, onlySelected, currentPage])}
+              fallbackFocus={() => search.current}
+            >
+              {(entries, ref) => (
+                <div ref={ref} className={styles.grid} role="group" aria-label="桌面小马角色">
+                  {entries.map(({ item: pony, key, leaving }) => (
+                    <PonyCard
+                      key={key}
+                      pony={pony}
+                      leaving={leaving}
+                      selected={leaving || chosen.includes(pony.name)}
+                      onToggle={toggle}
+                    />
+                  ))}
+                  {!matches.length && (
+                    <div className="col-span-full">
+                      <EmptyState
+                        size="inline"
+                        title={onlySelected && !chosen.length ? '尚未选择角色' : '无匹配角色'}
+                        description={query.trim() ? '可尝试输入角色的中文或英文名称' : undefined}
+                        action={
+                          <Button
+                            variant="text"
+                            onClick={() => {
+                              setQuery('');
+                              setOnlySelected(false);
+                              setPage(1);
+                              search.current?.focus();
+                            }}
+                          >
+                            查看全部角色
+                          </Button>
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </PresenceList>
             {pages > 1 && (
               <Pagination
                 currentPage={currentPage}
@@ -400,19 +416,57 @@ function PonySelection({
   );
 }
 
+function PonyCard({
+  pony,
+  selected,
+  leaving,
+  onToggle,
+}: {
+  pony: PonyChoice;
+  selected: boolean;
+  leaving: boolean;
+  onToggle: (name: string) => void;
+}) {
+  const display = ponyNameParts(pony.name);
+  return (
+    <Card
+      interactive
+      variant="filled"
+      padding="sm"
+      className={styles.choice}
+      data-presence-key={pony.name}
+      inert={leaving || undefined}
+      aria-pressed={selected}
+      aria-label={pony.name}
+      onClick={() => onToggle(pony.name)}
+    >
+      <span className={styles.mark} aria-hidden="true">
+        <CheckGlyph className="size-4" />
+      </span>
+      <PonyPreview key={pony.path} pony={pony} />
+      <span className={cn('w-full wrap-anywhere', selected ? 'text-label-l-emphasized' : 'text-label-l')}>
+        {display.name}
+      </span>
+      {display.variant && (
+        <span className={cn('w-full wrap-anywhere text-body-s', !selected && 'text-on-surface-variant')}>
+          {display.variant}
+        </span>
+      )}
+    </Card>
+  );
+}
+
 function LineupSlot({
   name,
-  keyId,
+  pony,
   leaving,
   disabled,
-  sprite,
   onRemove,
 }: {
   name: string;
-  keyId: string;
+  pony?: PonyChoice;
   leaving: boolean;
   disabled: boolean;
-  sprite: ReactNode;
   onRemove: (name: string) => void;
 }) {
   const { anchorRef, anchorProps, tooltip } = useTooltip(disabled || leaving ? undefined : `移除 ${name}`);
@@ -422,7 +476,7 @@ function LineupSlot({
         ref={anchorRef as Ref<HTMLButtonElement>}
         {...anchorProps}
         type="button"
-        data-presence-key={keyId}
+        data-presence-key={name}
         data-slot={leaving ? undefined : name}
         data-leaving={leaving ? name : undefined}
         data-filled=""
@@ -434,11 +488,11 @@ function LineupSlot({
           styles.slot,
           'state-layer cursor-pointer border-0 p-0 focus-visible:outline-hidden focus-visible:ring-2 focus-ring disabled:cursor-default',
         )}
-        style={{
-          zIndex: leaving ? 1 : 2,
-        }}
       >
-        {sprite}
+        <PonyPreview pony={pony} compact />
+        <span className={styles.remove} aria-hidden="true">
+          <MdClose size={ICON.dense} />
+        </span>
       </button>
       {tooltip}
     </>
@@ -463,15 +517,6 @@ function Lineup({
   fallbackFocus: () => HTMLElement | null;
   onRemove: (name: string) => void;
 }) {
-  const sprite = (name: string) => {
-    const pony = ponies.find((item) => item.name === name);
-    const src = pony ? ponyPreview(pony) : null;
-    if (!src) {
-      return <MdPets size={ICON.standard} className="text-on-surface-variant" aria-hidden="true" />;
-    }
-    /* eslint-disable-next-line @next/next/no-img-element -- the bundled first-frame previews, as in the grid. */
-    return <img src={src} alt="" draggable={false} className={styles.slotSprite} />;
-  };
   return (
     <div className="relative">
       <div className={styles.lineup} aria-hidden="true">
@@ -486,10 +531,9 @@ function Lineup({
               <LineupSlot
                 key={key}
                 name={name}
-                keyId={key}
+                pony={ponies.find((item) => item.name === name)}
                 leaving={leaving}
                 disabled={disabled}
-                sprite={sprite(name)}
                 onRemove={onRemove}
               />
             ))}

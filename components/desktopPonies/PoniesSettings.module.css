@@ -5,19 +5,20 @@
 }
 
 .grid {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
 .choice {
+  container-type: inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
   min-width: 0;
-  min-height: 176px;
   height: 100%;
   text-align: center;
   /* `Card` transitions its keyline and shadow only; a choice also changes its container, and the
@@ -47,28 +48,52 @@
   height: 20px;
   border: 1px solid var(--md-sys-color-outline);
   border-radius: 50%;
-  color: transparent;
+  color: var(--md-sys-color-on-primary-ink);
   transition:
     background-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    border-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    color var(--duration-spring-fast-effects) var(--ease-spring-effects);
+    border-color var(--duration-spring-fast-effects) var(--ease-spring-effects);
+}
+
+.mark > svg {
+  opacity: 0;
+  transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
+}
+
+:global(:where(html[data-motion='standard'], html[data-motion='custom'][data-motion-feedback='standard'])) .mark > svg {
+  transform: scale(0.8);
+  transition:
+    opacity var(--duration-spring-fast-effects) var(--ease-spring-effects),
+    transform var(--duration-spring-fast-spatial) var(--ease-spring-fast-spatial);
 }
 
 .choice[aria-pressed='true'] .mark {
   border-color: transparent;
   background: var(--md-sys-color-primary-ink);
-  color: var(--md-sys-color-on-primary-ink);
+}
+
+.choice[aria-pressed='true'] .mark > svg {
+  opacity: 1;
+  transform: none;
+}
+
+.preview,
+.thumbnail {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .preview {
-  display: grid;
-  place-items: center;
-  width: 100%;
   height: 104px;
+  margin-block-end: 8px;
   flex-shrink: 0;
 }
 
-.preview > * {
+.preview > *,
+.thumbnail > * {
   grid-area: 1 / 1;
 }
 
@@ -81,42 +106,79 @@
   image-rendering: pixelated;
 }
 
-.name {
-  display: block;
-  width: 100%;
-  overflow-wrap: anywhere;
+/* Leave the corner clear when the sprite would otherwise sit behind the check. */
+@container (width < 160px) {
+  .preview {
+    height: 112px;
+    padding-block-start: 24px;
+  }
+
+  .sprite {
+    max-height: 88px;
+  }
 }
 
-.variant {
-  display: block;
-  min-height: 20px;
-}
-
-/* The six places. Square, up to 56dp, in one row where there is room; on narrow coarse-pointer
-   phones, two rows of three keep every remove button above the 48dp touch floor. */
+/* Six 48dp touch targets and five 8dp gaps need 328dp. */
 .lineup {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 56px));
   gap: 8px;
 }
 
-@media (pointer: coarse) and (max-width: 440px) {
-  .lineup {
-    grid-template-columns: repeat(3, minmax(48px, 56px));
+@media (pointer: coarse) {
+  @container (width < 328px) {
+    .lineup {
+      grid-template-columns: repeat(3, minmax(48px, 1fr));
+      grid-auto-rows: 56px;
+    }
+
+    .lineup .slot {
+      aspect-ratio: auto;
+    }
   }
 }
 
 .slot {
+  position: relative;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   aspect-ratio: 1;
+  min-width: 0;
   overflow: hidden;
   border-radius: var(--radius-md);
   background: var(--md-sys-color-surface-container);
 }
 
 .slot[data-filled] {
-  background: var(--md-sys-color-surface-container-highest);
+  z-index: 2;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  --ripple-color: var(--md-sys-color-secondary-ink);
+}
+
+.slot[data-leaving] {
+  z-index: 1;
+}
+
+.remove {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .slot:not(:hover, :focus-visible) .remove {
+    opacity: 0;
+  }
 }
 
 .slotSprite {
@@ -125,7 +187,12 @@
   padding: 4px;
   object-fit: contain;
   image-rendering: pixelated;
-  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .slotSprite {
+    padding: 10px 10px 2px 2px;
+  }
 }
 
 @container (min-width: 30rem) {
@@ -159,5 +226,10 @@
   .slot {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
+  }
+
+  .remove {
+    background: Canvas;
+    color: CanvasText;
   }
 }

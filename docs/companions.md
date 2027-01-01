@@ -69,12 +69,22 @@ Use the exact `path` from `GET /ponies` for preview and featured-order lookups. 
 
 Do not resize the iframe on each drawer-animation frame. Ponies move with the content area's leading edge; out-of-stage ponies return into bounds.
 
-Speech bubbles follow their sprite after rect reads, remain 8 px within the window, and retain their side while it fits. The `theme` message supplies container, text, corner, explicit font longhands (`fontStyle`, `fontWeight`, `fontSize`, `lineHeight`, `fontFamily` — never `getComputedStyle(...).font` shorthand, which Firefox returns empty on hidden probes) and filter-shadow values because application CSS does not reach the frame.
+### Input and feedback
 
-Settings debounce a sequence of selection edits and keep the local draft until the resource publishes the saved selection. `PresenceList` owns lineup arrivals, removals and placement in the `list` category; each filled lineup slot is an interactive button that removes that pony directly. Cells stay fixed while a departing pony fades beneath its replacement; restored selections reuse their existing entry.
+`usePonyControls` hit-tests untransformed sprite bounds for fine pointers. Where sprites overlap, the lowest feet take precedence, matching the engine’s stacking order. A pointer press anchors the engine’s relative movement. Travel beyond 8 px starts a drag; release after a drag or cancellation must not request speech. Coarse pointers leave the page interactive. Keyboard focus pauses the engine; the arrow keys move the focused pony, Enter or Space requests speech, and Escape releases focus.
+
+Keep one bubble per speaker. Announce requested speech in the host, not spontaneous lines. Bubbles follow their sprite after rect reads, stay 8 px inside the stage, reflow on stage changes and retain their side while it fits.
+
+The `theme` message supplies the container, ink, corner, silhouette and bubble shadows, explicit font longhands (`fontStyle`, `fontWeight`, `fontSize`, `lineHeight`, `fontFamily`) and the resolved fast `ambient` spatial and effects springs. Application CSS does not reach the frame. Do not use the computed `font` shorthand: Firefox returns an empty string on hidden probes.
+
+### Settings
+
+`暂时隐藏桌面小马` pauses the frame in place without changing the selection. Release this temporary hold on `显示桌面小马`, leaving the `个性化` tab, account change or section teardown. Other holds remain independent. After applying queued edits, report sprite bounds once even for stationary ponies so restored controls can take input immediately.
+
+Debounce a sequence of edits and keep the draft until the resource publishes the saved selection. Keep save feedback separate from the current ambient-motion or lineup hint. Each filled slot removes its pony directly. `只看已选` follows lineup order, including during search. `PresenceList` owns placement, removal and focus transfer for both grids; changing the filter or page replaces the results without animating a batch removal.
 
 ## Verification
 
 Run `bun run check`. Focused coverage includes `tests/unit/mascotFooterFloor.test.mjs`, `tests/unit/mascotPreferences.test.mjs`, `tests/unit/mascotShape.test.mjs`, `tests/unit/poniesStage.test.mjs` and `tests/unit/ponyChooser.test.mjs`.
 
-Verify the changed interaction in all relevant motion tiers, with mouse and touch input. Use the [motion system](motion-system.md) for spring roles and watchdogs.
+After `bun run build`, run `node tests/browser/run.mjs --script=tests/browser/desktopPonies.py` to check mouse, keyboard, touch and motion tiers with local fixtures. Use the [motion system](motion-system.md) for spring roles and watchdogs.

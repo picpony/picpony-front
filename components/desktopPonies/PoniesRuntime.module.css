@@ -58,7 +58,6 @@
   border: 0;
   background: none;
   pointer-events: none;
-  touch-action: none;
   cursor: grab;
   visibility: hidden;
 }
@@ -67,8 +66,10 @@
   visibility: visible;
 }
 
-.target[data-active] {
-  pointer-events: auto;
+@media (pointer: fine) {
+  .target[data-active] {
+    pointer-events: auto;
+  }
 }
 
 .target:active {

@@ -214,7 +214,7 @@ function SettingsScreen({ initialSemantic }: { initialSemantic: SemanticSearchCo
           </TabPane>
         )}
         <TabPane value="personalise">
-          <PersonalisePane signedIn={signedIn} />
+          <PersonalisePane signedIn={signedIn} active={shown === 'personalise'} />
         </TabPane>
       </TabPanes>
     </div>

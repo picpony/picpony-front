@@ -118,26 +118,36 @@ const PONIES_FRAME_HTML = `<!doctype html>
         -webkit-user-select: none;
         user-select: none;
       }
-      /* Pixel art stays crisp on a dense screen, and stands on the page in a soft shadow like the
-         mascot. A pony walks in rather than blinking into place (the engine spawns at a random spot). */
+      /* The host passes resolved ambient springs and silhouette shadows into the sandbox. */
       #browser-ponies > img {
         image-rendering: pixelated;
-        filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.18));
-        animation: pony-in calc(200ms * var(--motion, 1)) cubic-bezier(0.05, 0.7, 0.1, 1) backwards;
+        transform-origin: 50% 100%;
+        filter: drop-shadow(var(--shadow));
+        transition: transform var(--spatial), filter var(--effects);
+      }
+      #browser-ponies > img[data-enter] {
+        animation: pony-in var(--spatial) backwards, pony-fade var(--effects) backwards;
+      }
+      #browser-ponies > img[data-pose='hover'] {
+        transform: translateY(-2px);
+        filter: drop-shadow(var(--lifted-shadow));
+      }
+      #browser-ponies > img[data-pose='pressed'] {
+        transform: scale(1.05, 0.93);
+      }
+      #browser-ponies > img[data-pose='dragging'] {
+        transform: translateY(-6px);
+        filter: drop-shadow(var(--lifted-shadow));
+      }
+      @keyframes pony-fade {
+        from { opacity: 0; }
       }
       @keyframes pony-in {
-        from {
-          opacity: 0;
-          transform: translateY(6px);
-        }
+        from { translate: 0 6px; }
       }
-      /* A speech bubble stands over its pony (\`ponies-frame.js\` places it, below only where the top
-         is in the way) with a tail on the sprite: a square of the bubble's own material turned 45°,
-         as the mascot's is. It rises out of that tail on the app's clock (--motion is the speed
-         scale). This sandboxed document is outside the design tokens' reach, like offline.html, so
-         the curve is emphasized-decelerate's values spelled out. */
+      /* Scale about the tail, independently of the engine’s positioning and removal clock. */
       [data-pony-speech] {
-        animation: pony-say calc(180ms * var(--motion, 1)) cubic-bezier(0.05, 0.7, 0.1, 1) backwards;
+        animation: pony-say var(--spatial) backwards, pony-fade var(--effects) backwards;
       }
       [data-pony-speech]::after {
         content: '';
@@ -166,9 +176,11 @@ const PONIES_FRAME_HTML = `<!doctype html>
       }
       @keyframes pony-say {
         from {
-          opacity: 0;
           transform: translateY(var(--rise, 4px)) scale(0.94);
         }
+      }
+      @media (forced-colors: active) {
+        [data-pony-speech] { outline: 1px solid CanvasText; }
       }
     </style>
     <script defer src="/companions/browserponies.js"></script>

@@ -27,6 +27,15 @@ test('search finds original names and English paths; selected filter never chang
     filterPonies(catalog, '', true, ['小蝶']).map((p) => p.name),
     ['小蝶'],
   );
+  const lineup = ['小蝶', '云宝黛西（幼驹）', '云宝黛西'];
+  assert.deepEqual(
+    filterPonies(catalog, '', true, lineup).map((p) => p.name),
+    lineup,
+  );
+  assert.deepEqual(
+    filterPonies(catalog, '云宝', true, lineup).map((p) => p.name),
+    lineup.slice(1),
+  );
   assert.equal(catalog[0].name, '云宝黛西（幼驹）');
   assert.equal(samePonySelection(['小蝶', '云宝黛西'], ['云宝黛西', '小蝶']), true);
 });
