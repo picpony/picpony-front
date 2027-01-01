@@ -13,8 +13,7 @@ import {
   type SchemeSetting,
   type SkyPhaseId,
 } from '@/lib/appearance';
-import { getAppScroller } from '@/lib/appScroller';
-import { applyInstantTabScroll, rememberTabScroll } from '@/lib/tabScroll';
+import { applyInstantTabScroll, rememberActiveTabScroll } from '@/lib/tabScroll';
 import type { DrawerSwipeOptions } from '@/lib/motion/drawer';
 
 /**
@@ -187,9 +186,7 @@ export function startTabTransition(from: string, to: string, direction: 1 | -1):
   void loadTabs();
   if (from === to) return;
   const panel = document.querySelector<HTMLElement>('[data-tab-panel]');
-  if (!panel) return;
-  const scroller = getAppScroller();
-  if (scroller) rememberTabScroll(panel, from, scroller.scrollTop);
+  if (panel) rememberActiveTabScroll(panel, from);
 }
 
 /** The press on a tab primes its switch, for its release to start (`primeTabTransition` in

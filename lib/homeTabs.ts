@@ -100,6 +100,12 @@ let wanted: HomeTab | null = null;
 let waiting = false;
 let traversing = false;
 
+/** Event-time target, before the URL and React have necessarily caught up. Only
+ * the return to the gallery uses traversal, and a newer request supersedes it. */
+export function homeTabTarget(): HomeTab {
+  return wanted ?? (traversing ? 'gallery' : homeTabOf(window.location.search));
+}
+
 function applyWanted(): void {
   waiting = false;
   const to = wanted;

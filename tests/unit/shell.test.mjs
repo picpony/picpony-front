@@ -417,9 +417,30 @@ test('a burst of taps settles on the last one', async () => {
   const browser = fakeBrowser(['/'], 0);
   const tabs = loadHomeTabs(browser);
   tabs.writeHomeTab('forum');
+  assert.equal(tabs.homeTabTarget(), 'forum');
   tabs.writeHomeTab('gallery');
+  assert.equal(tabs.homeTabTarget(), 'gallery');
   await settle();
   assert.deepEqual(browser.calls, [], 'the last request is the tab already shown');
+});
+
+test('a newer home tap wins while the gallery traversal is still pending', async () => {
+  const browser = fakeBrowser(['/', '/?tab=forum'], 1);
+  const tabs = loadHomeTabs(browser);
+  const history = browser.window.history;
+  const land = history.back.bind(history);
+  history.back = () => {};
+  tabs.writeHomeTab('gallery');
+  await settle();
+  assert.equal(browser.url(), '/?tab=forum');
+  assert.equal(tabs.homeTabTarget(), 'gallery');
+  tabs.writeHomeTab('forum');
+  land();
+  assert.equal(browser.url(), '/');
+  assert.equal(tabs.homeTabTarget(), 'forum');
+  await settle();
+  assert.equal(browser.url(), '/?tab=forum');
+  assert.equal(tabs.homeTabTarget(), 'forum');
 });
 
 test('the write waits for the first frame of the tap, not for its own task', async () => {

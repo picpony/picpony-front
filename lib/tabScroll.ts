@@ -47,6 +47,15 @@ export function rememberTabScroll(panel: HTMLElement, tab: string, offset: numbe
   group.set(tab, offset);
 }
 
+/** With no playback, the pill can change twice before the panes switch. Only the
+ * active pane owns the offset, never an optimistic selection. */
+export function rememberActiveTabScroll(panel: HTMLElement, from: string) {
+  const active = panel.querySelector<HTMLElement>(':scope > [data-tab-pane-active]');
+  if (!active || active.dataset.tabPane !== from || active.hasAttribute('data-tab-pane-done')) return;
+  const scroller = getAppScroller();
+  if (scroller) rememberTabScroll(panel, from, scroller.scrollTop);
+}
+
 export function recallTabScroll(panel: HTMLElement, tab: string) {
   return tabScrollMemory.get(groupKey(panel))?.get(tab);
 }

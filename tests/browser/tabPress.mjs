@@ -34,7 +34,8 @@ const STATE = `(() => {
     const shown = panes.filter((p) => !concealed(p)).map((p) => p.dataset.tabPane);
     const flagged = panes.filter((p) => ['leaving', 'entering', 'done'].some((f) => p.hasAttribute('data-tab-pane-' + f))).map((p) => p.dataset.tabPane);
     const moved = panes.filter((p) => getComputedStyle(p).transform !== 'none' || p.style.clipPath).map((p) => p.dataset.tabPane);
-    const edged = !!(panel.style.maskImage || panel.style.marginLeft || panel.style.paddingLeft);
+    const edged = !!(panel.style.maskImage || panel.style.marginLeft || panel.style.paddingLeft ||
+      panel.style.marginTop || panel.style.paddingTop);
     const capped = Boolean(panel.style.maxHeight || panel.parentElement.style.maxHeight || panel.hasAttribute('data-tab-sizing'));
     const ids = new Set(panes.map((p) => p.id));
     const selected = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].find((t) => ids.has(t.getAttribute('aria-controls')));
@@ -44,6 +45,7 @@ const STATE = `(() => {
     panels,
     animations: document.getAnimations().filter((a) => a.id === 'tab-strip' || a.id === 'tab-lean').length,
     axis: document.querySelector('.app-scroller')?.getAttribute('data-axis-running') ?? null,
+    scroll: document.querySelector('.app-scroller')?.scrollTop,
     url: location.pathname + location.search,
   };
 })()`;
@@ -173,6 +175,11 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
           if (expect.selected && !state.panels.some((p) => p.selected === expect.selected))
             problems.push(`${expect.selected} is not selected`);
           if (expect.url && state.url !== expect.url) problems.push(`address ${state.url}, expected ${expect.url}`);
+          if (
+            expect.scroll !== undefined &&
+            (!Number.isFinite(state.scroll) || Math.abs(state.scroll - expect.scroll) > 1)
+          )
+            problems.push(`scroll offset ${state.scroll}, expected ${expect.scroll}`);
         }
         console.log(
           `${problems.length ? 'FAIL' : ' ok '}  ${label}${problems.length ? ` — ${problems.join('; ')}` : ''}`,
@@ -247,8 +254,24 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
         await mouseAt(box, options);
       }
 
+      // On a throttled phone the URL can update well before the pane commit. Wait for
+      // observable readiness, never repeat the input or accept a permanently held pane.
+      const waitForPane = (condition, timeout = 5000) =>
+        evaluate(`new Promise((resolve, reject) => {
+          const until = performance.now() + ${timeout};
+          const look = () => {
+            if (${condition}) return resolve(true);
+            if (performance.now() >= until) return reject(new Error('Pane did not settle: ' + JSON.stringify(${STATE})));
+            requestAnimationFrame(look);
+          };
+          look();
+        })`);
+
       const settle = async (ms = 1500) => {
         await sleep(ms);
+        await waitForPane(
+          `!document.querySelector('[data-axis-running], [data-tab-pane-entering], [data-tab-pane-leaving], [data-tab-pane-done]')`,
+        );
         return evaluate(STATE);
       };
 
@@ -392,6 +415,7 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
 
         await send('Page.navigate', { url: `${origin}/` });
         await sleep(9000);
+        await waitForPane(`document.querySelector('[data-tab-pane=forum]')`, 30000);
         check('home at rest', await evaluate(STATE), { selected: 'gallery' });
 
         await touch(PILL, '论坛');
@@ -423,45 +447,104 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
         );
         await sleep(400);
         const left = await scrollTop();
+        const checkTurns = tier === 'standard' && cpu === CPUS[0];
+        const homePose = () =>
+          evaluate(`(() => {
+            const scroller = document.querySelector('.app-scroller');
+            const forum = scroller.querySelector('[data-tab-pane=forum]');
+            const panel = forum.parentElement;
+            return {
+              top: forum.getBoundingClientRect().top,
+              galleryTop: scroller.querySelector('[data-tab-pane=gallery]').getBoundingClientRect().top,
+              max: scroller.scrollHeight - scroller.clientHeight,
+              scroll: scroller.scrollTop,
+              entering: forum.hasAttribute('data-tab-pane-entering'),
+              clipTop: panel.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+            };
+          })()`);
         await touch(PILL, '论坛');
+        const moving = tier !== 'off' && (await homePose());
         check('the pill to 论坛 from down the gallery', await settle(), {
           selected: 'forum',
           url: '/?tab=forum',
+          scroll: 0,
         });
-        const atForum = await scrollTop();
-        if (atForum > 4) {
-          console.log(`FAIL  the forum opened at ${atForum}, not its top`);
-          failures.push(`forum offset ${atForum}`);
+        const start = await homePose();
+        // The clip covers the top gutter without moving either pane or the end of the page.
+        if (
+          moving &&
+          (!moving.entering ||
+            moving.scroll > 1 ||
+            moving.clipTop > 1 ||
+            Math.abs(moving.galleryTop + left - start.top) > 1 ||
+            Math.abs(moving.top - start.top) > 1 ||
+            Math.abs(moving.max - start.max) > 1)
+        ) {
+          failures.push(`deep switch cropped or moved a pane: ${JSON.stringify({ left, moving, start })}`);
         }
-        if (tier === 'standard' && cpu === CPUS[0]) {
+        if (checkTurns) {
           // Reverse towards the shorter forum before the strip has removed the scroll compensation.
-          const forumPose = () =>
-            evaluate(`(() => {
-            const scroller = document.querySelector('.app-scroller');
-            const forum = scroller.querySelector('[data-tab-pane=forum]');
-            return { top: forum.getBoundingClientRect().top, max: scroller.scrollHeight - scroller.clientHeight,
-              returning: forum.hasAttribute('data-tab-pane-entering') };
-          })()`);
-          const start = await forumPose();
           await touch(PILL, '图库');
           await sleep(65);
           await touch(PILL, '论坛', { hold: 25 });
-          const reverse = await forumPose();
-          if (left <= start.max || !reverse.returning || Math.abs(start.top - reverse.top) > 1) {
+          const reverse = await homePose();
+          if (left <= start.max || !reverse.entering || Math.abs(start.top - reverse.top) > 1) {
             failures.push(`deep reversal moved the forum: ${JSON.stringify({ left, start, reverse })}`);
           }
           check('reversed a deep restore before landing', await settle(), { selected: 'forum', url: '/?tab=forum' });
         }
-        await touch(PILL, '图库');
+
+        // A nonzero forum offset distinguishes a correct restore from a forced reset to the top.
+        const forumOffset = 240;
+        await evaluate(`document.querySelector('.app-scroller').scrollTop = ${forumOffset}`);
+        if (checkTurns) {
+          // Turn twice within one run, then let the gallery settle before revisiting the forum.
+          await touch(PILL, '图库');
+          await sleep(65);
+          await touch(PILL, '论坛', { hold: 25 });
+          await sleep(65);
+          const turn = await homePose();
+          if (!turn.entering || Math.abs(turn.scroll - left) > 1) {
+            failures.push(`missed the compensated return leg: ${JSON.stringify(turn)}`);
+          }
+        } else if (tier === 'reduced') {
+          // Suppress the synthetic click. The short fade finishes before the lift fallback selects.
+          await evaluate(`document.querySelector('${PILL}[data-tab=gallery]')
+            .addEventListener('click', e => e.stopPropagation(), { once: true })`);
+        }
+        await touch(PILL, '图库', { hold: 25 });
         check('the pill back to 图库, down the gallery', await settle(), {
           selected: 'gallery',
           url: '/',
+          scroll: left,
         });
-        const back = await scrollTop();
-        if (Math.abs(back - left) > 8) {
-          console.log(`FAIL  the gallery came back at ${back}, not ${left}`);
-          failures.push(`gallery offset ${back} against ${left}`);
+        if (checkTurns) {
+          // The next tap can beat React’s render of the previous selection.
+          await evaluate(`(() => {
+            document.querySelector('${PILL}[data-tab=forum]').click();
+            document.querySelector('${PILL}[data-tab=gallery]').click();
+          })()`);
+          check('the last tap wins before a render', await settle(), { selected: 'gallery', url: '/', scroll: left });
+        } else if (tier === 'off') {
+          // The pill updates between selections, but the forum never opens.
+          const skipped = await evaluate(`(async () => {
+            const forum = document.querySelector('${PILL}[data-tab=forum]');
+            forum.click();
+            await Promise.resolve();
+            const pending = forum.getAttribute('aria-selected') === 'true' &&
+              !!document.querySelector('[data-tab-pane=gallery][data-tab-pane-active]');
+            document.querySelector('${PILL}[data-tab=gallery]').click();
+            return pending;
+          })()`);
+          if (!skipped) failures.push('missed the optimistic forum selection');
+          check('the cancelled forum selection', await settle(), { selected: 'gallery', url: '/', scroll: left });
         }
+        await touch(PILL, '论坛');
+        check('the forum keeps its own offset after a pause in the gallery', await settle(), {
+          selected: 'forum',
+          url: '/?tab=forum',
+          scroll: forumOffset,
+        });
       }
 
       console.log('\n1920x1080 desktop, a mouse, standard');
@@ -576,6 +659,7 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
       );
       await send('Page.navigate', { url: `${origin}/` });
       await sleep(9000);
+      await waitForPane(`document.querySelector('[data-tab-pane=forum]')`);
       check('wide: home at rest', await evaluate(STATE), { selected: 'gallery' });
       await midRun(PILL, '论坛', 'wide: the pill to 论坛');
       check('wide: the pill to 论坛', await settle(), { selected: 'forum', url: '/?tab=forum' });
@@ -592,6 +676,9 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
       // Check every frame on both the cold and warm switch, not just the settled state.
       await send('Page.navigate', { url: `${origin}/messages` });
       await sleep(2500);
+      await waitForPane(
+        `document.querySelector('main.app-scroller [data-tab-pane=announcement][data-tab-pane-active]')`,
+      );
       const watchFooter = () =>
         evaluate(`(() => {
         const samples = window.__inboxEnd = [];
@@ -660,7 +747,7 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
       check('cancelled bounded press', await evaluate(STATE), { selected: 'announcement' });
 
       if (failures.length) {
-        console.error(`\n${failures.length} failure(s)`);
+        console.error(`\n${failures.length} failure(s):\n${failures.join('\n')}`);
         process.exitCode = 1;
         return;
       }

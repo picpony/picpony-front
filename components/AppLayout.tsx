@@ -97,7 +97,14 @@ import { SPRING_MS } from '@/lib/spring';
 import { heroOwnsScreen } from '@/lib/appScroller';
 import { clearBottomChrome, setBottomChrome } from '@/lib/bottomChrome';
 import { clearAllTabScroll } from '@/lib/tabScroll';
-import { ensureHomeBackStack, homeTabOf, setHomeTabSwitcher, writeHomeTab, type HomeTab } from '@/lib/homeTabs';
+import {
+  ensureHomeBackStack,
+  homeTabOf,
+  homeTabTarget,
+  setHomeTabSwitcher,
+  writeHomeTab,
+  type HomeTab,
+} from '@/lib/homeTabs';
 import {
   clearUserInfo,
   mergeSessionUser,
@@ -257,15 +264,12 @@ function TabNavBar({
     return () => setTabIntent(null);
   }, [onHome, pendingTab]);
 
-  /* **The optimistic tab must not outlive the URL catching up, in either direction.** Left
-     stale it is worse than useless: tap 论坛 then press Back — the URL returns to `/` but the
-     intent keeps reporting forum, so the panes bail before clearing their flags, leaving the
-     gallery hidden, the forum on screen and tapping 论坛 a no-op. Keyed on `currentTab` alone,
-     so it fires whether the URL caught up with the tap or moved somewhere else.
-     `queueMicrotask` satisfies `react-hooks/set-state-in-effect`; on mount it writes null
-     over null, which React bails out of. */
+  // Clear the optimistic tab on a real navigation, not on a gallery history entry
+  // we are only passing through because the reader has already tapped back to the forum.
   useEffect(() => {
-    queueMicrotask(() => setPendingTab(null));
+    queueMicrotask(() => {
+      if (!onHome || currentTab === homeTabTarget()) setPendingTab(null);
+    });
   }, [currentTab, onHome]);
 
   /* A cold entry at `/?tab=forum` gets the gallery put beneath it (see `lib/homeTabs.ts`). */
@@ -273,20 +277,15 @@ function TabNavBar({
     if (onHome && currentTab === 'forum') ensureHomeBackStack();
   }, [onHome, currentTab]);
 
-  const switchTab = useCallback(
-    (tab: HomeTab) => {
-      if (tab === activeTab) return;
-      setPendingTab(tab);
-      /* Both panes are already mounted, so the transition does not need the route — only the
-         attribute that gives the incoming pane a box, which it sets itself. Gallery sits left
-         of forum, so moving right sends the outgoing pane left. Each pane moves as one piece,
-         its 全部 / 本站讨论 row included, and leans on top of that because the route's panel says
-         so (`TabPanes lean`, read off the panel by both paths). */
-      startTabTransition(activeTab, tab, tab === 'forum' ? 1 : -1);
-      writeHomeTab(tab);
-    },
-    [activeTab],
-  );
+  const switchTab = useCallback((tab: HomeTab) => {
+    // Two taps can arrive before React renders the first selection.
+    const from = homeTabTarget();
+    if (tab === from) return;
+    setPendingTab(tab);
+    // Both panes are mounted. Start the strip before the URL catches up, with gallery on the left.
+    startTabTransition(from, tab, tab === 'forum' ? 1 : -1);
+    writeHomeTab(tab);
+  }, []);
 
   /* The drawer's 主页 / 论坛 rows are this control too while on the home route. */
   useEffect(() => {

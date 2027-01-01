@@ -6,7 +6,13 @@ import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
 import { scrollAppToTop } from '@/lib/scrollTo';
 import { tabIntent } from '@/lib/tabIntent';
 import { isConcealedPane } from '@/lib/tabPaneVisibility';
-import { recallTabScroll, rememberTabScroll, tabMayRestore, tabShouldSmoothScrollTop } from '@/lib/tabScroll';
+import {
+  recallTabScroll,
+  rememberActiveTabScroll,
+  rememberTabScroll,
+  tabMayRestore,
+  tabShouldSmoothScrollTop,
+} from '@/lib/tabScroll';
 import { columnWindow } from '@/lib/tabStrip';
 import { runWhenIdle } from '@/lib/utils';
 import { AXIS_GAP, playSharedAxis, supportsEdgeMask } from './sharedAxis';
@@ -312,6 +318,7 @@ function prepareTabRun(
   const stripWindow = panel.closest<HTMLElement>('[data-tab-window]') ?? scroller;
   const view = scroller && !instant ? scroller.getBoundingClientRect() : null;
   const column = panel.getBoundingClientRect();
+  const panelTop = column.top + (scroller?.scrollTop ?? 0);
   /* On a wide screen, the column and a faded margin rather than the whole scroller
      (`columnWindow`) — where the scroller is the window and the strip slides (the reduced tier's
      short shift stays inside the column), and where the engine can mask the edges. */
@@ -383,7 +390,6 @@ function prepareTabRun(
       !loadingInView(entering, view.top, view.bottom, origin - next)
     ) {
       /* The panel's top on screen now, and once the arriving pane's offset is written. */
-      const panelTop = column.top + scroller.scrollTop;
       const out = leanPlan(leaving, view.top, view.bottom, 0, Math.max(view.top, panelTop - origin));
       const into = leanPlan(entering, view.top, view.bottom, origin - next, Math.max(view.top, panelTop - next));
       lean = { blocks: [...out.blocks, ...into.blocks], lift: [...out.lift, ...into.lift] };
@@ -398,14 +404,17 @@ function prepareTabRun(
       ? Math.max(0, Math.ceil(origin + scroller.clientHeight - (scroller.scrollHeight - panel.offsetHeight)))
       : 0;
 
+  // Restoring a shallower offset moves the panel’s clip down, but the departing
+  // pane still paints up to the scroller’s top. Include the page gutter in the clip.
+  const topBleed = view && offsetY < 0 ? Math.max(0, panelTop - view.top) : 0;
   // The wide strip’s horizontal mask also clips at its bottom. When the grid shrinks,
   // cover the visible window even from the shorter pane: a cold pane can fill after
   // the press and become the taller one on reversal. Keep offset restores clipped.
-  const maskBleed =
+  const bottomBleed =
     edge && view && sizeToDestination && offsetY === 0
       ? Math.min(view.height, Math.max(0, view.bottom - Math.min(outgoing.bottom, incoming.bottom)))
       : 0;
-  let restoreMaskBox: (() => void) | undefined;
+  let restoreClipBox: (() => void) | undefined;
 
   /* Measure both panes at their natural sizes above, but do not let a taller off-screen
      destination extend the scroll range while the finger is down. Cap the *group* when
@@ -443,7 +452,7 @@ function prepareTabRun(
     panel.removeEventListener('pointerup', onLift, true);
   };
   const land = (reversed: boolean) => {
-    restoreMaskBox?.();
+    restoreClipBox?.();
     const staying = reversed ? leaving : entering;
     const going = reversed ? entering : leaving;
     /* Played back to the start: the offset goes back to where the reader left it, in the
@@ -533,12 +542,16 @@ function prepareTabRun(
     },
     abandon: () => {
       handle.cancel();
-      restoreMaskBox?.();
+      restoreClipBox?.();
       release();
       if (activeTabRun === record) activeTabRun = null;
     },
     reverse: () => {
+      // A turn swaps the direction, not the scroller. Keep any scrolling in the
+      // original destination, but never overwrite the compensated pane’s saved origin.
+      const offset = mayRestore && (record.to === to || offsetY === 0) ? scroller?.scrollTop : undefined;
       if (!handle.reverse()) return false;
+      if (offset !== undefined) rememberTabScroll(panel, record.to, offset);
       [record.from, record.to] = [record.to, record.from];
       const ahead = record.to === to ? entering : leaving;
       const behind = ahead === entering ? leaving : entering;
@@ -556,12 +569,19 @@ function prepareTabRun(
   const go = () => {
     if (sizeToDestination) {
       panel.style.minHeight = minimum ? `${minimum}px` : '';
-      if (maskBleed) {
+      if (topBleed) {
+        const { paddingTop, marginTop } = panel.style;
+        panel.style.paddingTop = `${topBleed}px`;
+        panel.style.marginTop = `${-topBleed}px`;
+        restoreClipBox = () => {
+          Object.assign(panel.style, { paddingTop, marginTop });
+        };
+      } else if (bottomBleed) {
         const { paddingBottom, marginBottom, minHeight } = panel.style;
-        panel.style.paddingBottom = `${maskBleed}px`;
-        panel.style.marginBottom = `${-maskBleed}px`;
-        if (minimum) panel.style.minHeight = `${minimum + maskBleed}px`;
-        restoreMaskBox = () => {
+        panel.style.paddingBottom = `${bottomBleed}px`;
+        panel.style.marginBottom = `${-bottomBleed}px`;
+        if (minimum) panel.style.minHeight = `${minimum + bottomBleed}px`;
+        restoreClipBox = () => {
           Object.assign(panel.style, { paddingBottom, marginBottom, minHeight });
         };
       }
@@ -630,20 +650,15 @@ export function startTabTransition(from: string, to: string, direction: 1 | -1):
   if (from === to) return;
   const panel = document.querySelector<HTMLElement>('[data-tab-panel]');
   if (!panel) return;
-  /* The finger's lift already started this switch: the offset was recorded then, and the
-     scroller holds the arriving tab's now. */
-  if (activeTabRun?.panel === panel && activeTabRun.from === from && activeTabRun.to === to) {
-    lastTabTarget.set(panel, to);
-    return;
-  }
-  /* Recorded before the tier check, and keyed on the panel, so the two writers agree. */
-  const scroller = getAppScroller();
-  if (scroller) rememberTabScroll(panel, from, scroller.scrollTop);
-  /* Only `off` returns here: the switch then happens when the URL commits, through the
-   * driver, with no run. `reduced` runs the transition, which cross-fades the panes
-   * instead of sliding them — that branch is inside `playSharedAxis`. */
-  if (motionTier('tabs') === 'off') return;
-  runTabTransition(panel, from, to, direction);
+  // The strip can lead the click (touch release) or trail a URL written during
+  // a reversal. Like the driver, adopt the actual target instead of replaying it
+  // and saving its offset for a pane the reader never saw.
+  const target =
+    lastTabTarget.get(panel) ?? panel.querySelector<HTMLElement>(':scope > [data-tab-pane-active]')?.dataset.tabPane;
+  if (target === to) return;
+  if (motionTier('tabs') !== 'off' && runTabTransition(panel, from, to, direction)) return;
+  // A live run owns both offsets. Only snapshot here when the switch must wait for React.
+  if (activeTabRun?.panel !== panel) rememberActiveTabScroll(panel, from);
 }
 
 /* --- the press primes the switch --------------------------------------------------------- */
