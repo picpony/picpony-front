@@ -21,7 +21,7 @@ const virtual = {
   'next/link': `const React=require('react');module.exports=({children,scroll,prefetch,onNavigate,...props})=>React.createElement('a',{...props,'data-scroll':String(scroll)},children);`,
   /* ColorSwatch's dialog (components/Input.tsx) loads on demand and carries the HCT tools; no fixture here opens it. */
   './ColorPicker': `module.exports=()=>null;`,
-  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:1,default:1,slow:1};exports.motionTier=()=>window.tier??'off';exports.motionScale=()=>exports.motionTier()==='off'?0:1;exports.scaledMs=x=>x;`,
+  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:1,default:1,slow:1};exports.motionTier=()=>window.tier??'off';exports.motionScale=()=>exports.motionTier()==='off'?0:1;exports.scaledMs=x=>x;exports.glyphMotion=()=>false;`,
   '@/lib/motionLazy': `exports.TabPanesMotion=()=>null;`,
   '@/lib/hooks': `exports.useMediaQuery=()=>false;`,
   '@/lib/historyLayers': `const React=require('react');exports.useHistoryLayer=()=>React.useRef(null);`,
@@ -124,7 +124,7 @@ function Fixture(){
     <div id="checkbox"><Checkbox checked={checked} onChange={setChecked} label="勾选"/></div>
     <div id="pager-a"><Pagination currentPage={1} hasMore={false} onPageChange={()=>{}} scrollToTop={false}/></div>
     <div id="pager-b"><Pagination currentPage={3} hasMore onPageChange={()=>{}} scrollToTop={false}/></div>
-    <div id="pager-jump"><Pagination currentPage={page} totalPages={999} onPageChange={setPage} guardPageChange={go=>{window.log.push('guard');go()}} scrollToTop={false}/></div>
+    <div id="pager-jump"><Pagination currentPage={page} totalPages={999} onPageChange={setPage} guardPageChange={go=>{window.log.push('guard');if(!window.blockTurn)go()}} scrollToTop={false}/></div>
     <div id="more"><LoadMoreButton onClick={()=>window.log.push('more')} isLoading={busy}/></div>
     <ToggleSwitch checked={on} onChange={setOn} label="开关" description="说明文字" layout="row"/>
     <div id="fill"><EmptyState fill title="页面不存在"/></div>

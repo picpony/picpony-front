@@ -135,14 +135,21 @@ export default function Pagination({
   className = '',
 }: PaginationProps) {
   const rootRef = useRef<HTMLElement>(null);
-  const [editing, setEditing] = useState(false);
+  const [editingPage, setEditingPage] = useState<number | null>(null);
   const pendingFocusPage = useRef<number | undefined>(undefined);
   const canJump = totalPages !== undefined && Number.isSafeInteger(totalPages) && totalPages > 1;
+  // History and filter changes must not reopen the field or steal focus on the new page.
+  if (editingPage !== null && (!canJump || editingPage !== currentPage)) setEditingPage(null);
+  const closeJump = (page: number) => {
+    pendingFocusPage.current = page;
+    setEditingPage(null);
+  };
   useEffect(() => {
-    if (pendingFocusPage.current !== currentPage) return;
+    if (editingPage !== null || pendingFocusPage.current !== currentPage) return;
     pendingFocusPage.current = undefined;
+    if (document.activeElement !== document.body) return;
     rootRef.current?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus({ preventScroll: true });
-  }, [currentPage]);
+  }, [currentPage, editingPage]);
   /** The four edge controls' glyphs: each control shoves its own glyph on the press that asked for
      its page. */
   const firstGlyph = useRef<StepGlyphHandle>(null);
@@ -197,6 +204,8 @@ export default function Pagination({
   };
 
   const turn = (page: number) => {
+    // Keep the draft and its focus target mounted until a discard guard actually proceeds.
+    if (editingPage !== null) closeJump(page);
     onPageChange(page);
     if (!scrollToTop) return;
     /* Which *container* to scroll, before deciding where in it. A pager inside a
@@ -303,7 +312,7 @@ export default function Pagination({
             <button
               key={page}
               type="button"
-              onClick={() => (active && canJump && !disabled ? setEditing(true) : go(page))}
+              onClick={() => (active && canJump && !disabled ? setEditingPage(page) : go(page))}
               value={page}
               {...pageIntent}
               aria-disabled={disabled || undefined}
@@ -418,22 +427,13 @@ export default function Pagination({
         className,
       )}
     >
-      {editing && canJump ? (
+      {editingPage !== null && canJump ? (
         <PageJump
-          key={currentPage}
           current={currentPage}
           last={totalPages}
-          close={(page) => {
-            setEditing(false);
-            if (page !== undefined && page !== currentPage) {
-              pendingFocusPage.current = page;
-              go(page);
-            } else
-              requestAnimationFrame(() =>
-                rootRef.current
-                  ?.querySelector<HTMLButtonElement>('[aria-current="page"]')
-                  ?.focus({ preventScroll: true }),
-              );
+          close={(page = currentPage) => {
+            if (page === currentPage) closeJump(currentPage);
+            else go(page);
           }}
         />
       ) : (

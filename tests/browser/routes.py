@@ -106,6 +106,24 @@ def paging_actions(context, base):
         expect(page).to_have_url(base + '/')
         expect(current).to_have_text('1')
 
+        # The fixture has 5,000 pictures. A jump to its full last page must also end the viewer sequence.
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        current.click()
+        field = pager.get_by_role('textbox')
+        field.fill('100')
+        field.press('Enter')
+        expect(page).to_have_url(base + '/?page=100')
+        expect(current).to_have_text('100')
+        expect(pager.get_by_role('button', name='下一页')).to_be_disabled()
+        home.locator('a[href="/pic/101049"]').click()
+        expect(page.get_by_role('button', name='下一张')).to_be_disabled()
+        page.keyboard.press('Escape')
+        expect(page).to_have_url(base + '/?page=100')
+        page.go_back()
+        expect(page).to_have_url(base + '/')
+        expect(current).to_have_text('1')
+        page.set_viewport_size({'width': 600, 'height': 900})
+
         search = base + '/search?q=pony&sort=score&dir=asc'
         page.goto(search, wait_until='networkidle')
         turn(3)

@@ -202,6 +202,21 @@ def run(origin, avatar_url):
             assert log().count('guard') == 2
             ok('page-jump-bounds-keyboard-and-guard')
 
+            # A rejected discard prompt must not leave a focus request for a later page turn.
+            page.evaluate('window.blockTurn = true')
+            current.click()
+            field.fill('2')
+            field.press('Enter')
+            expect(field).to_be_focused()
+            expect(field).to_have_value('2')
+            field.press('Escape')
+            page.evaluate('window.blockTurn = false')
+            following = pager.get_by_role('button', name='下一页', exact=True)
+            following.click()
+            expect(current).to_have_text('2')
+            expect(following).to_be_focused()
+            ok('page-jump-rejected-guard-keeps-focus')
+
             # 11. switch: the label names it, the supporting line describes it
             sw = page.get_by_role('switch', name='开关', exact=True)
             expect(sw).to_have_accessible_description('说明文字')
