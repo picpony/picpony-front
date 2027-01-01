@@ -154,18 +154,80 @@ def quick_entry(browser, base, proxy):
         page = context.new_page()
         page.add_init_script("""
           window.entryAnimations = [];
-          document.addEventListener('animationstart', event => {
-            if (event.target.matches('.app-splash, main [data-page-content]')) {
-              window.entryAnimations.push(event.animationName);
+          document.addEventListener('animationstart', ({target, animationName}) => {
+            if (target.matches('.app-splash')) {
+              const style = getComputedStyle(target);
+              const fade = ['app-splash-leave', 'app-splash-lift'].includes(animationName);
+              const visibleFade = fade && parseFloat(style.animationDuration) > 0 && style.pointerEvents === 'none';
+              window.entryAnimations.push(visibleFade ? 'fade' : 'invalid exit');
+            } else if (target.closest('.app-splash')) {
+              const wholeIcon = target.matches('svg.splash-art') && parseFloat(getComputedStyle(target).animationDuration) > 0;
+              window.entryAnimations.push(wholeIcon ? animationName : 'unexpected artwork track');
+            } else if (target.matches('main [data-page-content]')) {
+              window.entryAnimations.push(animationName);
             }
           });
         """)
-        page.goto(base + '/', wait_until='networkidle')
+        response = page.goto(base + '/', wait_until='networkidle')
         page.wait_for_function("""() => {
           const page = document.querySelector('main[data-overlayscrollbars-viewport] [data-page-content]');
           return page && !document.querySelector('.app-splash') && getComputedStyle(page).opacity === '1';
         }""")
-        return page.evaluate('window.entryAnimations')
+        return 'class="splash-art"' in response.text(), page.evaluate('window.entryAnimations')
+    finally:
+        context.close()
+
+
+def check_splash(browser, base, proxy, tier, check):
+    """The blocking splash plays once, and yields input only after the brush lands."""
+    context = new_context(browser, base, proxy, 'standard', 'default', width=390, entrance='blocking')
+    try:
+        page = context.new_page()
+        page.add_init_script("""
+          window.splashSteps = [];
+          document.addEventListener('animationstart', ({target}) => {
+            if (target.matches('.splash-aperture')) {
+              const blades = Array.from(target.children, blade => getComputedStyle(blade).fill);
+              window.splashSteps.push(new Set(blades).size);
+              window.splashArt = target.ownerSVGElement;
+            }
+            if (target.matches('.app-splash')) window.splashSteps.push(getComputedStyle(target).pointerEvents);
+          });
+          document.addEventListener('animationend', ({target, animationName}) => {
+            if (target.matches('.splash-brush') && animationName === 'splash-settle') window.splashSteps.push('brush');
+          });
+        """)
+        page.goto(base + '/', wait_until='networkidle')
+        page.locator('.app-splash').wait_for(state='detached')
+        steps = page.evaluate('window.splashSteps')
+        check(tier, 'blocking splash settles the six-colour aperture and brush before releasing input',
+              steps == [6, 'brush', 'none'], steps)
+
+        # Reuse the actual server artwork without relying on the active calendar window.
+        editions = page.evaluate("""() => {
+          const svg = window.splashArt;
+          if (!svg) return [];
+          document.body.append(svg);
+          const {dataset} = document.documentElement;
+          function visible(palette) {
+            dataset.palette = palette;
+            return Array.from(svg.querySelectorAll('[data-season]'))
+              .filter(el => getComputedStyle(el).display !== 'none').map(el => el.dataset.season);
+          }
+          const shown = ['default', 'christmas', 'newyear'].map(visible);
+          delete dataset.entrance;
+          for (const theme of ['default', 'christmas', 'newyear']) {
+            const expected = theme === 'default' ? [] : [theme];
+            const scenes = visible(theme);
+            const tracks = svg.getAnimations({subtree: true});
+            const wholeIcon = tracks.length === 1 && tracks[0].effect.target === svg && tracks[0].animationName === 'fadeIn';
+            if (scenes.join() !== expected.join() || !wholeIcon) return [];
+          }
+          dataset.festive = 'off';
+          return [...shown, visible('christmas'), visible('newyear')];
+        }""")
+        check(tier, 'quick entry keeps the same enabled holiday artwork without animating its parts',
+              editions == [[], ['christmas'], ['newyear'], [], []], editions)
     finally:
         context.close()
 
@@ -450,11 +512,10 @@ def main():
     def run_tier(browser, motion, speed, scale):
         tier = f'{motion}/{speed}'
         if tier == 'standard/default':
-            entries = quick_entry(browser, base, proxy)
-            # Slow hydration can leave the splash to its CSS deadline instead of the JS exit.
-            lifted = 'app-splash-leave' in entries or 'app-splash-lift' in entries
-            check(tier, 'quick entry reveals the page only once through scrollbar setup',
-                  lifted and entries.count('pageIn') == 1, entries)
+            check_splash(browser, base, proxy, tier, check)
+            icon, entries = quick_entry(browser, base, proxy)
+            check(tier, 'quick entry fades the icon in once and the cover out once when the page is presented',
+                  icon and sorted(entries) == ['fade', 'fadeIn', 'pageIn'], entries)
 
         fe, fs, de, ds, se, ss, ly = (round(v * scale) for v in base_roles)
         context = new_context(browser, base, proxy, motion, speed)

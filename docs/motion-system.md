@@ -111,11 +111,13 @@ Do not add a second global duration multiplier for entrance: some keyframes serv
 
 | Mode | Completion |
 | --- | --- |
-| `non-blocking`, default | Document load and a presented frame; can end mid-signature |
-| `blocking` | Signature completes and holds for its defined pause |
+| `non-blocking`, default | Fade in the whole icon, including active seasonal ornaments, on `fastEffects`; fade out the cover without a hold as soon as the hydrated page is presented |
+| `blocking` | Wait for the remaining artwork animations and a short hold; do not replay a settled mark |
 | `off` | No entrance or splash |
 
-The server includes the splash only when preferences permit; pre-paint attributes must agree before it shows. Reduced/off tiers do not run Lottie or hold the page behind an empty splash. `SplashScreen` does not prefetch Lottie at module evaluation: `blocking` loads `lottie_light` and `logoNonParallel.json` immediately on layout takeover, whereas `non-blocking` delays loading briefly so fast loads dismiss on the static `.logo-mask` with zero Lottie traffic. `Logo`'s hover trace (`logoTrace.json`) loads strictly on pointer hover or keyboard focus intent, never during idle.
+The server includes the splash only when preferences permit; pre-paint attributes must agree before it shows. Reduced and off entrance tiers skip the entire splash. Both modes share the [inline SVG](../components/SplashArtwork.tsx) and the same [seasonal illustrations](design/colour.md#seasonal-editions). Only `blocking` animates individual parts: six blades close clockwise, the brush pivots into the aperture and a glint follows the handle. Keep the moving parts composited through the hold to avoid resampling edges at rest. Use finite `entrance` tracks with backwards fill so `SplashScreen` can wait for active animations without replaying finished ones.
+
+The splash loads no Lottie assets. `Logo`'s full wordmark trace (`logoTrace.json`) loads only on pointer hover or keyboard focus, never during idle.
 
 Keep the CSS deadline, `INTRO_LATEST_START_MS`, late-takeover handling and `noscript` escape. While covered, the splash blocks pointer input; it stops blocking as soon as it leaves and remains decorative to assistive technology.
 
