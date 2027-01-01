@@ -1,4 +1,7 @@
+'use client';
+
 import type { HTMLAttributes, ReactNode } from 'react';
+import { trackCollapse } from '@/lib/heightMotion';
 import { cn } from '@/lib/utils';
 
 interface CollapseProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'> {
@@ -35,6 +38,7 @@ export default function Collapse({
   children,
   className = '',
   inert = false,
+  onTransitionRun,
   'aria-hidden': ariaHidden,
   ...rest
 }: CollapseProps) {
@@ -45,6 +49,11 @@ export default function Collapse({
       aria-hidden={open ? ariaHidden : true}
       data-open={open}
       className={cn('m3-collapse grid grid-cols-1', className)}
+      onTransitionRun={(event) => {
+        // React only copies propertyName onto the synthetic transitionend event.
+        trackCollapse(event.currentTarget, event.nativeEvent);
+        onTransitionRun?.(event);
+      }}
     >
       <div className="min-h-0 min-w-0 overflow-clip">{children}</div>
     </div>

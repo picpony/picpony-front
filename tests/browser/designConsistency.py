@@ -759,6 +759,44 @@ def verify_settings(browser, base, upstream, width, motion):
         expect(control("button", "选择默认收藏夹")).to_be_visible()
         expect(control("switch", "有人回复我")).to_be_disabled()
         expect(control("switch", "并行加载")).to_be_enabled()
+        # At the page end, reversing the panel must not leave the footer chasing each resize.
+        if motion != "off":
+            samples = control("button", "图片与视频画质").evaluate("""async button => {
+                const panel = document.getElementById(button.getAttribute("aria-controls"));
+                const main = button.closest("main"), footer = main.querySelector(".page-end");
+                const frame = () => new Promise(requestAnimationFrame);
+                const rows = panel.firstElementChild;
+                const sample = () => ({
+                    height: panel.offsetHeight, rowsClipped: rows.clientHeight < rows.scrollHeight,
+                    held: main.hasAttribute("data-follow-height-running"),
+                    chasing: footer.getAnimations().some(a => a.id === "page-end"),
+                });
+                main.scrollTop = main.scrollHeight;
+                await frame();
+                const poses = [];
+                for (let i = 0; i < 2; i++) {
+                    button.click();
+                    await frame();
+                    await frame();
+                    const run = panel.getAnimations().find(a => a.transitionProperty === "grid-template-rows");
+                    run.pause();
+                    run.currentTime = run.effect.getComputedTiming().endTime * 0.15;
+                    await frame();
+                    poses.push(sample());
+                }
+                const runs = panel.getAnimations();
+                for (const run of runs) run.finish();
+                await Promise.allSettled(runs.map(run => run.finished));
+                await frame();
+                await frame();
+                return [...poses, sample()];
+            }""")
+            opening, closing, settled = samples
+            # The padded rows keep their natural height; only the outer edge clips them.
+            assert opening["height"] > closing["height"] > 0 and settled["height"] == 0, samples
+            assert opening["held"] and closing["held"] and not settled["held"], samples
+            assert not any(s["rowsClipped"] or s["chasing"] for s in samples), samples
+
         quality = expand("图片与视频画质", control("combobox", "瀑布流图片大小"))
         expect(quality).to_have_css("border-bottom-left-radius", "0px")
         control("combobox", "详情页图片大小").click()

@@ -5,7 +5,6 @@ import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import Collapse from '@/components/Collapse';
 import FollowHeight from '@/components/FollowHeight';
-import { MdExpandMore } from '@/components/icons/common';
 import ProgressBar from '@/components/ProgressBar';
 import Spinner from '@/components/Spinner';
 import SwapContent from '@/components/SwapContent';
@@ -20,6 +19,7 @@ import {
   type MediaSpeedProgress,
   type MediaSpeedResult,
 } from '@/lib/mediaSpeed';
+import { SettingsChevron } from './SettingsGroup';
 import { SettingsRow } from './SettingsRow';
 
 const LABELS = { direct: 'Derpibooru 直连', ...MEDIA_METHOD_LABELS };
@@ -78,9 +78,7 @@ function Results({ result }: { result: MediaSpeedResult }) {
             aria-expanded={open}
             aria-controls={detailsId}
             onClick={() => setOpen((value) => !value)}
-            trailingIcon={
-              <MdExpandMore className={`transition-[rotate] spring-fast-spatial ${open ? 'rotate-180' : 'rotate-0'}`} />
-            }
+            trailingIcon={<SettingsChevron open={open} />}
           >
             连接详情
           </Button>
