@@ -129,7 +129,7 @@ interface Run {
   phase: 'open' | 'close';
   own: Animation[];
   moved: Array<[HTMLElement, Animation]>;
-  /** The row's bottom corners (`cornerTrack`), when the panel took the run's last place from it. */
+  /** The row's bottom corners flatten against the editor and return as it closes. */
   corner: Animation | null;
   landing: ReturnType<typeof setTimeout> | null;
 }
@@ -164,15 +164,8 @@ function adopt(panel: HTMLElement): Run | undefined {
   return run;
 }
 
-/**
- * The row above the panel and its two bottom radii, when the panel took the run's last place from
- * it — `null` otherwise (a panel under a middle row changes no corner).
- *
- * A grouped run rounds its last row's bottom corners (`:nth-last-child(1 of .m3-row)`), so the commit
- * that inserts a panel under the last row squared that row's corners at once, 16dp to the 4dp seam,
- * over a panel that had not yet begun to grow — and the commit that removed it rounded them again in
- * one frame. `end` is read off the panel (the run's last now), `seam` off the row at rest.
- */
+/** The panel takes the row's former bottom corners (4dp between records, 16dp at the end).
+ * Read both sides after insertion so the row can flatten on the same spring as the reveal. */
 function cornerRow(panel: HTMLElement): { row: HTMLElement; end: string; seam: string } | null {
   const row = panel.previousElementSibling;
   if (!(row instanceof HTMLElement) || !row.classList.contains('m3-row')) return null;
@@ -279,10 +272,8 @@ export default function InlineEditorPanel({
         if (!panel.isConnected || runs.get(panel) !== run) return;
         markLayoutOwned(panel.parentElement);
         for (const [el, animation] of run.moved) dropMove(el, animation);
-        /* The moves land and the panel goes in one task: the layout shift replaces each translate
-           exactly, so nothing moves in the frame between. The row's corners are held at the run's
-           end until the removal gives it them, then let go — a fill left in place would round a row
-           that later stops being last. */
+        /* Remove the panel in the same task as the moves land. Hold the row's closing radius
+           until the grouped-list rules take over, then release it so later edits can change it. */
         flushSync(() => onExitCompleteRef.current());
         run.corner?.cancel();
         /* The save/cancel button can be a viewport below the edited row. Only reveal the
@@ -313,7 +304,7 @@ export default function InlineEditorPanel({
          editor full of `Input`s and `Button`s would still be focusable. Every other overlay in the
          app already covers this window. */
       inert={isClosing}
-      /* The clip: the run's corners and seam, and nothing it paints or hit-tests itself — opening,
+      /* The clip: the record's lower corners, and nothing it paints or hit-tests itself — opening,
          its box stands over the rows above, which must stay pressable. In forced colours the run's
          edge is the surface's, which stands still; on the clip it would sweep over those rows. The
          `!` is needed to beat `.m3-row`'s own forced-colours outline, which is unlayered. */
@@ -322,18 +313,12 @@ export default function InlineEditorPanel({
     >
       <div
         ref={surfaceRef}
-        className={`pointer-events-auto rounded-[inherit] py-4 forced-boundary ${surface === 'dialog' ? 'bg-surface-container px-4' : 'border-l-4 border-primary bg-surface-container-low pl-3 pr-4'}`}
+        className={`pointer-events-auto rounded-[inherit] p-4 forced-boundary ${surface === 'dialog' ? 'bg-surface-container' : 'bg-surface-container-high'}`}
       >
         {children}
       </div>
     </section>
   );
-}
-
-/** The panel's laid-out height, and the distance everything after it moves (height and seam). */
-function footprint(panel: HTMLElement) {
-  const height = panel.offsetHeight;
-  return { height, distance: height + (parseFloat(getComputedStyle(panel).marginTop) || 0) };
 }
 
 /**
@@ -350,13 +335,11 @@ function footprint(panel: HTMLElement) {
 function layoutWithout(panel: HTMLElement, targets: HTMLElement[]): { tops: number[]; shift: number } {
   const scroller = scrollerOf(panel);
   const scrollTop = scroller?.scrollTop ?? 0;
-  const { height, marginTop } = panel.style;
+  const { height } = panel.style;
   panel.style.height = '0px';
-  panel.style.marginTop = '0px';
   const tops = targets.map((el) => el.getBoundingClientRect().top);
   const shift = scroller ? scrollTop - scroller.scrollTop : 0;
   panel.style.height = height;
-  panel.style.marginTop = marginTop;
   if (scroller && scroller.scrollTop !== scrollTop) scroller.scrollTop = scrollTop;
   return { tops, shift };
 }
@@ -378,7 +361,7 @@ function open(panel: HTMLElement, surface: HTMLElement, tier: MotionTier, captur
     if (corners) run.corner = cornerTrack(corners.row, corners.end, corners.seam, fade);
     return run;
   }
-  const { height, distance } = footprint(panel);
+  const height = panel.offsetHeight;
   const spatial = springTiming('layout', 'list');
   const effects = springTiming('defaultEffects', 'list');
   const lag = scaledMs(CONTENT_LAG_MS, 'list');
@@ -386,7 +369,7 @@ function open(panel: HTMLElement, surface: HTMLElement, tier: MotionTier, captur
   /* Reads first. Each follower starts where it was drawn on the press — or, for an open nothing
      pressed, where it is drawn with the panel taking no room — measured against where the layout
      has it now (its box less any move it is still drawn at, which the new move replaces). */
-  const targets = followersOf(panel, { top: -distance, bottom: window.innerHeight + distance });
+  const targets = followersOf(panel, { top: -height, bottom: window.innerHeight + height });
   const before = targets.some((el) => !capture?.tops.has(el)) ? layoutWithout(panel, targets).tops : null;
   const offsets = targets.map((el, index) => {
     const drawn = el.getBoundingClientRect().top;
@@ -447,13 +430,13 @@ function turn(
 ): Run {
   const run: Run = { phase, own: [], moved: [], corner: null, landing: null };
   const closing = phase === 'close';
-  const { height, distance } = footprint(panel);
+  const height = panel.offsetHeight;
   const content = Array.from(surface.children);
   const view = window.innerHeight;
   const moved = [
     ...new Set([
       ...(previous?.moved ?? []).map(([el]) => el),
-      ...followersOf(panel, { top: -distance, bottom: view + distance }),
+      ...followersOf(panel, { top: -height, bottom: view + height }),
     ]),
   ].filter((el) => el.isConnected);
   /* Reads, then the previous run goes: its tracks are cancelled only once their pose is known. A

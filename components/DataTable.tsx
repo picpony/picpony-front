@@ -661,10 +661,12 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
     const renderRow = (entry: Entry<T>) => {
       const row = entry.row as T;
       const i = entry.index;
+      const expanded = entry.leaving ? entry.expanded : this.state.expanded.get(entry.key);
       return (
         <Fragment key={entry.key}>
           <div
             data-presence-key={entry.key}
+            data-table-expanded={expanded != null ? '' : undefined}
             className={cn(
               'm3-row p-4 @2xl/table:py-3',
               rowLayout,
@@ -740,7 +742,7 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
               </div>
             )}
           </div>
-          {entry.leaving ? entry.expanded : this.state.expanded.get(entry.key)}
+          {expanded}
         </Fragment>
       );
     };

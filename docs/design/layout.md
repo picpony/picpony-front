@@ -46,6 +46,8 @@ At 56.5 rem of available column width, `/admin` uses a 13 rem sticky navigation 
 
 Keep the section title and refresh control together. Additional actions wrap as a single toolbar below 42 rem of workspace width. Separate filters and results by 16 dp and independent sections by 24 dp. `AdminForm panel` gives standalone settings and creation forms a low tonal surface; leave it off inside dialogs and row editors. Row editors use the table width with the same field grid; group short numeric fields with `FormGrid from="xs"`.
 
+A record and its [inline editor](../transitions.md#admin-panes-and-inline-editors) form one [grouped row](surfaces.md#shape). Join them flush with square corners and no accent stripe. The editor keeps the row’s 16 dp inset and takes its bottom corners. Use `surface-container-high` below a `surface-container` row and the [dialog surface](colour.md#surface-and-media-roles) inside modals.
+
 ## Rows and responsive regions
 
 - A row reads label first, control last. Use `ToggleSwitch layout="row"` or `SettingsRow`.
