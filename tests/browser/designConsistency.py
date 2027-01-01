@@ -866,6 +866,67 @@ def verify_app_bar_wait(browser, base, upstream):
     print("PASS: foreground header wait, motion tiers and settled dismissal", flush=True)
 
 
+def verify_mascot_dock(browser, base, upstream):
+    """The transparent peek only shares the home row while the full target fits."""
+    context = create_context(browser, base, route_handler=FixtureProxy(base, upstream), width=390, height=844,
+                             motion="standard", entrance_motion="off", storage={"picpony_mascot_collapsed": "true"})
+    try:
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        mascot = dict(id=1, name="fixture", image_url="/api/v1/mascots/images/test.png", tips="")
+        page.route("**/api/v1/mascots", lambda route: route.fulfill(json=dict(enabled=True, mascots=[mascot])))
+        page.goto(base, wait_until="networkidle")
+        peek = page.get_by_role("button", name="展开吉祥物")
+        tabs = page.get_by_role("tablist", name="首页分区")
+        expect(peek).to_be_visible()
+        assert peek.evaluate("""el => {
+            const box = el.getBoundingClientRect();
+            return box.width === 56 && box.height === 56 && [el, ...el.querySelectorAll("span")].every(node => {
+                const style = getComputedStyle(node);
+                return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.boxShadow === "none";
+            });
+        }""")
+
+        def placement(beside):
+            page.wait_for_function("""beside => {
+                const tab = document.querySelector("[data-home-tabs] [role=tablist]").getBoundingClientRect();
+                const art = document.querySelector("[data-mascot] img");
+                const hit = art.closest("button").getBoundingClientRect(), rect = art.getBoundingClientRect();
+                if (!beside) return hit.bottom < tab.top && rect.bottom < tab.top;
+                return hit.left >= tab.right + 4 && Math.abs(rect.y + rect.height / 2 - tab.y - tab.height / 2) < 1;
+            }""", arg=beside)
+
+        placement(True)
+        # Simulate a wider unread badge without changing the screen width.
+        tabs.evaluate('el => el.style.minWidth = "280px"')
+        placement(False)
+        tabs.evaluate('el => el.style.removeProperty("min-width")')
+        placement(True)
+
+        # A quick reversal must cancel the greeting, including its timeout fallback.
+        collapse = page.get_by_role("button", name="收起吉祥物")
+        status = page.locator("[data-mascot]").get_by_role("status")
+        peek.press("Enter")
+        collapse.press("Enter")
+        expect(peek).to_be_focused()
+        expect(page.locator("[data-mascot-dock] [data-expanding]")).to_have_count(0)
+        expect(status).to_be_empty()
+        placement(True)
+
+        peek.tap()
+        placement(False)
+        expect(status).to_have_text("我回来啦")
+        page.get_by_role("button", name="关闭吉祥物对话").click()
+        collapse.press("Enter")
+        expect(peek).to_be_focused()
+        placement(True)
+        page.set_viewport_size({"width": 320, "height": 844})
+        placement(False)
+        print("PASS: collapsed mascot, live home tab clearance and focus restoration", flush=True)
+    finally:
+        context.close()
+
+
 def verify(browser, base, upstream, width, scheme, motion):
     history = ["pony", "rainbow dash"]
     context = create_context(
@@ -1010,6 +1071,7 @@ if __name__ == "__main__":
         verify(browser, origin, fixtures, 768, "dark", "reduced")
         verify(browser, origin, fixtures, 1440, "light", "standard")
         verify_app_bar_wait(browser, origin, fixtures)
+        verify_mascot_dock(browser, origin, fixtures)
         verify_shortcut_account_handoff(browser, origin, fixtures)
         verify_shortcuts(browser, origin, fixtures)
         verify_shortcut_reflow(browser, origin, fixtures)

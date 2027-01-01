@@ -295,13 +295,8 @@ function TabNavBar({
     return () => setHomeTabSwitcher(null);
   }, [routeLive, switchTab]);
 
-  /* **`--app-bottom-chrome`**: the band's height while the pill is live, the bottom-edge twin of
-     `--app-chrome-bottom` — so whatever floats at the bottom of the content area (the mascot)
-     rises above the navigation instead of being cut across by it, as M3 places a floating element
-     over a navigation bar. Written on the root like its twin; removed when the pill goes, so the
-     floating element settles back down with the page that had the pill. `data-bottom-chrome`
-     beside it says which way the band went, so the floating element can take the pill's own leg
-     — the arriving page's 80ms + 320ms decelerate, or the leaving page's FastEffects. */
+  /* Publish the full band for bottom-chrome clearance. The collapsed mascot measures the pill
+     itself to use the space beside it when available (docs/companions.md#mascot-geometry-and-input). */
   const band = useRef<HTMLElement | null>(null);
   const chromeOwner = useRef<object | null>(null);
   const measuredHeight = useRef(0);
@@ -361,6 +356,7 @@ function TabNavBar({
     <nav
       ref={band}
       aria-label="首页导航"
+      data-home-tabs
       data-image-detail-chrome
       data-chrome-hidden={!shown || undefined}
       aria-hidden={!shown || undefined}
