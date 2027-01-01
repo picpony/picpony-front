@@ -18,6 +18,7 @@ POSE = """() => {
   const host = document.querySelector('[data-image-detail-host]').getBoundingClientRect();
   const page = document.querySelector('.app-scroller');
   const visual = page.querySelector('[data-image-detail-background-visual]');
+  const mascot = page.querySelector('[data-mascot] [aria-label="展开吉祥物"] img');
   const cardEl = page.querySelector('[data-masonry-id]');
   const card = cardEl?.getBoundingClientRect();
   const scoreEl = cardEl?.querySelector('[data-card-badge="bottom-left"]');
@@ -44,6 +45,7 @@ POSE = """() => {
     if (current) festiveAccents.push(showsPseudo(current, '::after'));
   }
   return {width: box.width, right: box.right, page: host.left,
+    mascotTop: mascot?.getBoundingClientRect().top ?? null,
     contentWidth: page.getBoundingClientRect().width, heldWidth: page.style.minWidth,
     layoutWidth: visual.getBoundingClientRect().width,
     visualContain: getComputedStyle(visual).contain,
@@ -481,6 +483,10 @@ def cycle(page, target, animated=True):
     page.locator(CONTROL).click()
     after = assert_mode(page, target)
     frames = page.evaluate('() => { window.sidebarCapture = false; return window.sidebarFrames; }')
+    if before['mascotTop'] is not None:
+        # Showing or hiding the home pill must not move the collapsed mascot down or back up.
+        tops = [f['mascotTop'] for f in [before, *frames, after]]
+        assert max(tops) - min(tops) < 1, (target, tops)
     if target == 'hidden':
         # The icon rail is still on screen while sliding out. Its decorations must stay hidden.
         for frame in [before, *frames, after]:
@@ -689,7 +695,11 @@ def main():
             # Releasing a width hold must not depend on a normal transitionend event.
             context = context_for(browser, base, handler, signed_in=False)
             try:
+                context.add_init_script("localStorage.setItem('picpony_mascot_collapsed', 'true')")
+                mascot = dict(id=1, name='fixture', image_url='/api/v1/mascots/images/test.png', tips='')
+                context.route('**/api/v1/mascots', lambda route: route.fulfill(json=dict(enabled=True, mascots=[mascot])))
                 page = ready(context, base)
+                expect(page.get_by_role('button', name='展开吉祥物').locator('img')).to_be_visible()
                 page.locator(CONTROL).click()
                 page.wait_for_function('document.querySelector(".app-scroller").style.minWidth !== ""')
                 page.set_viewport_size({'width': 1000, 'height': 900})
@@ -698,6 +708,7 @@ def main():
                 assert abs(page.evaluate(POSE)['contentWidth'] - 896) < 1
                 page.set_viewport_size({'width': 1440, 'height': 900})
                 cycle(page, 'hidden')
+                expect(page.get_by_role('tablist', name='首页分区')).to_be_visible()
                 cycle(page, 'expanded')
                 page.locator(CONTROL).click()
                 page.wait_for_function('document.querySelector(".app-scroller").style.minWidth !== ""')

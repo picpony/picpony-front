@@ -44,7 +44,12 @@
 /* The band height is absent without the home pill, the offset absent without room. In either
    case the lift falls back to ordinary clearance. Other bars always reserve their full height. */
 :global([data-home-bar]) .collapsed {
-  --mascot-tab-floor: calc(var(--app-bottom-chrome) - var(--mascot-tab-offset));
+  --mascot-tab-floor: max(var(--mascot-tab-min, 0px), var(--app-bottom-chrome) - var(--mascot-tab-offset));
+
+  /* Hiding the docked sidebar reveals the pill, but must not lower the mascot. */
+  @media (width >= 48rem) {
+    --mascot-tab-min: var(--mascot-bottom-inset);
+  }
 }
 
 :global(html[data-bottom-chrome]) .lift {
