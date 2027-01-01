@@ -1,13 +1,12 @@
 import { ApiError } from '@/lib/api/errors';
 import { saveDataRequested } from '@/lib/imageLoader';
+import { completePng } from '@/lib/mediaPng';
 import { directMediaUrl, isPublicOriginalImage } from '@/lib/mediaRoute';
 import { speculationAllowed } from '@/lib/resource';
 
-/** Only the full image has both of these values in a Philomena record. */
-export interface OriginalProof {
-  size?: number;
-  sha512_hash?: string;
-}
+/** The published size and digest describe only the full image. */
+type SplitProof = { size: number; sha512_hash: string; width?: number; height?: number };
+export type OriginalProof = Partial<SplitProof>;
 
 const MiB = 1024 * 1024;
 export const MEDIA_STALL_MS = 20_000;
@@ -17,7 +16,11 @@ const MIN_FINISH_MS = 100;
 const MAX_IDLE_TAIL_MS = 1000;
 
 type Span = { start: number; end: number }; // Unread interval, end exclusive.
+type FileLength = { size: number; exact: boolean };
 type ReadResult = 'complete' | 'unsupported' | 'failed';
+type SpanResult = ReadResult | FileLength; // A length alone requires a clean read.
+type ReadMode =
+  { acceptWhole: (length: FileLength) => boolean; acceptEnd: (end: FileLength) => boolean } | { retry: FileLength };
 type Lane = { url: string; block: number; retired: boolean };
 type Active = {
   lane: Lane;
@@ -25,11 +28,11 @@ type Active = {
   from: number;
   started: number;
   request: AbortController;
-  done: Promise<ReadResult>;
+  done: Promise<SpanResult>;
 };
-type Prefix = (bytes: Uint8Array<ArrayBuffer>) => void;
+type Prefix = (bytes: Uint8Array<ArrayBuffer>, total: number) => void;
 
-export function canSplitOriginal(src: string, proof?: OriginalProof): proof is Required<OriginalProof> {
+export function canSplitOriginal(src: string, proof?: OriginalProof): proof is SplitProof {
   if (!proof || !Number.isSafeInteger(proof.size) || !proof.size || proof.size < MiB || proof.size > 64 * MiB)
     return false;
   if (typeof proof.sha512_hash !== 'string' || !/^[a-f0-9]{128}$/i.test(proof.sha512_hash)) return false;
@@ -42,23 +45,57 @@ export function originalImageType(src: string) {
   return 'image/' + (ext === 'jpg' ? 'jpeg' : ext);
 }
 
-async function matchesOriginal(bytes: Uint8Array<ArrayBuffer>, sha: string) {
+async function matchesOriginal(bytes: Uint8Array<ArrayBuffer>, proof: SplitProof, type: string) {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-512', bytes));
-  return Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('') === sha.toLowerCase();
+  if (Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('') === proof.sha512_hash.toLowerCase())
+    return true;
+  // Only direct responses can shorten the file. A repacked PNG can have a stale digest too.
+  if (bytes.length >= proof.size || type !== 'image/png' || !proof.width || !proof.height) return false;
+  return completePng(bytes, proof.width, proof.height);
 }
 
-/** A 200 always describes the whole file. Direct CORS can hide Content-Range on 206. */
-function validHeaders(response: Response, span: Span, size: number) {
+/** DerpiCDN can hide Content-Range from the browser. A clipped 206 gives a new
+ * length; a 416 without that header only gives an upper bound. */
+function responseLength(
+  response: Response,
+  span: Span,
+  size: number,
+  url: string,
+  mode: ReadMode,
+): FileLength | undefined {
   const { headers, status } = response;
-  const type = headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   const range = headers.get('content-range');
-  const length = headers.get('content-length');
-  const expected = status === 200 ? size : span.end - span.start;
-  if (!type || !/^image[/](?:png|jpeg|gif|webp|avif|apng)$/.test(type)) return false;
-  if ((headers.get('content-encoding') ?? 'identity').toLowerCase() !== 'identity') return false;
-  if (length !== null && (!/^\d+$/.test(length) || Number(length) !== expected)) return false;
-  if (status === 200) return range === null;
-  return status === 206 && (range === null || range === `bytes ${span.start}-${span.end - 1}/${size}`);
+  if (status === 416 && span.start > 0) {
+    if (range === null) return { size: span.start, exact: false };
+    const total = Number(/^bytes \*\/(\d+)$/i.exec(range)?.[1]);
+    if (total > 0 && total <= span.start) return { size: total, exact: true };
+  }
+  if (status !== 200 && status !== 206) return;
+  const type = headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (!type || !/^image[/](?:png|jpeg|gif|webp|avif|apng)$/.test(type)) return;
+  if ((headers.get('content-encoding') ?? 'identity').toLowerCase() !== 'identity') return;
+  const raw = headers.get('content-length');
+  if (raw !== null && !/^\d+$/.test(raw)) return;
+  const length = raw === null ? null : Number(raw);
+  if (status === 200) {
+    if (range !== null) return;
+    if (length === null || length === size) return { size, exact: true };
+    if (length <= 0 || length > size || type !== originalImageType(url)) return;
+    if ('retry' in mode) {
+      const expected = mode.retry;
+      if (expected.exact ? length !== expected.size : length > expected.size) return;
+    }
+    return { size: length, exact: true };
+  }
+  if ('retry' in mode) return;
+  let total = size;
+  if (range !== null) total = Number(/\/(\d+)$/.exec(range)?.[1]);
+  else if (length !== null && length < span.end - span.start) total = span.start + length;
+  if (!Number.isSafeInteger(total) || total <= span.start || total > size) return;
+  const end = Math.min(span.end, total);
+  if (length !== null && length !== end - span.start) return;
+  if (range !== null && range !== `bytes ${span.start}-${end - 1}/${total}`) return;
+  return { size: total, exact: true };
 }
 
 /** Only write validated, in-bounds bytes. A failed read leaves start at the first missing byte.
@@ -69,8 +106,9 @@ async function readSpan(
   out: Uint8Array,
   request: AbortController,
   progress: (n: number) => void,
-  range?: { acceptWhole: () => boolean },
-): Promise<ReadResult> {
+  mode: ReadMode,
+): Promise<SpanResult> {
+  const range = 'acceptWhole' in mode;
   const { signal } = request;
   const stalled = () => request.abort(new DOMException('No image bytes', 'TimeoutError'));
   let timer = setTimeout(stalled, MEDIA_STALL_MS);
@@ -83,21 +121,30 @@ async function readSpan(
       signal,
       headers: range ? { Range: `bytes=${span.start}-${span.end - 1}` } : undefined,
     });
-    const whole = response.status === 200;
-    if (signal.aborted || !response.body || !validHeaders(response, span, out.length) || (!range && !whole)) {
+    const discard = (result: SpanResult) => {
       void response.body?.cancel().catch(() => {});
-      return response.status === 416 ? 'unsupported' : 'failed';
+      return result;
+    };
+    if (signal.aborted) return discard('failed');
+    let length = responseLength(response, span, out.length, url, mode);
+    if (range && length && length.size < out.length) {
+      if (url !== directMediaUrl(url) || !isPublicOriginalImage(url)) length = undefined;
+      else if (response.status !== 200 && !mode.acceptEnd(length)) return discard(length);
     }
+    if (response.status === 416) return discard('unsupported');
+    if (!response.body || !length) return discard('failed');
+    if (!range) span.end = length.size;
+    const requireEOF = response.status === 200 && length.size < out.length;
     const reader = response.body.getReader();
     const cancel = () => void reader.cancel().catch(() => {});
     signal.addEventListener('abort', cancel, { once: true });
-    let adopt = whole ? range?.acceptWhole : undefined;
+    let adopt = response.status === 200 && range ? mode.acceptWhole : undefined;
     for (;;) {
       const { value, done } = await reader.read();
       signal.throwIfAborted();
-      if (done) return 'failed';
+      if (done) return span.start === span.end ? 'complete' : 'failed';
       if (!value.length) continue;
-      if (adopt && !adopt()) {
+      if (adopt && !adopt(length)) {
         cancel();
         return 'unsupported';
       }
@@ -110,9 +157,8 @@ async function readSpan(
       span.start += value.length;
       progress(value.length);
       signal.throwIfAborted();
-      // A chunked response can delay EOF long after the last requested byte.
-      // Stop at the exact boundary; the full digest still gates use of the file.
-      if (span.start === span.end) {
+      // A changed whole file needs an exact EOF. Ranges need not wait for delayed EOF.
+      if (span.start === span.end && !requireEOF) {
         cancel();
         return 'complete';
       }
@@ -151,8 +197,11 @@ async function assemble(
   signal?: AbortSignal,
   onBytes?: (bytes: number) => void,
   onPrefix?: Prefix,
-): Promise<ReadResult> {
-  const lanes = [directMediaUrl(selected), selected].map((url) => ({ url, block: FIRST_BLOCK, retired: false }));
+): Promise<{ status: ReadResult; limit: FileLength }> {
+  const direct = directMediaUrl(selected);
+  const lanes = [direct, selected].map((url) => ({ url, block: FIRST_BLOCK, retired: false }));
+  const smallDirect = direct === selected && out.length <= 2 * MiB;
+  let limit = { size: out.length, exact: true };
   const active = new Map<Lane, Active>();
   let cursor = 0;
   let gap: Span | undefined;
@@ -182,7 +231,7 @@ async function assemble(
     }
     if (ready > prefix) {
       prefix = ready;
-      onPrefix(out.subarray(0, ready));
+      onPrefix(out.subarray(0, ready), limit.size);
     }
   };
   const retire = (job: Active) => {
@@ -198,28 +247,53 @@ async function assemble(
     let span = gap;
     gap = undefined;
     if (!span) {
-      if (cursor === out.length) return;
-      const single = lanes.some((l) => l.retired);
-      const end = single || out.length - cursor < lane.block + MiB / 8 ? out.length : cursor + lane.block;
+      const { size } = limit;
+      if (cursor === size) return;
+      // For small direct files the second request owns the entire tail. No probe or third range.
+      const single = (smallDirect && cursor > 0) || lanes.some((l) => l.retired);
+      // Do not start another request for less than one initial block.
+      const end = single || size - cursor < lane.block + FIRST_BLOCK ? size : cursor + lane.block;
       span = { start: cursor, end };
       cursor = end;
     }
     const request = new AbortController();
+    const acceptEnd = (next: FileLength) => {
+      // Never mix two origins under a changed length or discard already accepted bytes.
+      const end = next.size;
+      if (selected !== direct || end > limit.size || received > end) return false;
+      if (end < cursor) {
+        const peer = [...active.values()].find((job) => job.lane !== lane);
+        if (span.end !== cursor && (peer?.from !== span.end || peer.span.end !== cursor)) return false;
+        if (peer && peer.span.end > end) {
+          if (peer.span.start !== peer.from) return false;
+          if (peer.from >= end) retire(peer);
+          else peer.span.end = end;
+        }
+        // A 416 can arrive before the earlier range that contains EOF. Its own
+        // interval is empty; retiring it must not move the cursor past EOF.
+        span.start = Math.min(span.start, end);
+        span.end = Math.min(span.end, end);
+        cursor = end;
+      }
+      limit = next;
+      return true;
+    };
     // If Range is ignored, only the selected line may become a whole-file read,
     // and only before any other bytes arrived. Don't issue another identical GET.
-    const acceptWhole = () => {
+    const acceptWhole = (length: FileLength) => {
       if (lane.url !== selected || received) return false;
       for (const peer of active.values()) if (peer.lane !== lane) retire(peer);
+      limit = length;
       span.start = 0;
-      span.end = cursor = out.length;
+      span.end = cursor = length.size;
       gap = undefined;
       return true;
     };
     const started = Date.now();
-    const done = new Promise<ReadResult>((resolve) => {
+    const done = new Promise<SpanResult>((resolve) => {
       // Even a fetch which settles late after abort cannot keep the lane occupied.
       request.signal.addEventListener('abort', () => resolve('failed'), { once: true });
-      void readSpan(lane.url, span, out, request, progress, { acceptWhole }).then(resolve);
+      void readSpan(lane.url, span, out, request, progress, { acceptWhole, acceptEnd }).then(resolve);
     });
     active.set(lane, { lane, span, from: span.start, started, request, done });
   };
@@ -230,15 +304,18 @@ async function assemble(
       if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('network');
       for (const lane of lanes) claim(lane);
       if (!active.size) {
-        if (received === out.length) return 'complete';
-        return !received && unsupported === lanes.length ? 'unsupported' : 'failed';
+        if (!received && unsupported === lanes.length) return { status: 'unsupported', limit };
+        return { status: received === limit.size ? 'complete' : 'failed', limit };
       }
       const { job, result } = await Promise.race(
         [...active.values()].map((job) => job.done.then((result) => ({ job, result }))),
       );
       clearTimeout(deadline);
       if (job.lane.retired) continue;
+      if (typeof result === 'object') return { status: 'failed', limit: result };
       if (result !== 'complete') {
+        // A whole response can fail at EOF after filling its span. There is no suffix to repair.
+        if (result === 'failed' && job.span.start === job.span.end) return { status: 'failed', limit };
         if (result === 'unsupported') unsupported++;
         retire(job);
         continue;
@@ -247,8 +324,13 @@ async function assemble(
       if (Date.now() - job.started < 1200) job.lane.block = Math.min(MAX_BLOCK, job.lane.block * 2);
       const [other] = active.values();
       if (!other || other.span.start === other.span.end) continue;
+      if (smallDirect) {
+        // Finishing one of two unequal ranges first is not evidence of a slower route.
+        guardTail(other, MEDIA_STALL_MS);
+        continue;
+      }
       // A blocked prefix holds up painting even if more ranges are still available.
-      const last = cursor === out.length;
+      const last = cursor === limit.size;
       if (!last && other.from > job.from) continue;
       const delay = handoffDelay(job, other);
       if (!delay) retire(other);
@@ -261,20 +343,22 @@ async function assemble(
   }
 }
 
-/** One verified result for the viewer, Save or ZIP. At most one whole-file attempt,
+/** One result for the viewer, Save or ZIP. At most one whole-file attempt,
  * reusing the allocation but never the old preview prefix. */
 export async function readImageParts(
   selected: string,
-  proof: Required<OriginalProof>,
+  proof: SplitProof,
   signal?: AbortSignal,
   onBytes?: (bytes: number) => void,
   onPrefix?: Prefix,
 ) {
   signal?.throwIfAborted();
   const out = new Uint8Array(proof.size);
-  const result = await assemble(selected, out, signal, onBytes, onPrefix);
+  const type = originalImageType(selected);
+  const { status, limit } = await assemble(selected, out, signal, onBytes, onPrefix);
   signal?.throwIfAborted();
-  if (result !== 'complete' || !(await matchesOriginal(out, proof.sha512_hash))) {
+  let file = out.subarray(0, limit.size);
+  if (status !== 'complete' || !(await matchesOriginal(file, proof, type))) {
     signal?.throwIfAborted();
     if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('network');
     const request = new AbortController();
@@ -282,20 +366,22 @@ export async function readImageParts(
     const span = { start: 0, end: out.length };
     const progress = () => {
       onBytes?.(span.start);
-      onPrefix?.(out.subarray(0, span.start));
+      onPrefix?.(out.subarray(0, span.start), span.end);
     };
     signal?.addEventListener('abort', stop, { once: true });
     try {
-      onPrefix?.(out.subarray(0, 0));
+      onPrefix?.(out.subarray(0, 0), out.length);
       // Explicit lack of Range support is not a failure of the selected line.
-      const url = result === 'unsupported' ? selected : directMediaUrl(selected);
-      const retry = await readSpan(url, span, out, request, progress);
+      const url = status === 'unsupported' ? selected : directMediaUrl(selected);
+      const retry = await readSpan(url, span, out, request, progress, { retry: limit });
       signal?.throwIfAborted();
-      if (retry !== 'complete' || !(await matchesOriginal(out, proof.sha512_hash))) throw new ApiError('invalid');
+      if (retry !== 'complete') throw new ApiError('invalid');
+      file = out.subarray(0, span.end);
+      if (!(await matchesOriginal(file, proof, type))) throw new ApiError('invalid');
     } finally {
       signal?.removeEventListener('abort', stop);
     }
   }
   signal?.throwIfAborted();
-  return { chunks: [out], length: out.length, type: originalImageType(selected) };
+  return { chunks: [file], length: file.length, type };
 }

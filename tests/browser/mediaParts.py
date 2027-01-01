@@ -30,6 +30,13 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         picture.save(encoded, format="PNG", compress_level=0)
         data = encoded.getvalue()
     image.update(size=len(data), sha512_hash=sha512(data).hexdigest())
+    if scenario == "short-png":
+        # Like #3268565, the direct PNG has been repacked without updating the API proof.
+        picture = Image.new("RGB", (640, 640), (110, 180, 220))
+        encoded = BytesIO()
+        picture.save(encoded, format="PNG", compress_level=0)
+        data = encoded.getvalue()
+        image.update(size=1_901_082, width=640, height=640, aspect_ratio=1)
     if scenario == "alias":
         image["representations"].update(medium=DIRECT + FULL, large=DIRECT + FULL)
     transfers, detail_reads, held = [], [], []
@@ -66,6 +73,10 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
             body = data
             if value and scenario != "ignore-range":
                 a, b = map(int, value[6:].split("-"))
+                if a >= len(data):
+                    intercept.fulfill(status=416, headers={**headers, "Content-Range": f"bytes */{len(data)}"})
+                    return
+                b = min(b, len(data) - 1)
                 if not released and ((scenario == "save-first" and len(transfers) <= 2) or
                                      (scenario == "stream" and a >= 1024 * 1024)):
                     held.append((intercept, a, b))
@@ -148,6 +159,12 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         if split and scenario == 'ignore-range':
             assert viewer.get_attribute("src").startswith("blob:"), transfers
             assert len(transfers) == 2 and all(r[1] for r in transfers), transfers
+        elif split and scenario == 'short-png':
+            assert viewer.get_attribute("src").startswith("blob:"), transfers
+            assert sorted(transfers) == [
+                (DIRECT, "bytes=0-524287", "fetch"),
+                (DIRECT, "bytes=524288-1901081", "fetch"),
+            ], transfers
         elif split:
             assert viewer.get_attribute("src").startswith("blob:"), transfers
             assert all(value and kind == "fetch" for _, value, kind in transfers), transfers
@@ -195,5 +212,6 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
             check(browser, base, fixtures_url, line, enabled)
     if REMOTE_RELAY:
         check(browser, base, fixtures_url, REMOTE_RELAY, True, scenario="quota")
+    check(browser, base, fixtures_url, DIRECT, True, scenario="short-png")
     for scenario in ("stream", "no-decoder", "quota", "ignore-range", "save-first", "alias"):
         check(browser, base, fixtures_url, RELAY, True, scenario=scenario)

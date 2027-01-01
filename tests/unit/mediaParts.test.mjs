@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { createHash } from 'node:crypto';
+import { crc32, deflateSync } from 'node:zlib';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { deferred, flush, installBrowserEnv } from '../helpers/env.mjs';
 import { readZipBlob } from '../helpers/zipVerify.mjs';
@@ -378,6 +379,202 @@ test('only explicit Range refusal on both lanes retries the selected line as a s
         [target, false],
       ],
     );
+  }
+});
+
+// #3268565: the CDN PNG has the recorded dimensions but not the size or SHA of the upload.
+const stale = { ...proof, width: 3644, height: 2731, size: 1_901_082 };
+function pngFixture(size = 1_212_866) {
+  function chunk(name, body) {
+    const data = Buffer.alloc(12 + body.length);
+    data.writeUInt32BE(body.length);
+    data.write(name, 4);
+    data.set(body, 8);
+    data.writeUInt32BE(crc32(data.subarray(4, -4)), data.length - 4);
+    return data;
+  }
+  const signature = Buffer.from('89504e470d0a1a0a', 'hex');
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(stale.width);
+  header.writeUInt32BE(stale.height, 4);
+  header[8] = 8;
+  const pixels = chunk('IDAT', deflateSync(Buffer.alloc((stale.width + 1) * stale.height)));
+  const text = Buffer.alloc(size - 33 - pixels.length - 12 - 12, 65);
+  text[1] = 0;
+  return new Uint8Array(
+    Buffer.concat([signature, chunk('IHDR', header), chunk('tEXt', text), pixels, chunk('IEND', [])]),
+  );
+}
+const png = pngFixture();
+function pngRange({ start, end }, data = png, expose = false) {
+  if (start >= data.length) return new Response(null, { status: 416 });
+  const stop = Math.min(end, data.length);
+  const headers = { 'content-type': 'image/png', 'content-length': String(stop - start) };
+  if (expose) headers['content-range'] = `bytes ${start}-${stop - 1}/${data.length}`;
+  return new Response(data.slice(start, stop), { status: 206, headers });
+}
+
+test('a sub-block tail stays with its preceding range instead of incurring another handoff', async () => {
+  const data = bytes.subarray(0, 2_233_183);
+  const record = { size: data.length, sha512_hash: createHash('sha512').update(data).digest('hex') };
+  listen((r) => pngRange(r, data, true));
+  assert.deepEqual((await readImageParts(relay, record)).chunks, [data]);
+  assert.deepEqual(
+    reads.map((r) => r.range),
+    ['bytes=0-524287', 'bytes=524288-1048575', 'bytes=1048576-2233182'],
+  );
+});
+
+test('a smaller direct PNG opens and saves in two ranges in either order without a second transfer', async () => {
+  for (const expose of [false, true]) {
+    reads = [];
+    const held = deferred();
+    listen(async (r) => {
+      if (!r.range) return wholeWithLength(png);
+      if ((r.start === 0) !== expose) await held.promise;
+      return pngRange(r, png, expose);
+    });
+    const viewer = startParallelOriginal(source, stale);
+    const saving = viewer.forSave();
+    const prefixes = [];
+    viewer.watchPrefix((chunk) => prefixes.push(chunk.length));
+    await flush();
+    assert.deepEqual(prefixes, expose ? [block] : []);
+    held.resolve();
+    const blob = await viewer.result;
+    assert.ok(blob);
+    assert.equal(await saving, blob);
+    assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), png);
+    assert.deepEqual(prefixes, expose ? [block] : [], 'do not decode the complete file as a preview');
+    assert.deepEqual(
+      reads.map((r) => [r.url, r.range]),
+      [
+        [source, 'bytes=0-524287'],
+        [source, 'bytes=524288-1901081'],
+      ],
+    );
+  }
+});
+
+test('a direct 200 containing the shorter PNG replaces both ranges without a new GET', async () => {
+  listen((r) => (r.start === 0 ? new Promise(() => {}) : wholeWithLength(png)));
+  assert.deepEqual((await readImageParts(source, stale)).chunks, [png]);
+  assert.equal(reads.length, 2);
+  assert.equal(reads[0].signal.aborted, true);
+});
+
+test('a whole PNG that exceeds its declared length fails even when the first chunk fills the span', async () => {
+  listen(() => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(png);
+        controller.enqueue(Uint8Array.of(1));
+        controller.close();
+      },
+    });
+    return wholeWithLength(body, png.length);
+  });
+  await assert.rejects(readImageParts(source, stale), { kind: 'invalid' });
+  assert.equal(reads.filter((r) => !r.range).length, 1);
+});
+
+test('a 416 ahead of a still pending first range keeps the bytes that cover the entire file', async () => {
+  const data = pngFixture(block - 23);
+  const held = deferred();
+  listen(async (r) => {
+    if (!r.range) return wholeWithLength(data);
+    if (r.start) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${data.length}` } });
+    await held.promise;
+    return pngRange(r, data, true);
+  });
+  const pending = readImageParts(source, stale);
+  await flush();
+  held.resolve();
+  assert.deepEqual((await pending).chunks, [data]);
+  assert.equal(reads.length, 2);
+  assert.equal(reads[0].signal.aborted, false);
+});
+
+test('two direct 416 refusals never replay the first range before the only whole request', async () => {
+  listen((r) => (r.range ? new Response(null, { status: 416 }) : whole()));
+  joined(await readImageParts(source, proof));
+  assert.deepEqual(
+    reads.map((r) => r.range),
+    ['bytes=0-524287', 'bytes=524288-1048575', null],
+  );
+});
+
+test('a direct 416 exactly at the end reuses the complete PNG prefix', async () => {
+  const data = pngFixture(2 * block);
+  listen((r) => (r.range ? pngRange(r, data) : wholeWithLength(data)));
+  const result = await readImageParts(source, { ...stale, size: 3 * 1024 ** 2 });
+  assert.deepEqual(result.chunks, [data]);
+  assert.ok(reads.every((r) => r.range));
+  assert.equal(reads.filter((r) => r.start === data.length).length, 1);
+});
+
+test('a short assembly must match PNG dimensions, chunk checksums and exact IEND, and only use direct bytes', async () => {
+  const corrupt = png.slice();
+  corrupt[block] ^= 1;
+  for (const [selected, data, record] of [
+    [source, corrupt, stale],
+    [source, png.slice(0, -12), stale],
+    [source, Buffer.concat([png, Buffer.of(1)]), stale],
+    [source, png, { ...stale, width: 1 }],
+    [source, png, { ...stale, size: png.length }],
+    [edge, png, stale],
+  ]) {
+    reads = [];
+    listen((r) => (r.range ? pngRange(r, data) : wholeWithLength(data)));
+    if (selected === source) await assert.rejects(readImageParts(selected, record), { kind: 'invalid' });
+    else assert.deepEqual((await readImageParts(selected, record)).chunks, [png]);
+    assert.equal(reads.filter((r) => !r.range).length, 1);
+    assert.equal(reads.at(-1).url, source);
+  }
+});
+
+function wholeWithLength(data, length = data.length, type = 'image/png') {
+  return new Response(data, { headers: { 'content-type': type, 'content-length': String(length) } });
+}
+
+test('a 416 after progress can correct size alone when the original digest still matches', async () => {
+  const data = bytes.slice(0, 2 * block);
+  const record = { ...proof, sha512_hash: createHash('sha512').update(data).digest('hex') };
+  for (const headers of [{}, { 'content-range': `bytes */${data.length}` }]) {
+    reads = [];
+    listen((r) => {
+      if (!r.range) return wholeWithLength(data);
+      if (r.start < data.length) return part(r);
+      return new Response(null, { status: 416, headers });
+    });
+    const file = await readImageParts(source, record);
+    assert.equal(file.length, data.length);
+    assert.deepEqual(file.chunks, [data]);
+    assert.ok(reads.every((r) => r.range));
+    assert.equal(reads.filter((r) => r.start === data.length).length, 1);
+  }
+});
+
+test('a clipped range cannot authorize a truncated, inconsistent or wrong-type whole response', async () => {
+  const data = new Uint8Array(block + 17); // Unlike the ranges, the clean bytes match the digest.
+  const record = { ...proof, sha512_hash: createHash('sha512').update(data).digest('hex') };
+  for (const retry of [
+    () => wholeWithLength(data.slice(1), data.length),
+    () => wholeWithLength(new Uint8Array(data.length + 1), data.length),
+    () => wholeWithLength(data.slice(1)),
+    () => wholeWithLength(data, data.length, 'image/jpeg'),
+    () => wholeWithLength(new Uint8Array(bytes.length)),
+    () => whole(data),
+  ]) {
+    reads = [];
+    listen((r) => {
+      if (!r.range) return retry();
+      const end = Math.min(r.end, data.length);
+      return part({ ...r, end }, { 'content-range': `bytes ${r.start}-${end - 1}/${data.length}` });
+    });
+    await assert.rejects(readImageParts(source, record), { kind: 'invalid' });
+    assert.equal(reads.length, 3);
+    assert.equal(reads.at(-1).range, null);
   }
 });
 

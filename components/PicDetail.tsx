@@ -1044,6 +1044,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       id: image.id,
       url: facts?.fullSrc ?? '',
       format: image.format,
+      width: image.width,
+      height: image.height,
       size: image.size,
       sha512_hash: image.sha512_hash,
     };

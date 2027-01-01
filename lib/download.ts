@@ -151,9 +151,9 @@ export function startParallelOriginal(raw: string, proof: OriginalProof) {
   // Retain only a view into the assembly while the lazy viewer mounts. Saves never start a decoder.
   let prefix: Uint8Array<ArrayBuffer> | undefined;
   let preview: ((bytes: Uint8Array<ArrayBuffer>) => void) | undefined;
-  const result = readImageParts(currentMediaUrl(raw), proof, controller.signal, undefined, (bytes) => {
+  const result = readImageParts(currentMediaUrl(raw), proof, controller.signal, undefined, (bytes, total) => {
     // The native zoom image will decode the complete file after verification.
-    prefix = bytes.length < proof.size ? bytes : undefined;
+    prefix = bytes.length < total ? bytes : undefined;
     if (prefix) preview?.(prefix);
   })
     .then((file) => new Blob(file.chunks, { type: file.type }))

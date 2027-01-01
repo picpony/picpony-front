@@ -284,6 +284,8 @@ export function usePictureBatch({
             id: image.id,
             url: originalMediaSource(image),
             format: image.format,
+            width: image.width,
+            height: image.height,
             size: image.size,
             sha512_hash: image.sha512_hash,
           },
