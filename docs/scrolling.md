@@ -58,7 +58,7 @@ Offsets use `window.navigation.currentEntry.key`, then the pager’s opaque entr
 
 ## Paging
 
-One explicit page turn creates one native history entry, including jumps and turns to page 1. Back and Forward follow the pages actually visited, not consecutive page numbers. Selecting the current page does nothing.
+One explicit page turn creates one native history entry, including jumps and turns to page 1. Back and Forward follow the pages actually visited, not consecutive page numbers. Submitting the current page leaves history and scroll position unchanged.
 
 - Addressable lists use `lib/pageHistory.ts` to push the new URL, omitting `page` on page 1. Leave other parameters intact. A manual reply turn drops the fragment; Back restores the original reply link.
 - Session-only lists use `useScreenPage` from `lib/screenState.ts`. Pass `turnPage` to the pager and `setPage` to internal updates. Use `usePageState` for accompanying fields such as the date or forum filters, or `usePageSnapshot` when a fresh visit must recompute a default such as the unread inbox tab. Same-URL entries keep these snapshots in memory, scoped to their owner and cleared on sign-out. Without the Navigation API, history holds only an opaque slot identifier.
@@ -67,7 +67,8 @@ One explicit page turn creates one native history entry, including jumps and tur
 - `Pagination` finds `[data-pagination-anchor]` through `closest()`; the marker must be an ancestor, not a sibling.
 - An overlay's scrolling body also carries `data-app-scroll-container`. Modal and Sheet already supply it.
 - Several pagers can share an enclosing anchor.
-- Without `totalPages`, show only the current page and a possible next page.
+- With a known total above one, activate the current number to replace the pager row with a page field. Enter or the check button requests a guarded page turn. If the guard declines, keep the draft. Escape cancels editing. Cursor lists without a total never offer arbitrary jumps.
+- The home feed and its picture sequence share the displayed page’s total and the `DERPI_MAX_PAGE` limit, even when the last page is full.
 - A waiting pager blocks repeat activation without disabling the focused button. Retained rows must be inert for both keyboard and pointer for the duration of the paging dim.
 - Retain rows during a page read with scoped `keepPrevious`; see [Data requests](data-requests.md#resource-snapshots).
 

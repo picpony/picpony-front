@@ -1,10 +1,21 @@
 'use client';
 
-import { useRef, useState, type FocusEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type FocusEvent, type PointerEvent } from 'react';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
-import { MdRefresh, CHEVRON_LEFT, CHEVRON_RIGHT, FIRST_PAGE, LAST_PAGE } from '@/components/icons/common';
+import {
+  MdCheck,
+  MdExpandMore,
+  MdRefresh,
+  CHEVRON_LEFT,
+  CHEVRON_RIGHT,
+  FIRST_PAGE,
+  LAST_PAGE,
+} from '@/components/icons/common';
 import { StepGlyph, type StepGlyphHandle } from '@/components/icons/StepGlyph';
 import Button from './Button';
+import IconButton from './IconButton';
+import Input from './Input';
+import { MdClose } from '@/components/icons/shell';
 import { scrollAppToTop, scrollAppToElement } from '@/lib/scrollTo';
 import { clamp, cn } from '@/lib/utils';
 import { ICON } from '@/lib/icons';
@@ -54,6 +65,63 @@ interface PaginationProps {
 /** Matches an unconditional caller-supplied top margin (`mt-*` or `my-*`). */
 const HAS_TOP_MARGIN = /(?:^|\s)(?:mt|my)-/;
 
+function focusPage(input: HTMLInputElement | null) {
+  input?.focus({ preventScroll: true });
+  input?.select();
+}
+
+function PageJump({ current, last, close }: { current: number; last: number; close: (page?: number) => void }) {
+  const [draft, setDraft] = useState(String(current));
+  const page = Number(draft);
+  const valid = /^\d+$/.test(draft) && Number.isSafeInteger(page) && page >= 1 && page <= last;
+  const invalid = draft !== '' && !valid;
+  return (
+    <div
+      role="group"
+      aria-label="跳转页码"
+      className="flex min-h-[max(2.5rem,var(--touch-floor))] w-full max-w-64 items-center justify-center gap-2"
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}
+    >
+      <IconButton aria-label="取消跳转" icon={<MdClose />} onClick={() => close()} />
+      <Input
+        ref={focusPage}
+        size="sm"
+        shape="pill"
+        inputMode="numeric"
+        enterKeyHint="go"
+        autoComplete="off"
+        aria-label={`页码，1 至 ${last}`}
+        aria-invalid={invalid}
+        className="text-center tabular-nums"
+        trailing={
+          <span
+            className={cn(
+              'whitespace-nowrap pr-2 text-label-m tabular-nums',
+              invalid ? 'text-error' : 'text-on-surface-variant',
+            )}
+          >
+            {invalid ? `1–${last}` : `/ ${last}`}
+          </span>
+        }
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (valid) close(page);
+        }}
+      />
+      <IconButton variant="filled" aria-label="跳转" icon={<MdCheck />} disabled={!valid} onClick={() => close(page)} />
+    </div>
+  );
+}
+
 export default function Pagination({
   currentPage,
   totalPages,
@@ -67,6 +135,21 @@ export default function Pagination({
   className = '',
 }: PaginationProps) {
   const rootRef = useRef<HTMLElement>(null);
+  const [editingPage, setEditingPage] = useState<number | null>(null);
+  const pendingFocusPage = useRef<number | undefined>(undefined);
+  const canJump = totalPages !== undefined && Number.isSafeInteger(totalPages) && totalPages > 1;
+  // History and filter changes must not reopen the field or steal focus on the new page.
+  if (editingPage !== null && (!canJump || editingPage !== currentPage)) setEditingPage(null);
+  const closeJump = (page: number) => {
+    pendingFocusPage.current = page;
+    setEditingPage(null);
+  };
+  useEffect(() => {
+    if (editingPage !== null || pendingFocusPage.current !== currentPage) return;
+    pendingFocusPage.current = undefined;
+    if (document.activeElement !== document.body) return;
+    rootRef.current?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus({ preventScroll: true });
+  }, [currentPage, editingPage]);
   /** The four edge controls' glyphs: each control shoves its own glyph on the press that asked for
      its page. */
   const firstGlyph = useRef<StepGlyphHandle>(null);
@@ -121,6 +204,8 @@ export default function Pagination({
   };
 
   const turn = (page: number) => {
+    // Keep the draft and its focus target mounted until a discard guard actually proceeds.
+    if (editingPage !== null) closeJump(page);
     onPageChange(page);
     if (!scrollToTop) return;
     /* Which *container* to scroll, before deciding where in it. A pager inside a
@@ -166,23 +251,8 @@ export default function Pagination({
       available ? 'cursor-pointer aria-disabled:cursor-wait' : 'cursor-not-allowed disabled-content',
     );
 
-  return (
-    <nav
-      ref={rootRef}
-      aria-label="分页"
-      data-pagination=""
-      aria-busy={disabled || undefined}
-      onFocus={(event) => setFocusedEdge(event.target.dataset.paginationEdge)}
-      onBlur={() => setFocusedEdge(undefined)}
-      className={cn(
-        /* The default top margin stands down when the call site names its own,
-           same guard as `Skeleton`'s radius: `cn` is a plain join, so both would
-           be emitted and the stylesheet's order — not the caller — would pick. */
-        !HAS_TOP_MARGIN.test(className) && 'mt-region',
-        '@container/pagination flex items-center justify-center gap-1',
-        className,
-      )}
-    >
+  const controls = (
+    <>
       {known && (
         <button
           type="button"
@@ -242,11 +312,12 @@ export default function Pagination({
             <button
               key={page}
               type="button"
-              onClick={() => go(page)}
+              onClick={() => (active && canJump && !disabled ? setEditingPage(page) : go(page))}
               value={page}
               {...pageIntent}
               aria-disabled={disabled || undefined}
               aria-label={`第 ${page} 页`}
+              title={active && canJump ? `跳转到指定页，共 ${last} 页` : undefined}
               aria-current={active ? 'page' : undefined}
               data-pagination-active={active ? '' : undefined}
               data-ripple
@@ -255,7 +326,8 @@ export default function Pagination({
                    most-tapped chrome in the app, and `data-ripple` rules out a
                    hit-area pseudo-element. Keep the touch floor ahead of 40dp so
                    `min-w-*` never shrinks coarse targets while 4-digit pages expand. */
-                'inline-flex h-10 px-2 touch-size min-w-[max(2.5rem,var(--touch-floor))] cursor-pointer items-center justify-center rounded-full tabular-nums',
+                'inline-flex h-10 touch-size min-w-[max(2.5rem,var(--touch-floor))] cursor-pointer items-center justify-center rounded-full tabular-nums',
+                active && canJump ? 'pl-2 pr-1' : 'px-2',
                 /* Chrome: a quick second tap on the next number must not zoom the
                    page, nor a long press select the digit. */
                 'focus-visible:outline-hidden select-none touch-manipulation',
@@ -278,6 +350,7 @@ export default function Pagination({
               )}
             >
               {page}
+              {active && canJump && <MdExpandMore size={ICON.dense} aria-hidden="true" className="shrink-0" />}
             </button>
           );
         })}
@@ -333,6 +406,38 @@ export default function Pagination({
             aria-hidden="true"
           />
         </button>
+      )}
+    </>
+  );
+
+  return (
+    <nav
+      ref={rootRef}
+      aria-label="分页"
+      data-pagination=""
+      aria-busy={disabled || undefined}
+      onFocus={(event) => setFocusedEdge(event.target.dataset.paginationEdge)}
+      onBlur={() => setFocusedEdge(undefined)}
+      className={cn(
+        /* The default top margin stands down when the call site names its own,
+           same guard as `Skeleton`'s radius: `cn` is a plain join, so both would
+           be emitted and the stylesheet's order — not the caller — would pick. */
+        !HAS_TOP_MARGIN.test(className) && 'mt-region',
+        '@container/pagination flex items-center justify-center gap-1',
+        className,
+      )}
+    >
+      {editingPage !== null && canJump ? (
+        <PageJump
+          current={currentPage}
+          last={totalPages}
+          close={(page = currentPage) => {
+            if (page === currentPage) closeJump(currentPage);
+            else go(page);
+          }}
+        />
+      ) : (
+        controls
       )}
     </nav>
   );

@@ -19,6 +19,7 @@ import { MOTION_SPEED_SCALE, useMotionTier } from '@/lib/appearance';
 import { SKIP, useResource } from '@/lib/resource';
 import { DEFAULT_BROWSING_FINGERPRINT } from '@/lib/searchQuery';
 import { searchPage } from '@/lib/searchState';
+import { DERPI_MAX_PAGE } from '@/lib/subscriptionHref';
 import { writePageUrl } from '@/lib/pageHistory';
 import { SPRING_MS } from '@/lib/spring';
 import { springTiming } from '@/lib/springTiming';
@@ -69,6 +70,17 @@ function hasFeatured(view: GalleryView, page: number) {
 
 /** Derpibooru's page size for the feed (`lib/api/derpi.ts` asks for 50). */
 const FEED_PAGE_SIZE = 50;
+const feedPages = ({ total }: { total: number }) =>
+  total > 0 ? Math.min(DERPI_MAX_PAGE, Math.ceil(total / FEED_PAGE_SIZE)) : undefined;
+
+function feedSequencePage(images: PonyImage[], page: number, totalPages?: number): SequencePage {
+  return {
+    ids: images.map((image) => image.id),
+    previews: images,
+    // Even without a reported total, a full page at the upstream limit has no successor.
+    totalPages: totalPages ?? (page >= DERPI_MAX_PAGE ? DERPI_MAX_PAGE : null),
+  };
+}
 
 const VIEW_TABS = [
   { value: 'home-feed' as const, label: '全部' },
@@ -233,12 +245,13 @@ function PagedImages<T>({
   page: number;
   onPageChange: (page: number) => void;
   hasMore?: (data: T) => boolean;
-  totalPages?: (data: T) => number;
+  totalPages?: (data: T) => number | undefined;
   onPrefetchPage: (page: number) => void;
   sequenceFor: (
     images: PonyImage[],
     dataPage: number,
     anchor: () => HTMLElement | null,
+    pageCount: number | undefined,
   ) => ReturnType<typeof createPagedSequence>;
   siteComments?: (data: T) => Record<number, number> | undefined;
   notice?: (data: T) => React.ReactNode;
@@ -290,9 +303,10 @@ function PagedImages<T>({
   const deferredSkeleton = useDeferredLoading(noData && !retrying);
 
   const images = useMemo(() => (data === undefined ? [] : pick(data)), [data, pick]);
+  const pageCount = data === undefined ? undefined : totalPages?.(data);
   const sequence = useMemo(
-    () => sequenceFor(images, shownPage, () => anchor),
-    [sequenceFor, images, shownPage, anchor],
+    () => sequenceFor(images, shownPage, () => anchor, pageCount),
+    [sequenceFor, images, shownPage, anchor, pageCount],
   );
 
   /* A failed turn's message goes in above the rows: `FailedTurnHold` (below) keeps it in view
@@ -330,7 +344,7 @@ function PagedImages<T>({
   }
 
   const isEmpty = images.length === 0 && !read.isPrevious;
-  if (isEmpty && page === 1 && (totalPages?.(data) ?? 1) <= 1 && !hasMore?.(data)) return <>{empty(data)}</>;
+  if (isEmpty && page === 1 && (pageCount ?? 1) <= 1 && !hasMore?.(data)) return <>{empty(data)}</>;
 
   const busy = read.isLoading || settling;
   return (
@@ -367,7 +381,7 @@ function PagedImages<T>({
       <Pagination
         currentPage={page}
         hasMore={hasMore?.(data)}
-        totalPages={totalPages?.(data)}
+        totalPages={pageCount}
         onPageChange={onPageChange}
         /* Warmed when a pointer or the keyboard rests on a page control, so the commonest
            navigation in a gallery stops being the one with no head start. Never
@@ -545,19 +559,15 @@ function FeedList({
   const readPage = useCallback((target: number) => homeFeed.read({ page: target, sort, fp }), [sort, fp]);
   const reveal = useReveal(readPage, page, setPage);
   const sequenceFor = useCallback(
-    (images: PonyImage[], dataPage: number, anchor: () => HTMLElement | null) =>
+    (images: PonyImage[], dataPage: number, anchor: () => HTMLElement | null, pageCount?: number) =>
       createPagedSequence({
         key: `home:${sort}:${fp}`,
         page: dataPage,
-        current: { ids: images.map((image) => image.id), previews: images },
+        current: feedSequencePage(images, dataPage, pageCount),
         pageSize: FEED_PAGE_SIZE,
         fetchPage: async (target): Promise<SequencePage> => {
           const result = await readPage(target);
-          return {
-            ids: result.images.map((image) => image.id),
-            previews: result.images,
-            totalPages: result.total > 0 ? Math.ceil(result.total / FEED_PAGE_SIZE) : null,
-          };
+          return feedSequencePage(result.images, target, feedPages(result));
         },
         reveal: (id, target) => reveal(id, target, anchor),
       }),
@@ -573,7 +583,8 @@ function FeedList({
       onPageChange={turnPage}
       /* `total`, not "a full page means more": a feed whose last page is exactly full offered a
          next page that was empty. */
-      hasMore={(data) => (data.total > 0 ? page * FEED_PAGE_SIZE < data.total : data.images.length === FEED_PAGE_SIZE)}
+      totalPages={feedPages}
+      hasMore={(data) => page < DERPI_MAX_PAGE && data.images.length === FEED_PAGE_SIZE}
       onPrefetchPage={(next) => homeFeed.prefetch({ page: next, sort, fp })}
       sequenceFor={sequenceFor}
       failureTitle="图片加载失败"
@@ -646,14 +657,14 @@ function DiscussedList({
   const readPage = useCallback((target: number) => discussedImages.read({ page: target, fp }), [fp]);
   const reveal = useReveal(readPage, page, setPage);
   const sequenceFor = useCallback(
-    (images: PonyImage[], dataPage: number, anchor: () => HTMLElement | null) =>
+    (images: PonyImage[], dataPage: number, anchor: () => HTMLElement | null, pageCount?: number) =>
       createPagedSequence({
         key: `home-discussed:${fp}`,
         page: dataPage,
         current: {
           ids: images.map((image) => image.id),
           previews: images,
-          totalPages: read.data?.totalPages ?? null,
+          totalPages: pageCount,
         },
         /* Pages come back short (the device's settings withhold some), so the end is known only
            from `totalPages`, which every page carries. */
@@ -668,7 +679,7 @@ function DiscussedList({
         },
         reveal: (id, target) => reveal(id, target, anchor),
       }),
-    [fp, readPage, reveal, read.data?.totalPages],
+    [fp, readPage, reveal],
   );
 
   const settings = (

@@ -141,7 +141,8 @@ def exercise(browser, base, upstream, width):
         return queue.get_by_role("button", name=re.compile(text))
 
     try:
-        page.goto(base + "/pic/1000", wait_until="domcontentloaded")
+        # The server-rendered tag can be visible before its click handler is attached.
+        page.goto(base + "/pic/1000", wait_until="networkidle")
         btn("pony").first.click()
         btn("反馈错误").click()
         page.get_by_label("反馈原因或说明").fill("术语表新增了一个别名")
