@@ -865,6 +865,23 @@ def main():
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(base + '/')
             page.wait_for_timeout(2500)
+            if tier == 'standard/default':
+                logo = page.locator('a[aria-label="PicPony 首页"]')
+                trace = logo.locator('.logo-trace[data-shown]')
+                logo.tap()
+                trace.wait_for(state='attached', timeout=5000)
+                # Only some engines focus a tapped link. A swipe should not need to move focus.
+                focused = logo.evaluate('el => el === document.activeElement')
+                main = page.locator('main.app-scroller')
+                main.dispatch_event('pointerdown', {'pointerType': 'touch'})
+                main.dispatch_event('pointercancel', {'pointerType': 'touch'})
+                check(tier, 'swiping outside the header logo clears its trace without moving focus',
+                      not trace.count() and logo.evaluate('el => el === document.activeElement') == focused)
+                logo.tap()
+                check(tier, 'tapping the header logo again shows the trace', trace.count() == 1)
+                logo.dispatch_event('pointerdown', {'pointerType': 'touch'})
+                logo.dispatch_event('pointercancel', {'pointerType': 'touch'})
+                check(tier, 'cancelling a touch on the header logo clears its trace', not trace.count())
             drawer = page.locator('#app-sidebar')
             if motion == 'reduced':
                 pose = drawer.evaluate("""el => {

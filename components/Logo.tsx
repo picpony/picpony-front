@@ -204,9 +204,8 @@ export function LogoKeyline({
  * in which the logo is missing and no fade gap on the way out.
  *
  * The trace is a Lottie: six layers with nine trim paths, 140 frames at 60fps, exactly the
- * file the mark was drawn in. Player and artwork are dynamically imported on first hover/focus
- * intent (never preloaded on idle, so visitors who never hover the brand mark pay zero bytes for
- * `lottie_light` and `logoTrace.json`).
+ * file the mark was drawn in. The interactive mark requests the player and `logoTrace.json`
+ * on first hover, touch or focus, never on idle.
  *
  * The boot cut writes the mark on once per cold load, and only on the splash's mark (`intro`).
  *
@@ -344,7 +343,7 @@ export default function Logo({
 
   const onEnter = useCallback(() => {
     /* Standard only. The trace needs a ~40KB Brotli player and 27KB artwork with six layers of
-       trim paths rasterised per frame — loaded strictly on hover/focus intent. */
+       trim paths rasterised per frame. */
     if (!interactive || motionTier('ambient') !== 'standard') return;
     if (keyline) {
       // Check the current display on entry, not the window size: a small window can still be on a 4K screen.
@@ -383,22 +382,38 @@ export default function Logo({
 
   /* The wordmark itself is a non-focusable `<span>` nested inside a `<Link>` (or button) whose
      hit box can extend past the artwork (for example a 48 dp touch target in the app bar). Bind
-     pointer hover and keyboard focus on that interactive host so the clickable area and animation
+     hover, touch and focus on that interactive host so the clickable area and animation
      trigger area are identical, falling back to the wordmark root when rendered standalone. */
   useEffect(() => {
     if (!interactive) return;
     const root = rootRef.current;
     if (!root) return;
-    const target = root.closest('a,button,[tabindex]') ?? root;
+    const target = root.closest<HTMLElement>('a,button,[tabindex]') ?? root;
+    const onFocus = () => {
+      // A tap can focus the link after pointer entry. Do not restart the same trace.
+      if (!wantedRef.current) onEnter();
+    };
+    // Touch leaves on finger lift, but a swipe elsewhere need not blur the link. Keep the
+    // trace through lift and dismiss it on the next outside touch, even before a scroll starts.
+    const onPointerLeave = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') onLeave();
+    };
+    const onTouchOutside = (event: PointerEvent) => {
+      if (wantedRef.current && event.pointerType === 'touch' && !event.composedPath().includes(target)) onLeave();
+    };
     target.addEventListener('pointerenter', onEnter);
-    target.addEventListener('pointerleave', onLeave);
-    target.addEventListener('focus', onEnter);
+    target.addEventListener('pointerleave', onPointerLeave);
+    target.addEventListener('pointercancel', onLeave);
+    target.addEventListener('focus', onFocus);
     target.addEventListener('blur', onLeave);
+    document.addEventListener('pointerdown', onTouchOutside, { capture: true, passive: true });
     return () => {
       target.removeEventListener('pointerenter', onEnter);
-      target.removeEventListener('pointerleave', onLeave);
-      target.removeEventListener('focus', onEnter);
+      target.removeEventListener('pointerleave', onPointerLeave);
+      target.removeEventListener('pointercancel', onLeave);
+      target.removeEventListener('focus', onFocus);
       target.removeEventListener('blur', onLeave);
+      document.removeEventListener('pointerdown', onTouchOutside, true);
     };
   }, [interactive, onEnter, onLeave]);
 
