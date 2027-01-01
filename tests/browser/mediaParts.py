@@ -136,11 +136,16 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         if scenario == 'stream' and split:
             preview = page.locator(".yarl__slide_current canvas")
             expect(preview).to_be_visible(timeout=6000)
+            # The first scan may not yet reach this row. Read the canvas on each
+            # frame without waiting for the slide animation to settle for a screenshot.
+            page.wait_for_function("""() => {
+                const canvas = document.querySelector(".yarl__slide_current canvas");
+                if (!canvas?.width || !canvas.height) return false;
+                const [r, g, b, alpha] = canvas.getContext("2d")
+                    .getImageData(canvas.width / 2, canvas.height / 8, 1, 1).data;
+                return alpha === 255 && r > 160 && g + b < 160;
+            }""", polling="raf", timeout=6000)
             assert not viewer.count() and held, transfers
-            # Verify actual painted pixels while the rest of the transfer is still blocked.
-            frame = Image.open(BytesIO(preview.screenshot())).convert("RGB")
-            r, g, b = frame.getpixel((frame.width // 2, frame.height // 8))
-            assert r > 160 and g + b < 160, (r, g, b)
             release()
         expect(viewer).to_be_visible(timeout=10000)
         viewer.evaluate("img => img.decode()")
@@ -162,15 +167,21 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         elif split and scenario == 'short-png':
             assert viewer.get_attribute("src").startswith("blob:"), transfers
             assert sorted(transfers) == [
-                (DIRECT, "bytes=0-524287", "fetch"),
-                (DIRECT, "bytes=524288-1901081", "fetch"),
+                (DIRECT, "bytes=0-950540", "fetch"),
+                (DIRECT, "bytes=950541-1901081", "fetch"),
             ], transfers
         elif split:
             assert viewer.get_attribute("src").startswith("blob:"), transfers
             assert all(value and kind == "fetch" for _, value, kind in transfers), transfers
             assert set(t[0] for t in transfers) == {DIRECT, selected}, transfers
-            assert (DIRECT, "bytes=0-524287", "fetch") in transfers, transfers
-            assert (selected, "bytes=524288-1048575", "fetch") in transfers, transfers
+            if scenario == "stream":
+                assert 3 <= len(transfers) <= 4, transfers
+                assert (DIRECT, "bytes=0-524287", "fetch") in transfers, transfers
+                assert (selected, "bytes=524288-1048575", "fetch") in transfers, transfers
+            else:
+                assert (DIRECT, "bytes=0-1116591", "fetch") in transfers, transfers
+                assert (selected, "bytes=1116592-2233182", "fetch") in transfers, transfers
+                assert len(transfers) == (3 if scenario == "quota" else 2), transfers
             if scenario == "quota":
                 assert sum(t[0] == selected for t in transfers) == 1, transfers
             ranges = sorted(tuple(map(int, value[6:].split("-"))) for line, value, _ in transfers

@@ -36,6 +36,7 @@ Most probes drive Edge over CDP. Browser setup and CI entry points are described
 | Command | Measures |
 | --- | --- |
 | `bun run perf:weight` | Document script URLs, raw bytes and Brotli bytes (defaults to `/`, `/about`, `/user/1`, or pass explicit routes) |
+| `bun run perf:media` | [Original transfer replay](#original-transfer-replay) on a deterministic virtual network |
 | `bun run perf:metrics` | Cold-load and tab-switch `Performance.getMetrics` deltas |
 | `bun run perf:hydration` | Server-rendered content and hydration warnings (defaults to `/`, `/about`, `/user/1`, or pass explicit routes) |
 | `bun run perf:motion` | Lazy motion warmup, indicator and route clone |
@@ -65,6 +66,16 @@ Do not treat every probe as an assertion suite. `perf:pageturn` (no blank in-vie
 - Image probes need DPR 2 and decoded bitmaps; a successful fetch alone does not establish usable image pixels.
 - Bypass Service Workers before installing CDP network stubs. `perf:sw` is the exception because the worker is its subject.
 - `perf:sw` stops the server. Page-scoped network emulation does not make the worker's separate thread offline.
+
+## Original transfer replay
+
+Run [the probe](../scripts/probes/probeMediaParts.mjs) from the repository root with Node.js 22.18 or later. It exercises the actual [range reader](request-lines.md#range-ownership-and-recovery) and SHA-512 check with synthetic streams, never live media or relay quota. Use `--against` with a trusted local reference module (for example, `--against=../baseline/lib/mediaParts.ts`) with the same `readImageParts` interface. Both versions use the current shared dependencies. Pass `--json` for per-case results.
+
+- `bun run perf:media`: 16 profiles × 5 sizes from 1 to 64 MiB, including shared direct capacity, independent routes, high setup delay, rate imbalance, stalls, resets and quota refusal.
+- `bun run perf:media --holdout --seed=71893`: four different sizes, 17 KiB instead of 32 KiB delivery chunks, and seeded ±30% changes to each configured rate and setup delay. Use a fresh seed for new validation.
+- `bun run perf:media --stress`: eight additional profiles including 4:1 rates, lost prefixes and changes after the first sample.
+
+Each case has one deterministic observation per implementation. Lower paired time ratios are better. `first`, `block` and `half` time the continuous prefix reaching 128 KiB, 512 KiB and half the file. `area` averages the time each byte joined that prefix. `finish` measures virtual transfer time in milliseconds, excluding CPU, hashing and rendering. Report the geometric mean, p95 and worst paired ratio alongside request and abort counts. `delivered` counts JavaScript stream bytes; `partialPackets` estimates bytes in incomplete simulated chunks at cancellation, not actual wire traffic. The replay does not model browser prioritization, transport congestion control or decoding. After `bun run build`, verify actual pixels, decode, Save reuse and request coverage with `node tests/browser/run.mjs --script=tests/browser/mediaParts.py`.
 
 ## About-page glass
 

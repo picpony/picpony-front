@@ -21,14 +21,19 @@ const remoteUrl = mediaUrlFor(true, 'taiwan')(source);
 const edge = acceleratedMediaUrl(source),
   relay = relayMediaUrl(source);
 const block = 512 * 1024;
-const bytes = Uint8Array.from({ length: 7 * block + 37 }, (_, i) => (i * 23) % 251);
-const proof = { size: bytes.length, sha512_hash: createHash('sha512').update(bytes).digest('hex') };
+// Keep the common fixture above the two-range limit so recovery tests also exercise the tail.
+const bytes = Uint8Array.from({ length: 11 * block + 37 }, (_, i) => (i * 23) % 251);
+const proof = proofFor(bytes);
 let reads = [];
 beforeEach(() => {
   env.reset();
   navigator.onLine = true;
   reads = [];
 });
+
+function proofFor(data, size = data.length) {
+  return { size, sha512_hash: createHash('sha512').update(data).digest('hex') };
+}
 
 function listen(reply) {
   env.setFetch(async (url, init) => {
@@ -224,7 +229,7 @@ test('only a contiguous prefix can paint; a broken range keeps its received byte
 test('a small start-time skew cannot leave the last range on a silent lane', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const data = bytes.subarray(0, block * 2);
-  const record = { size: data.length, sha512_hash: createHash('sha512').update(data).digest('hex') };
+  const record = proofFor(data);
   const first = deferred();
   listen(async (r) => {
     t.mock.timers.tick(1);
@@ -275,7 +280,7 @@ test('an almost complete peer can finish without an overlapping request', async 
 test('a nearly finished but silent tail yields just its last byte within one second', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const data = bytes.subarray(0, block * 2);
-  const record = { size: data.length, sha512_hash: createHash('sha512').update(data).digest('hex') };
+  const record = proofFor(data);
   const first = deferred();
   listen(async (r) => {
     if (r.url === edge) {
@@ -414,15 +419,38 @@ function pngRange({ start, end }, data = png, expose = false) {
   return new Response(data.slice(start, stop), { status: 206, headers });
 }
 
-test('a sub-block tail stays with its preceding range instead of incurring another handoff', async () => {
+test('a medium odd-sized original needs exactly two balanced requests on every line', async () => {
   const data = bytes.subarray(0, 2_233_183);
-  const record = { size: data.length, sha512_hash: createHash('sha512').update(data).digest('hex') };
-  listen((r) => pngRange(r, data, true));
-  assert.deepEqual((await readImageParts(relay, record)).chunks, [data]);
-  assert.deepEqual(
-    reads.map((r) => r.range),
-    ['bytes=0-524287', 'bytes=524288-1048575', 'bytes=1048576-2233182'],
-  );
+  const record = proofFor(data);
+  for (const line of [source, edge, relay, remoteUrl]) {
+    reads = [];
+    listen((r) => pngRange(r, data, true));
+    assert.deepEqual((await readImageParts(line, record)).chunks, [data]);
+    assert.deepEqual(
+      reads.map((r) => [r.url, r.range]),
+      [
+        [source, 'bytes=0-1116591'],
+        [line, 'bytes=1116592-2233182'],
+      ],
+    );
+  }
+});
+
+test('adjacent buffered halves do not cancel each other when headers arrive a few tasks apart', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const data = bytes.subarray(0, 2_233_183);
+  const record = proofFor(data);
+  for (const first of [source, relay]) {
+    reads = [];
+    listen((r) => new Promise((resolve) => setTimeout(() => resolve(pngRange(r, data)), r.url === first ? 500 : 550)));
+    const file = readImageParts(relay, record);
+    t.mock.timers.tick(500);
+    await flush();
+    assert.ok(reads.every((r) => !r.signal.aborted));
+    t.mock.timers.tick(50);
+    assert.deepEqual((await file).chunks, [data]);
+    assert.equal(reads.length, 2);
+  }
 });
 
 test('a smaller direct PNG opens and saves in two ranges in either order without a second transfer', async () => {
@@ -439,18 +467,19 @@ test('a smaller direct PNG opens and saves in two ranges in either order without
     const prefixes = [];
     viewer.watchPrefix((chunk) => prefixes.push(chunk.length));
     await flush();
-    assert.deepEqual(prefixes, expose ? [block] : []);
+    const partial = expose ? [stale.size / 2] : [];
+    assert.deepEqual(prefixes, partial);
     held.resolve();
     const blob = await viewer.result;
     assert.ok(blob);
     assert.equal(await saving, blob);
     assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), png);
-    assert.deepEqual(prefixes, expose ? [block] : [], 'do not decode the complete file as a preview');
+    assert.deepEqual(prefixes, partial, 'do not decode the complete file as a preview');
     assert.deepEqual(
       reads.map((r) => [r.url, r.range]),
       [
-        [source, 'bytes=0-524287'],
-        [source, 'bytes=524288-1901081'],
+        [source, 'bytes=0-950540'],
+        [source, 'bytes=950541-1901081'],
       ],
     );
   }
@@ -507,7 +536,7 @@ test('two direct 416 refusals never replay the first range before the only whole
 test('a direct 416 exactly at the end reuses the complete PNG prefix', async () => {
   const data = pngFixture(2 * block);
   listen((r) => (r.range ? pngRange(r, data) : wholeWithLength(data)));
-  const result = await readImageParts(source, { ...stale, size: 3 * 1024 ** 2 });
+  const result = await readImageParts(source, { ...stale, size: 2 * data.length });
   assert.deepEqual(result.chunks, [data]);
   assert.ok(reads.every((r) => r.range));
   assert.equal(reads.filter((r) => r.start === data.length).length, 1);
@@ -539,7 +568,7 @@ function wholeWithLength(data, length = data.length, type = 'image/png') {
 
 test('a 416 after progress can correct size alone when the original digest still matches', async () => {
   const data = bytes.slice(0, 2 * block);
-  const record = { ...proof, sha512_hash: createHash('sha512').update(data).digest('hex') };
+  const record = proofFor(data, proof.size);
   for (const headers of [{}, { 'content-range': `bytes */${data.length}` }]) {
     reads = [];
     listen((r) => {
@@ -557,7 +586,7 @@ test('a 416 after progress can correct size alone when the original digest still
 
 test('a clipped range cannot authorize a truncated, inconsistent or wrong-type whole response', async () => {
   const data = new Uint8Array(block + 17); // Unlike the ranges, the clean bytes match the digest.
-  const record = { ...proof, sha512_hash: createHash('sha512').update(data).digest('hex') };
+  const record = proofFor(data, proof.size);
   for (const retry of [
     () => wholeWithLength(data.slice(1), data.length),
     () => wholeWithLength(new Uint8Array(data.length + 1), data.length),
@@ -578,9 +607,9 @@ test('a clipped range cannot authorize a truncated, inconsistent or wrong-type w
   }
 });
 
-test('fast lanes expand their blocks without extra passes through a large original', async () => {
+test('equal lanes split a large original in two waves without another pass', async () => {
   const data = new Uint8Array(15 * 1024 ** 2);
-  const record = { size: data.length, sha512_hash: createHash('sha512').update(data).digest('hex') };
+  const record = proofFor(data);
   listen(
     ({ start, end }) =>
       new Response(data.subarray(start, end), { status: 206, headers: { 'content-type': 'image/png' } }),
@@ -589,12 +618,169 @@ test('fast lanes expand their blocks without extra passes through a large origin
   assert.equal(result.length, data.length);
   assert.deepEqual(
     reads.map((r) => (r.end - r.start) / block),
-    [1, 1, 2, 2, 4, 4, 8, 8],
+    [1, 1, 14, 14],
   );
   assert.equal(
     reads.reduce((total, r) => total + r.end - r.start, 0),
     data.length,
   );
+});
+
+test('steady direct reads and a peer starting during the grace period keep ownership', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const data = bytes.subarray(0, 2 * block);
+  const record = proofFor(data);
+  for (const line of [source, relay]) {
+    reads = [];
+    let tail;
+    listen((r) => {
+      if (r.start !== block) return pngRange(r, data);
+      const body = new ReadableStream({
+        start(controller) {
+          tail = controller;
+        },
+      });
+      return new Response(body, { status: 206, headers: { 'content-type': 'image/png' } });
+    });
+    const file = readImageParts(line, record);
+    t.mock.timers.tick(500);
+    await flush();
+    const steps = line === source ? 21 : 1;
+    const halfTick = line === source ? 500 : 50;
+    for (let i = 0; i < steps; i++) {
+      t.mock.timers.tick(halfTick);
+      tail.enqueue(data.slice(block + i, block + i + 1));
+      await flush();
+      t.mock.timers.tick(halfTick);
+      await flush();
+      assert.equal(reads[1].signal.aborted, false);
+    }
+    tail.enqueue(data.slice(block + steps));
+    assert.deepEqual((await file).chunks, [data]);
+    assert.equal(reads.length, 2);
+  }
+});
+
+test('a silent opening peer cannot block the prefix while a long tail is in flight', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const received = 64 * 1024;
+  listen((r) => {
+    if (r.url === relay) return new Promise(() => {});
+    if (r.start !== 2 * block) return part(r);
+    const body = new ReadableStream({
+      start(c) {
+        c.enqueue(bytes.slice(r.start, r.start + received));
+      },
+    });
+    return new Response(body, { status: 206, headers: { 'content-type': 'image/png' } });
+  });
+  const file = readImageParts(relay, proof);
+  t.mock.timers.tick(60);
+  await flush();
+  assert.equal(reads.length, 3);
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal(reads[1].signal.aborted, true);
+  assert.equal(reads[2].signal.aborted, true);
+  assert.deepEqual(
+    reads.slice(3).map((r) => [r.start, r.end]),
+    [
+      [block, 2 * block],
+      [2 * block + received, bytes.length],
+    ],
+  );
+  joined(await file);
+});
+
+test('a fresh tail does not inherit a short handoff deadline from the opening pair', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const peer = deferred();
+  const tail = deferred();
+  listen(async (r) => {
+    if (r.start === block) await peer.promise;
+    if (r.start >= 2 * block) await tail.promise;
+    return part(r);
+  });
+  const pending = readImageParts(edge, proof);
+  await flush();
+  peer.resolve();
+  await flush();
+  t.mock.timers.tick(300);
+  await flush();
+  tail.resolve();
+  joined(await pending);
+  assert.equal(reads[2].signal.aborted, false);
+  assert.equal(reads.length, 3);
+});
+
+test('both directions allocate proportional tails at 2:1 and 4:1 without a round barrier', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  for (const fast of [source, relay]) {
+    for (const ratio of [2, 4]) {
+      reads = [];
+      let slow;
+      const tail = deferred();
+      listen(async (r) => {
+        if (r.start >= 2 * block) {
+          await tail.promise;
+          return part(r);
+        }
+        if (r.url === fast) return part(r);
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.slice(r.start, r.start + block / ratio));
+            slow = () => controller.enqueue(bytes.slice(r.start + block / ratio, r.end));
+          },
+        });
+        return new Response(body, { status: 206, headers: { 'content-type': 'image/png' } });
+      });
+      const pending = readImageParts(relay, proof);
+      t.mock.timers.tick(500);
+      await flush();
+      const split = block + Math.ceil((bytes.length * ratio) / (1 + ratio));
+      assert.equal(reads.length, 3);
+      assert.equal(reads[2].url, fast);
+      assert.equal(reads[2].start, 2 * block);
+      assert.equal(reads[2].end, split);
+      slow();
+      await flush();
+      assert.equal(reads[3].start, split);
+      assert.equal(reads[3].end, bytes.length);
+      tail.resolve();
+      joined(await pending);
+      assert.equal(reads.length, 4);
+    }
+  }
+});
+
+test('a late prefix reset interrupts a long tail and resumes only the unread suffix', async () => {
+  const prefixes = [];
+  let first;
+  listen((r) => {
+    if (r.start !== 0 && r.start !== 2 * block) return part(r);
+    const body = new ReadableStream({
+      start(c) {
+        c.enqueue(bytes.slice(r.start, r.start + block / 2));
+        if (!r.start) first = c;
+      },
+    });
+    return new Response(body, { status: 206, headers: { 'content-type': 'image/png' } });
+  });
+  const run = readImageParts(relay, proof, undefined, undefined, (chunk) => prefixes.push(chunk.length));
+  await flush();
+  assert.equal(reads.length, 3);
+  first.error(new Error('late reset'));
+  await flush();
+  assert.equal(reads[2].signal.aborted, true);
+  assert.deepEqual(
+    reads.slice(3).map((r) => [r.url, r.start, r.end]),
+    [
+      [relay, block / 2, block],
+      [relay, 2.5 * block, bytes.length],
+    ],
+  );
+  joined(await run);
+  assert.deepEqual(prefixes, [block / 2, 2.5 * block, bytes.length]);
 });
 
 test('a stalled lane is aborted and the other lane takes over from the first missing byte', async (t) => {
@@ -613,13 +799,12 @@ test('a stalled lane is aborted and the other lane takes over from the first mis
   await flush();
   assert.equal(reads[1].signal.aborted, true, 'no advance of the mock clock should be required');
   joined(await run);
-  // Repair the gap before claiming the rest. Only the first 100 bytes arrived on the stalled lane.
+  // A negligible share does not earn a fourth tail assignment. Only repair the unread hole.
   assert.deepEqual(
     reads.slice(2).map(({ url, start, end }) => [url, start, end]),
     [
-      [source, 2 * block, 4 * block],
+      [source, 2 * block, bytes.length],
       [source, block + 100, 2 * block],
-      [source, 4 * block, bytes.length],
     ],
   );
 });

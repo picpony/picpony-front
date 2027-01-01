@@ -11,7 +11,8 @@ export type OriginalProof = Partial<SplitProof>;
 const MiB = 1024 * 1024;
 export const MEDIA_STALL_MS = 20_000;
 const FIRST_BLOCK = MiB / 2;
-const MAX_BLOCK = 4 * MiB;
+const TWO_RANGE_LIMIT = 4 * MiB;
+const MIN_PEER_PROGRESS = FIRST_BLOCK / 4;
 const MIN_FINISH_MS = 100;
 const MAX_IDLE_TAIL_MS = 1000;
 
@@ -21,7 +22,7 @@ type ReadResult = 'complete' | 'unsupported' | 'failed';
 type SpanResult = ReadResult | FileLength; // A length alone requires a clean read.
 type ReadMode =
   { acceptWhole: (length: FileLength) => boolean; acceptEnd: (end: FileLength) => boolean } | { retry: FileLength };
-type Lane = { url: string; block: number; retired: boolean };
+type Lane = { url: string; retired: boolean; firstByte?: number };
 type Active = {
   lane: Lane;
   span: Span;
@@ -172,21 +173,37 @@ async function readSpan(
   }
 }
 
-/** Compare a straggler's ETA with the cost of a fresh read at the idle lane's rate.
- * Include a round for setup. Compare elapsed times, not which request started a tick earlier. */
-function handoffDelay(finished: Active, other: Active) {
+/** The first two reads start together. Above the two-request limit, their bytes over
+ * that same interval estimate the throughput ratio without an extra round trip. */
+function nextBoundary(cursor: number, size: number, opening: number, peer?: Active) {
+  if (cursor < 2 * opening) return Math.min(cursor + opening, size);
+  if (cursor !== 2 * opening || !peer) return size;
+
+  // The fast lane already owns its opening block. Skip the peer’s block too.
+  const received = peer.span.start - peer.from;
+  const share = Math.ceil((size * opening) / (opening + received));
+  const end = opening + share;
+  return size - end < FIRST_BLOCK ? size : end;
+}
+
+/** Include a setup allowance, not the full time to transfer the previous block. */
+function handoffDelay(finished: Active, other: Active, last: boolean) {
   const now = Date.now();
   const duration = Math.max(1, now - finished.started);
   const age = Math.max(1, now - other.started);
   const rate = (finished.span.end - finished.from) / duration;
   const remaining = other.span.end - other.span.start;
   const received = other.span.start - other.from;
-  const cost = duration + remaining / rate;
+  // The winner may have been buffered and arrived only a task ahead of its peer.
+  // Allow a short grace period only when setup dominated the entire final read.
+  const streaming = now - (finished.lane.firstByte ?? now);
+  if (last && !received && age < MAX_IDLE_TAIL_MS && streaming < duration / 4) return MIN_FINISH_MS;
+  const cost = Math.max(MIN_FINISH_MS, duration / 4 + remaining / rate);
   const eta = received ? (remaining * age) / received : Infinity;
   // An earlier interval has been overtaken. A later one may have started in this same turn.
   const behind = other.from < finished.from || age >= Math.max(MIN_FINISH_MS, duration / 2);
-  if (behind && eta > 2 * cost) return 0;
-  return Math.min(MEDIA_STALL_MS, Math.max(MIN_FINISH_MS, cost));
+  if (behind && eta > 1.5 * cost) return 0;
+  return Math.min(MEDIA_STALL_MS, cost);
 }
 
 /** Monotonic allocation: at most two owners and one hole left by a retired lane.
@@ -199,8 +216,8 @@ async function assemble(
   onPrefix?: Prefix,
 ): Promise<{ status: ReadResult; limit: FileLength }> {
   const direct = directMediaUrl(selected);
-  const lanes = [direct, selected].map((url) => ({ url, block: FIRST_BLOCK, retired: false }));
-  const smallDirect = direct === selected && out.length <= 2 * MiB;
+  const lanes = [direct, selected].map((url) => ({ url, retired: false }));
+  const opening = out.length <= TWO_RANGE_LIMIT ? Math.ceil(out.length / 2) : FIRST_BLOCK;
   let limit = { size: out.length, exact: true };
   const active = new Map<Lane, Active>();
   let cursor = 0;
@@ -212,12 +229,15 @@ async function assemble(
   const stop = () => {
     for (const job of active.values()) job.request.abort();
   };
-  // Allow steady progress within the measured finish budget, but not a silent tail.
-  const guardTail = (job: Active, budget: number) => {
+  // Only a measured handoff has a finish budget. A grace period waits for the
+  // first byte, not the entire file; ordinary progress renews the idle check.
+  const guardTail = (job: Active, budget = Infinity) => {
     const { start } = job.span;
     const wait = Math.min(MAX_IDLE_TAIL_MS, budget);
     deadline = setTimeout(() => {
-      if (job.span.start === start || wait === budget) job.request.abort();
+      if (job.span.start === start) job.request.abort();
+      else if (start === job.from) guardTail(job);
+      else if (wait === budget) job.request.abort();
       else guardTail(job, budget - wait);
     }, wait);
   };
@@ -234,13 +254,16 @@ async function assemble(
       onPrefix(out.subarray(0, ready), limit.size);
     }
   };
-  const retire = (job: Active) => {
+  const release = (job: Active) => {
     active.delete(job.lane);
-    job.lane.retired = true;
     job.request.abort();
     // A hole contiguous with unassigned bytes can be filled by the same request.
     if (job.span.end === cursor) cursor = job.span.start;
     else gap = job.span;
+  };
+  const retire = (job: Active) => {
+    job.lane.retired = true;
+    release(job);
   };
   const claim = (lane: Lane) => {
     if (lane.retired || active.has(lane)) return;
@@ -249,10 +272,8 @@ async function assemble(
     if (!span) {
       const { size } = limit;
       if (cursor === size) return;
-      // For small direct files the second request owns the entire tail. No probe or third range.
-      const single = (smallDirect && cursor > 0) || lanes.some((l) => l.retired);
-      // Do not start another request for less than one initial block.
-      const end = single || size - cursor < lane.block + FIRST_BLOCK ? size : cursor + lane.block;
+      const [peer] = active.values();
+      const end = lanes.some((l) => l.retired) ? size : nextBoundary(cursor, size, opening, peer);
       span = { start: cursor, end };
       cursor = end;
     }
@@ -290,10 +311,15 @@ async function assemble(
       return true;
     };
     const started = Date.now();
+    lane.firstByte = undefined;
+    const report = (n: number) => {
+      lane.firstByte ??= Date.now();
+      progress(n);
+    };
     const done = new Promise<SpanResult>((resolve) => {
       // Even a fetch which settles late after abort cannot keep the lane occupied.
       request.signal.addEventListener('abort', () => resolve('failed'), { once: true });
-      void readSpan(lane.url, span, out, request, progress, { acceptWhole, acceptEnd }).then(resolve);
+      void readSpan(lane.url, span, out, request, report, { acceptWhole, acceptEnd }).then(resolve);
     });
     active.set(lane, { lane, span, from: span.start, started, request, done });
   };
@@ -318,23 +344,29 @@ async function assemble(
         if (result === 'failed' && job.span.start === job.span.end) return { status: 'failed', limit };
         if (result === 'unsupported') unsupported++;
         retire(job);
+        // Repair a broken prefix before waiting on a potentially file-sized tail.
+        // Release only its unread suffix; the same healthy lane resumes after the gap.
+        const [tail] = active.values();
+        if (gap && tail && tail.from >= 2 * opening && tail.span.end === cursor && tail.span.start < cursor)
+          release(tail);
         continue;
       }
       active.delete(job.lane);
-      if (Date.now() - job.started < 1200) job.lane.block = Math.min(MAX_BLOCK, job.lane.block * 2);
       const [other] = active.values();
       if (!other || other.span.start === other.span.end) continue;
-      if (smallDirect) {
-        // Finishing one of two unequal ranges first is not evidence of a slower route.
-        guardTail(other, MEDIA_STALL_MS);
+      const last = cursor === limit.size;
+      // Give a productive opening lane its weighted share. Compare finish times
+      // only within a wave, never against a fresh tail or the same final URL.
+      const newTail = job.from < 2 * opening && other.from >= 2 * opening;
+      if (newTail && !last) continue;
+      const productive = !last && other.span.start - other.from >= MIN_PEER_PROGRESS;
+      if (productive || newTail || (last && selected === direct)) {
+        guardTail(other);
         continue;
       }
-      // A blocked prefix holds up painting even if more ranges are still available.
-      const last = cursor === limit.size;
-      if (!last && other.from > job.from) continue;
-      const delay = handoffDelay(job, other);
+      const delay = handoffDelay(job, other, last);
       if (!delay) retire(other);
-      else if (last) guardTail(other, delay);
+      else guardTail(other, last ? delay : undefined);
     }
   } finally {
     clearTimeout(deadline);

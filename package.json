@@ -67,6 +67,7 @@
     "net:tabnav": "node scripts/audit/netAuditTabNav.mjs",
     "net:shot": "node scripts/audit/netAuditShot.mjs",
     "perf:weight": "node scripts/probes/probeWeight.mjs",
+    "perf:media": "node scripts/probes/probeMediaParts.mjs",
     "perf:metrics": "node scripts/probes/probeMetrics.mjs",
     "perf:hydration": "node scripts/probes/probeHydration.mjs",
     "perf:motion": "node scripts/probes/probeMotion.mjs",
