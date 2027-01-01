@@ -997,6 +997,24 @@ def verify(browser, base, upstream, width, scheme, motion):
         assert byline.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), width
         pager = main.locator("[data-tab-pane=forum] [data-pagination]")
         expect(pager).to_have_css("margin-top", "24px" if compact else "32px")
+
+        page, main = visit("/block-groups")
+        main.get_by_role("button", name="新建屏蔽组").click()
+        dialog = page.get_by_role("dialog", name="新建屏蔽组")
+        for label in ("暂无隐藏标签", "暂无遮挡标签"):
+            hint = dialog.get_by_text(label, exact=True)
+            expect(hint).to_be_visible()
+            dx, dy = hint.evaluate("""el => {
+                const well = el.closest("[data-tag-well]").getBoundingClientRect();
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                const text = range.getBoundingClientRect();
+                const line = el.getBoundingClientRect();
+                return [text.x + text.width / 2 - (well.x + well.width / 2),
+                        line.y + line.height / 2 - (well.y + well.height / 2)];
+            }""")
+            assert abs(dx) <= 1 and abs(dy) <= 1, (width, label, dx, dy)
+
         assert not errors, errors
         print(f"PASS: {width}px {scheme}/{motion} shared geometry and keyboard transitions", flush=True)
     finally:

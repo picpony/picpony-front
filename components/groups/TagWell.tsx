@@ -60,6 +60,7 @@ export default function TagWell({
   const headingId = useId();
   const errorId = useId();
   const removalFocus = useChipRemovalFocus(fallbackFocus);
+  const isEmpty = tags.length === 0;
   const over = max !== undefined && tags.length > max;
   return (
     <section aria-labelledby={headingId} className={className}>
@@ -80,11 +81,15 @@ export default function TagWell({
       <FollowHeight watch={tags.length}>
         <div
           {...removalFocus}
-          role={tags.length > 0 ? 'list' : undefined}
+          data-tag-well=""
+          role={isEmpty ? undefined : 'list'}
           aria-describedby={error ? errorId : undefined}
-          className="flex min-h-14 flex-wrap content-start items-center gap-2 rounded-md bg-surface-container-highest p-3 forced-boundary"
+          className={cn(
+            'flex min-h-14 items-center rounded-md bg-surface-container-highest p-3 forced-boundary',
+            isEmpty ? 'justify-center' : 'flex-wrap content-start gap-2',
+          )}
         >
-          {tags.length === 0 ? (
+          {isEmpty ? (
             <EmptyState size="inline" className="py-0" title={empty} />
           ) : (
             tags.map((tag) => (
