@@ -21,13 +21,8 @@ export function tagGroupSearchHref(tags: readonly string[]): string {
 }
 
 /**
- * One 标签组, in the groups' shared row (`GroupRow`): its name and size, its tags, and the things
- * done with it. 搜索 (the group as one search, the original's 搜搜这个组合) is the row's own action,
- * so it is the trailing control with a container; 复制分享链接 (a link that opens that search for
- * somebody else), 编辑 and 删除 are in the ⋮, whose spinner says a link is being made.
- *
- * A group with no tags (an old one, or one imported empty) has nothing to search or share: both
- * are unavailable, and the row says what is missing.
+ * 搜索 runs the whole tag group as one query. The overflow menu offers 复制分享链接,
+ * 编辑 and 删除. Empty groups cannot be searched or shared.
  */
 function TagGroupRow({
   group,

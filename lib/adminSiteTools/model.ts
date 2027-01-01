@@ -7,6 +7,7 @@ import {
   type MediaTrafficPatch,
 } from '@/lib/mediaControl';
 import { isMediaMethod, REMOTE_RELAY_ORIGIN, REMOTE_RELAY_METHOD } from '@/lib/mediaRoute';
+import { validThirdPartyOrigin } from '@/lib/routePlan';
 
 export type Row = Record<string, unknown>;
 export type Values = Record<string, string | boolean | string[]>;
@@ -171,7 +172,7 @@ export const modeFields: FieldSpec[] = [
     label: '解析模型',
     options: [
       { value: 'off', label: '关闭智能解析' },
-      { value: 'legacy', label: '原有模型' },
+      { value: 'legacy', label: '本机召回模型' },
       { value: 'qwen', label: 'Qwen 智能解析' },
     ],
   },
@@ -219,12 +220,6 @@ export const galleryRouteFields: FieldSpec[] = [
     kind: 'textarea',
     optional: true,
     helper: '每行一个 HTTPS 站点根地址，最多 10 个',
-  },
-  {
-    key: 'third_party_pass_api_key',
-    label: '允许旧版客户端向第三方传递 API Key',
-    kind: 'boolean',
-    helper: '仅向首选地址转发客户端自行提供的密钥，自动换站后关闭。不影响本站绑定的密钥。',
   },
 ];
 export const apiRouteFields: FieldSpec[] = [
@@ -1270,19 +1265,16 @@ export function routePayload(values: Values): Row {
   const body = fieldsPayload(apiRouteFields, { force_media_acceleration: false, ...values });
   const urls = text(body.third_party_urls)
     .split(/[\s,，]+/)
-    .filter(Boolean);
-  if (
-    (body.policy === 'third_party' && !urls.length) ||
-    urls.some((u) => !webUrl(u, true) || !u.startsWith('https://') || /[?#]/.test(u))
-  )
+    .filter(Boolean)
+    .map(validThirdPartyOrigin);
+  if ((body.policy === 'third_party' && !urls.length) || urls.includes(''))
     throw new FormProblem({
       third_party_urls: '请填写有效的 HTTPS 第三方站点地址，不含路径、账号或查询参数',
     });
-  // The confirmation must list exactly the origins the relay policy can keep, in order.
-  const origins = new Set(urls.map((url) => new URL(url).origin));
+  // Keep the preferred origin first when canonicalising duplicate candidates.
+  const origins = new Set(urls);
   if (origins.size > 10) throw new FormProblem({ third_party_urls: '最多可设置 10 个第三方站点地址' });
   body.third_party_urls = [...origins].join('\n');
-  if (body.policy !== 'third_party') body.third_party_pass_api_key = false;
   return body;
 }
 

@@ -1,10 +1,9 @@
 /**
- * 标签订阅 without a browser: the six operations' wire on the Rust routes (`lib/api/tagSubscriptions.ts`), the live count a
- * subscription starts from (the original front end's two Derpibooru reads, an alias followed to
- * its tag, a tag that does not exist, a rate limit surfacing as itself), Philomena's slugs, the
- * subscription's address, and the sync (`components/subscriptions/sync.ts`) — its batches under one
- * `sync_id` (a UUID), its finalise, its stamp and schedule, and what a failure, a rate limit and a
- * sign-out midway leave behind.
+ * 标签订阅 without a browser: the six Rust operations (`lib/api/tagSubscriptions.ts`), initial
+ * Derpibooru counts (name and alias lookups, missing tags and rate limits), Philomena slugs
+ * and subscription links. Sync tests (`components/subscriptions/sync.ts`) cover batches under
+ * one `sync_id` (a UUID), finalisation, timestamp, schedule and the state left by a failure,
+ * rate limit or sign-out during sync.
  */
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
@@ -203,7 +202,7 @@ test('an alias record (0 pictures) is followed to the tag it stands for, and the
   );
 });
 
-test('an alias found only in a tag’s list of aliases resolves through the original’s second read', async () => {
+test('the second search resolves an alias listed only on its canonical tag', async () => {
   const found = await api.lookupDerpiTag('dashie');
   assert.deepEqual(found, { name: 'rainbow dash', count: 315460, aliasOf: 'dashie' });
   const [exact, loose] = derpiCalls();
@@ -640,7 +639,7 @@ test('the gallery reads one literal term, newest first, inside the device’s ex
 
 // --- what a subscriber is told ----------------------------------------------------------------
 
-test('a subscribe says what happened, in the original’s words where it had them', () => {
+test('subscription messages distinguish success, aliases, duplicates, missing tags and errors', () => {
   assert.deepEqual(actions.subscribeMessage({ kind: 'done', tagName: 'fluttershy', count: 290010, aliasOf: null }), [
     `已订阅「fluttershy」，当前记录 ${formatCount(290010)} 张图片`,
     'success',

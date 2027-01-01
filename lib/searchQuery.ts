@@ -39,7 +39,7 @@ export const DERPI_EVERYTHING_FILTER_ID = '56027';
 
 /**
  * Removing the local exclusions does not disable Derpibooru's default filter.
- * Developer image and comment reads use its Everything preset (56027), as the original frontend does.
+ * Developer image and comment reads use its Everything preset (56027).
  * Shared by SSR and the client, before a proxy wraps the URL; other endpoints are unchanged.
  */
 export function withDerpiContentFilter(url: string, contentFilter: unknown): string {
@@ -248,7 +248,7 @@ export function buildSearchQueryFrom(
   }
 
   /* Developer mode with no extra filter leaves an empty keyword, which Derpibooru
-     treats as "unspecified"; `*` (the old frontend's "everything") keeps it explicit. */
+     treats as "unspecified"; `*` explicitly matches everything. */
   return encodeURIComponent(tags || '*');
 }
 
@@ -325,7 +325,7 @@ export function parseBrowsingFingerprint(raw: string | undefined): QuerySettings
 // The user's text, as /search reads it
 // ---------------------------------------------------------------------------
 
-/** Han ideographs: the original front end's test for "this needs the semantic parse". */
+/** Semantic parsing requires at least one Han ideograph. */
 const CJK = /[㐀-鿿]/;
 
 export function hasCjk(text: string): boolean {
@@ -333,9 +333,8 @@ export function hasCjk(text: string): boolean {
 }
 
 /**
- * Syntax the semantic parse must not rewrite — a boolean operator, a group, or a negation /
- * fuzzy / boost mark at the start of a term. Verbatim from the original front end, so a query
- * one of them sends to the model the other does too.
+ * The semantic parser must not rewrite boolean operators, groups or a leading negation,
+ * fuzzy or boost mark on a term.
  */
 const ADVANCED_SYNTAX = /(?:\bAND\b|\bOR\b|\|\||&&|\([^)]*\)|(?:^|[,\s])[-!~][^\s,]+)/i;
 
@@ -624,8 +623,8 @@ export function excludedTermsIn(query: string, excluded: ReadonlySet<string>): s
  * The exclusions, applied to pictures that did not come from a query — 以图搜图's results come
  * from a separate service that knows nothing of this device's settings. The same rules as the
  * query's `-tag` terms: the public blacklist, every excluded tag, and (with 只看小马) at least one
- * pony tag. An untagged record passes, as it did in the original front end: a partial row is no
- * evidence either way.
+ * pony tag. A partial record with no tags cannot establish a tag match, so only the blacklist
+ * applies to it.
  */
 export function imageFilterFor(
   s: QuerySettings,

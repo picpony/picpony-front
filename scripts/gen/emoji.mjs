@@ -1,19 +1,14 @@
 /**
  * Verifies or writes `lib/generated/emoji.ts`: the pony emoji the message composer offers — every
  * PNG in `public/img/emoji`, in the order below, with its Chinese name and intrinsic size — and the
- * everyday Unicode set the original front end's picker offered.
+ * picker's everyday Unicode set.
  *
  *     node scripts/gen/emoji.mjs           verify (default; same as `--check`)
  *     node scripts/gen/emoji.mjs --check   exit 1 if the file is stale or the table and folder disagree
  *     node scripts/gen/emoji.mjs --write   regenerate `lib/generated/emoji.ts`
  *
- * The list used to be a server action reading the folder on every visit of /messages — a POST
- * per mount, in filesystem order, dependent on `public/` sitting under the server's working
- * directory. It is static data now, and the table here is its authority: the names are the
- * community's (小马中文维基 / EquestriaCN), the order groups a character's faces together.
- *
- * `$emoji_<name>$` in a message is the wire format this front end has always sent; the
- * renderer maps it back to the picture.
+ * This static table groups faces by character and uses community names (小马中文维基 / EquestriaCN).
+ * The message renderer maps each `$emoji_<name>$` token back to its picture.
  */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -106,9 +101,8 @@ const TABLE = [
 ];
 
 /**
- * The original front end's picker, minus the two Emoji 14 faces (heart hands, salute) that
- * systems a few years old draw as an empty box — that picker drew every glyph as a Twemoji
- * image, this one uses the system's own font.
+ * The picker uses the system font rather than Twemoji images. Omit the Emoji 14 heart hands and
+ * saluting face because some older systems display them as empty boxes.
  */
 const UNICODE = [
   '😀',

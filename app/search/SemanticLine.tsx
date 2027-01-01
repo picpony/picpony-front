@@ -39,8 +39,7 @@ interface SemanticLineProps {
  * were. One height for all of them, so the row changing its mind never moves the results under
  * it; and the tags are one scrolling line of chips for the same reason.
  *
- * What the old front end said in a transient toast (已转换为标签：…) stays on screen here, as
- * chips: each can be left out of the search, and 搜索原文 runs the words as typed instead.
+ * Each chip can be excluded from the search. `搜索原文` searches the words as typed instead.
  */
 export default function SemanticLine({ state, onSearchOriginal, onUseTags, onToggleTag, onRetry }: SemanticLineProps) {
   let body: ReactNode;

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { REPO_ROOT, plain, readRepoFile } from '../helpers/env.mjs';
+import { REPO_ROOT, plain } from '../helpers/env.mjs';
 import { createTsLoader } from '../helpers/vmLoader.mjs';
 
 const root = REPO_ROOT;
@@ -1075,18 +1075,6 @@ test('P6-F3: saving a tag without touching its names sends them as stored; 、 i
   assert.equal(model.sameTag('tag-2', 'tag-20'), false);
 });
 
-test('P6-O1: the import tools, their proxy routes and the PHP proxy are gone with their backend', () => {
-  for (const file of [
-    'lib/adminCatalogTools/importClient.ts',
-    'lib/adminCatalogTools/importProxy.ts',
-    'app/admin/import-tools/images/route.ts',
-    'app/admin/import-tools/dictionary/route.ts',
-    'app/api.php/[[...path]]/route.ts',
-  ]) {
-    assert.throws(() => readRepoFile(file), /ENOENT/, file);
-  }
-});
-
 test('P6-O2: a shop picture must be a media path or an HTTPS address without credentials', () => {
   const { shopPayload } = load('components/admin/shop.ts');
   const form = (imageUrl) => ({
@@ -1192,16 +1180,11 @@ test('D1: each flag is independent and old rows survive a partial form', () => {
   assert.equal(m.tagSavePayload(plainForm, row).sensitive, true);
 });
 
-test('feedback separates legacy suggestions, never copying the reason or duplicating an alias', () => {
+test('feedback uses only the explicit suggestion, never copying the reason or duplicating an alias', () => {
   const { reportText, withSuggestion } = load('components/admin/glossary/model.ts');
-  const legacy = reportText({ content: '原作译名\n建议的正确翻译：小皮' });
-  assert.equal(legacy.reason, '原作译名');
-  assert.equal(legacy.suggestion, '小皮');
-  for (const content of ['请检查描述', '我认为建议的正确翻译：应该是……', '建议的正确翻译：\n请核实']) {
-    assert.equal(reportText({ content }).suggestion, '');
-  }
-  assert.equal(reportText({ content: '建议的正确翻译：示例', suggestion: '' }).suggestion, '');
-  assert.equal(reportText({ content: '建议的正确翻译：示例', suggestion: '小皮' }).suggestion, '小皮');
+  const content = '原作译名\n建议的正确翻译：示例';
+  assert.deepEqual(plain(reportText({ content, suggestion: '' })), { reason: content, suggestion: '' });
+  assert.deepEqual(plain(reportText({ content, suggestion: ' 小皮 ' })), { reason: content, suggestion: '小皮' });
   assert.equal(withSuggestion('小皮，皮皮', '皮皮'), '小皮，皮皮');
   assert.equal(withSuggestion('', '小皮'), '小皮');
 });

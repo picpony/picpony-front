@@ -1,5 +1,5 @@
 /**
- * Shared BBCode and announcement HTML sanitization fixtures used by both the pure Node unit tests
+ * Shared BBCode and Markdown security fixtures used by both the pure Node unit tests
  * (`tests/unit/bbcodeSecurity.test.mjs`, `tests/unit/sanitizeHtml.test.mjs`) and the browser
  * Playwright suites (`tests/browser/security.mjs`, `tests/browser/sanitizeHtml.mjs`).
  */
@@ -83,7 +83,10 @@ export const BBCODE_HTML_CONVERSIONS = [
   ['<p><br></p><p>after a blank line</p><p><br></p>', 'after a blank line'],
 ];
 
-export const HTML_ATTACKS = [
+export const ANNOUNCEMENT_ATTACKS = [
+  '[链接](javascript:alert%281%29)',
+  '[链接](java&#x09;script:alert%281%29)',
+  '![图片](data:image/svg+xml;base64,PHN2Zy8+)',
   '<img src=x onerror="globalThis.__reviewExecuted=1">',
   '<a href="javascript:globalThis.__reviewExecuted=1">click</a>',
   '<a href="java&#x09;script:globalThis.__reviewExecuted=1">click</a>',
@@ -94,7 +97,7 @@ export const HTML_ATTACKS = [
   "<img src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>\">",
   '<svg><a xlink:href="javascript:alert(1)">SVG</a><script>alert(1)</script></svg>',
   '<math><mtext><table><mglyph><style><!--</style><img title="--><img src=1 onerror=alert(1)>">',
-  '<iframe srcdoc="<script>alert(1)</script>"></iframe><object data="/api.php"></object><embed src="/x.swf">',
+  '<iframe srcdoc="<script>alert(1)</script>"></iframe><object data="/x"></object><embed src="/x.swf">',
   '<p style="position:fixed;inset:0;background:url(https://example.invalid/)">text</p>',
   '<form id="location"><input name="cookie" autofocus onfocus="alert(1)"></form>',
   '<form><input name="attributes"><input name="firstChild"><input name="nextSibling"><input name="localName"><img src=x onerror="globalThis.__reviewExecuted=1"></form>',
@@ -105,5 +108,8 @@ export const HTML_ATTACKS = [
   '<title>secret-title</title><textarea>secret-textarea</textarea><xmp>secret-xmp</xmp><p>visible</p>',
 ];
 
-export const HTML_ARTICLE =
-  '<h2>公告</h2><p>正文 <strong>重点</strong> <em>强调</em> <a href="https://example.test/?a=1&amp;b=2">链接</a> <a href=" mailto:hi@picpony.top?subject=Hello World ">邮件</a></p><ul><li>一</li><li>二</li></ul><blockquote>引用</blockquote><table><tr><th colspan="+2">列</th><td colspan=" 2 ">值</td></tr></table>';
+export const ANNOUNCEMENT_MARKDOWN = [
+  '## 公告',
+  '**重点** [链接](https://example.test/) [邮件](mailto:hi@picpony.top)',
+  '| 列 |\n| --- |\n| 值 |',
+].join('\n\n');

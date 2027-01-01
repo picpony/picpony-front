@@ -40,9 +40,8 @@ function validLink(text: string): string | null {
 }
 
 /**
- * 以图搜图: a picture from this device, or one at a link — the original front end's two
- * sources, here in one form rather than behind a mode switch: picking a file clears the link and
- * typing a link clears the file, so what 开始搜索 will send is always the one thing on screen.
+ * `以图搜图` accepts one source at a time. Picking a file clears the link and typing a link
+ * clears the file, so `开始搜索` sends only the source shown.
  *
  * **It reports nothing itself.** A result goes to `onResult` and the screen that opened the
  * dialog shows it — once. The dialog and the page each used to raise a toast on top of the

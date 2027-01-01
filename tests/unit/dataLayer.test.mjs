@@ -1,8 +1,8 @@
 /**
  * Data-layer guards, with no live service: the route policy's bounded wait, API line resolution
- * and retired-policy degradation, the SSR feed's backoff and its two unseeded feeds, the browsing
+ * and unknown-policy handling, the SSR feed’s backoff and its two unseeded feeds, the browsing
  * cookie's unmirrorable marker, a failed policy read keeping the public rules, blocked-storage
- * sign-in, Escape inside a field, canonical Derpibooru URLs, and key-routing rules.
+ * sign-in, Escape inside a field, canonical Derpibooru URLs, and anonymous gallery routing.
  */
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
@@ -160,15 +160,14 @@ test('only a valid, active media pin survives a refresh, and an older refresh ca
   assert.deepEqual(requests, Array(6).fill('/api/v1/routing-policy'));
 });
 
-test('auto resolves between picpony_api and direct from the API relay preference, and retired api_accel degrades to auto', (t) => {
+test('auto follows the relay preference, and unknown policies fall back to auto', (t) => {
   t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'auto' }));
   env.values.set(LS_KEYS.useApiRelay, 'true');
   assert.equal(route.resolveApiLine(), 'picpony_api');
   env.values.set(LS_KEYS.useApiRelay, 'false');
   assert.equal(route.resolveApiLine(), 'direct');
 
-  /* A retired `api_accel` policy degrades cleanly to `auto` instead of pinning a dead host. */
-  route.applySavedRoutePolicy({ global_api_route_policy: 'api_accel' });
+  route.applySavedRoutePolicy({ global_api_route_policy: 'unknown' });
   assert.equal(route.apiPolicy(), 'auto');
   assert.equal(route.resolveApiLine(), 'direct');
 
@@ -261,6 +260,22 @@ test('SSR gallery restrictions include the safety margin even with a longer Retr
   assert.equal((await fetchDerpiSeed('/images/322')).status, 200);
 });
 
+test('SSR gallery reads refuse credentialed URLs before any upstream fetch', async () => {
+  const { fetchDerpiSeed } = await import('@/lib/derpi.server');
+  const calls = [];
+  env.setFetch(async (url, init) => {
+    calls.push({ url, init });
+    return json({ images: [] });
+  });
+  assert.equal(await fetchDerpiSeed('/search/images?q=pony&key=private'), null);
+  assert.equal(await fetchDerpiSeed('/images/123?%6Bey=private'), null);
+  assert.equal(calls.length, 0);
+  assert.equal((await fetchDerpiSeed('/search/images?q=pony')).status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.credentials, 'omit');
+  assert.equal(calls[0].init.redirect, 'error');
+});
+
 test('a failed SSR bootstrap omits inline filters/blacklist so the browser fetches live policy and public rules', async () => {
   clearBlockFiltersMemo();
   clearPublicBlacklistMemo();
@@ -293,7 +308,7 @@ test('a failed SSR bootstrap omits inline filters/blacklist so the browser fetch
         fetched.push(pathname);
         if (pathname === '/api/v1/routing-policy') {
           return json({
-            policy: { api_policy: 'direct', third_party_url: null, third_party_pass_api_key: false },
+            policy: { api_policy: 'direct', third_party_url: null },
             revision: 1,
           });
         }
@@ -377,10 +392,10 @@ test('Escape belongs to a field while the user types in it or composes with an I
 });
 
 test('P2-F3: only the host is canonicalised, never a query that mentions trixiebooru', () => {
-  const searched = 'https://trixiebooru.org/api/v1/json/search/images?q=source_url%3A*trixiebooru.org*&key=k';
+  const searched = 'https://trixiebooru.org/api/v1/json/search/images?q=source_url%3A*trixiebooru.org*&page=2';
   assert.equal(
     route.canonicalDerpiUrl(searched),
-    'https://derpibooru.org/api/v1/json/search/images?q=source_url%3A*trixiebooru.org*&key=k',
+    'https://derpibooru.org/api/v1/json/search/images?q=source_url%3A*trixiebooru.org*&page=2',
   );
   /* The query used to be rewritten and the host left as it was when the query came first. */
   const queryFirst = 'https://derpibooru.org/api/v1/json/search/images?q=trixiebooru.org';
@@ -398,22 +413,23 @@ test('P2-F3: only the host is canonicalised, never a query that mentions trixieb
     /trixiebooru\.org/,
     'the search the user typed reaches the relay intact',
   );
-  assert.equal(new URL(inner).searchParams.get('key'), 'k');
-  assert.ok(route.carriesApiKey(searched));
-  assert.ok(!route.carriesApiKey('https://derpibooru.org/api/v1/json/images/1?keyword=x'));
+  assert.equal(new URL(inner).searchParams.get('page'), '2');
 });
 
-test('P2-O1: a write keeps its key — to Derpibooru itself when the third party is not trusted with keys', (t) => {
+test('no base gallery line builds a URL containing credentials', (t) => {
   t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'auto' }));
-  const write = 'https://derpibooru.org/api/v1/json/images?key=abcdefghij0123456789';
   route.applySavedRoutePolicy({
     global_api_route_policy: 'third_party',
-    global_api_third_party_url: 'https://tx.pone.quest',
-    global_api_third_party_pass_api_key: false,
+    global_api_third_party_url: 'https://mirror.example',
   });
-  assert.equal(route.applyApiLineToWrite(write), write);
-  route.applySavedRoutePolicy({ global_api_third_party_pass_api_key: true });
-  assert.equal(route.applyApiLineToWrite(write), 'https://tx.pone.quest/api/v1/json/images?key=abcdefghij0123456789');
-  route.applySavedRoutePolicy({ global_api_route_policy: 'auto' });
-  assert.equal(route.applyApiLineToWrite(write), write);
+  for (const line of ['direct', 'picpony_api', 'third_party']) {
+    for (const url of [
+      'https://derpibooru.org/api/v1/json/images?key=private&key=other',
+      'https://trixiebooru.org/api/v1/json/images?q=pony&%6bey=private',
+      'https://derpibooru.org/api/v1/json/images?KEY=private',
+      'https://user:private@derpibooru.org/api/v1/json/images',
+    ]) {
+      assert.throws(() => route.buildApiLineUrl(url, line), { kind: 'invalid', retryable: false });
+    }
+  }
 });

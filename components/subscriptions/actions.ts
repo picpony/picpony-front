@@ -88,8 +88,8 @@ function within(promise: Promise<unknown>, ms: number): Promise<void> {
 }
 
 /**
- * Subscribe, in the original front end's two steps: the live count from Derpibooru first — it
- * is what the subscription starts from — then `add_tag_subscription` with it.
+ * Fetch the live image count from Derpibooru, then pass it to `addTagSubscription` as the
+ * baseline for detecting new pictures.
  *
  * The lookup is a Derpibooru-lane read (`derpiTagCount`), forced fresh: a count from before the
  * last minute's uploads would report them as new on the next sync. An alias is subscribed under
@@ -168,9 +168,8 @@ export async function unsubscribeConfirmed(token: string, tagName: string): Prom
 const seenInFlight = new Set<string>();
 
 /**
- * The subscription's new pictures have been opened: its count drops at once, here and in the
- * drawer, and the backend is told. A failure is the original front end's too — ignored: the
- * next read of the list brings the count back, which is the honest result.
+ * Clear the new-picture count in both the list and the drawer as soon as the pictures open.
+ * If the write fails, leave the local count at zero until the next read restores the server count.
  */
 export function markSubscriptionSeen(token: string, tagName: string): void {
   const wanted = normaliseTagName(tagName);

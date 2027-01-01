@@ -173,7 +173,7 @@ test('one line-break rule: a newline is a break, a blank line a paragraph (R6-04
   assert.equal(bb.bbcodeToSafeHtml('一\n\n二'), '<p>一</p><p>二</p>');
 });
 
-test('the original front end’s alignment and highlight render, and a colour is kept legible (R6-043)', () => {
+test('BBCode renders alignment and highlights and keeps text colours legible (R6-043)', () => {
   assert.equal(bb.bbcodeToSafeHtml('[right]r[/right]'), '<div style="text-align:right;"><p>r</p></div>');
   assert.equal(bb.bbcodeToSafeHtml('[center]c[/center]'), '<div style="text-align:center;"><p>c</p></div>');
   assert.equal(
@@ -320,7 +320,7 @@ test('canonical in-app links resolve to app routes; short links, API and externa
   assert.equal(inAppHref(`${site}/s/`), null);
   assert.equal(inAppHref(`${site}/S/AbCdEfGhIjKlMnOpQrStUvWx`), null);
   assert.equal(inAppHref(`${site}/api/relay?url=x`), null);
-  assert.equal(inAppHref(`${site}/api/upload/submit`), null);
+  assert.equal(inAppHref(`${site}/api/v1/me/derpi/images`), null);
   assert.equal(inAppHref(`${site}/api/search/api/upload-search`), null);
   assert.equal(inAppHref('https://example.test/forum/21'), null);
   assert.equal(inAppHref('javascript:alert(1)'), null);
@@ -329,7 +329,7 @@ test('canonical in-app links resolve to app routes; short links, API and externa
   assert.equal(isInternalHref('//example.test/x'), false);
   assert.equal(isInternalHref('/api/v1/media/x'), false);
   assert.equal(isInternalHref('/api/relay?url=x'), false);
-  assert.equal(isInternalHref('/api/upload/submit'), false);
+  assert.equal(isInternalHref('/api/v1/me/derpi/images'), false);
   assert.equal(isInternalHref('/api/search/api/upload-search'), false);
   assert.equal(isInternalHref('/s/AbCdEfGhIjKlMnOpQrStUvWx'), false);
   assert.equal(isInternalHref('/s'), false);
@@ -351,9 +351,9 @@ test('isAppPath excludes BFF handlers, short links, Next internals and static PW
     '/API/V1/me',
     '/api/relay',
     '/api/relay?url=x',
-    '/api/upload/submit',
+    '/api/v1/me/derpi/images',
     '/api/search/api/upload-search',
-    '/api.php',
+    '/api.json',
     '/s',
     '/s/',
     '/s/abc',
@@ -403,7 +403,7 @@ test('P2-F5: a link the browser resolves to another host is never internal', () 
     assert.equal(isInternalHref(href), true, href);
   }
   assert.equal(isInternalHref('relative/path'), false, 'a document-relative link depends on its page');
-  assert.equal(isInternalHref('/api.php?action=x'), false);
+  assert.equal(isInternalHref('/api.json?action=x'), false);
   /* What the published BBCode does with it: an external link opens beside the app, with no opener. */
   const html = bb.bbcodeToSafeHtml('[url=/\\evil.example/login]登录[/url]', {
     isInternal: isInternalHref,

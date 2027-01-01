@@ -449,42 +449,7 @@ export function captchaVerify(
 /** Only these refusal codes require a new captcha challenge. */
 export const CAPTCHA_RETRY_CODES = ['CAPTCHA_REQUIRED', 'CAPTCHA_SESSION_REQUIRED', 'CAPTCHA_EXPIRED'] as const;
 
-/**
- * An announcement body written as HTML, before bodies were Markdown: any tag outside Markdown
- * code, as the backend's sanitiser emits it. Fenced blocks and inline spans are examples, not
- * markup; `<https://…>` is an autolink, and `\<b>` is text. The site's own markup, rendered as it
- * was written.
- */
-const LEGACY_ANNOUNCEMENT_HTML = /(?<!\\)<\/?[a-z][a-z0-9-]*(?=[\s/>]|$)/i;
-
-/** Markdown code — fenced blocks and inline spans — is an example, not a tag. */
-function withoutMarkdownCode(content: string): string {
-  return content.replace(/^ {0,3}(```|~~~)[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, '').replace(/`+[^`\n]*`+/g, '');
-}
-
-export function isLegacyAnnouncementHtml(content: string): boolean {
-  return LEGACY_ANNOUNCEMENT_HTML.test(withoutMarkdownCode(content));
-}
-
-/**
- * Announcement bodies are admin-authored. One written as Markdown is left as it is — every reader
- * renders it through `MarkdownRenderer`, whose sanitiser is the last step — and one written as
- * HTML, before Markdown, is sanitised **here**, once, for every consumer: the history pane once
- * rendered those raw while the modal sanitised the same field, a stored-XSS sink on a page every
- * signed-in user opens, in the origin that holds the session token. The sanitiser is behind
- * `import()` so its HTML parser stays out of the route's first chunk. Exported for the history
- * read in `lib/api/messages.ts`.
- */
-export async function sanitizeAnnouncements(list: Announcement[]): Promise<Announcement[]> {
-  if (list.length === 0 || !list.some((item) => isLegacyAnnouncementHtml(item.content))) return list;
-  const { sanitizeHtml } = await import('@/lib/sanitizeHtml');
-  return list.map((item) =>
-    isLegacyAnnouncementHtml(item.content) ? { ...item, content: sanitizeHtml(item.content) } : item,
-  );
-}
-
-/** `GET /announcements/latest` — `null` when nothing has been published or `skipVersion` matches
- *  (returning early without loading the HTML sanitiser chunk). */
+/** `GET /announcements/latest` — `null` when nothing is published or the version was dismissed. */
 export async function getAnnouncement(
   signal?: AbortSignal,
   options?: { skipVersion?: string | null },
@@ -503,8 +468,7 @@ export async function getAnnouncement(
     return null;
   }
   const { created_at, ...rest } = data.announcement;
-  const [announcement] = await sanitizeAnnouncements([{ ...rest, date: created_at }]);
-  return announcement;
+  return { ...rest, date: created_at };
 }
 
 /** `GET /banner-announcements` — the active banner notices, newest first (public). */
@@ -656,8 +620,8 @@ export async function searchImage(imageFile: File, distance: number, signal?: Ab
 // ---------------------------------------------------------------------------
 
 /**
- * Record a picture in the browsing history, as the original front end did on opening the detail —
- * the history module's versioned write (`recordBrowsingHistory`, `PUT /me/browsing-history/{id}`),
+ * Record a picture on opening its detail with the history module's versioned write
+ * (`recordBrowsingHistory`, `PUT /me/browsing-history/{id}`),
  * which shares its revision and queue with the history screen's own writes.
  */
 export async function addBrowsingHistory(

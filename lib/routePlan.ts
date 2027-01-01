@@ -82,23 +82,49 @@ export function seconds(p: Plan, n: RouteNode, k: Fault) {
     n.rules[k] ?? p.groups[n.group]?.[k] ?? p.rules[k] ?? defaults[k],
   );
 }
-export function routeOperation(raw: string, init: RequestInit): Operation | null {
-  if (
-    init.headers ||
-    init.body != null ||
-    init.credentials === 'include' ||
-    !['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase())
-  )
-    return null;
+
+/** The base line takes a complete HTTPS origin, never a path or preconfigured query. */
+export function validThirdPartyOrigin(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.startsWith('https://') || /[?#]/.test(raw)) return '';
+  try {
+    const url = new URL(raw);
+    if (!url.username && !url.password && url.pathname === '/') return url.origin;
+  } catch {
+    // A malformed origin is unusable, not a base URL to repair.
+  }
+  return '';
+}
+
+/** Only anonymous reads may use a gallery line. Never downgrade a signed request to a public one. */
+export function isAnonymousGalleryRead(init: RequestInit): boolean {
+  return (
+    !init.headers &&
+    init.body == null &&
+    init.credentials !== 'include' &&
+    ['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase())
+  );
+}
+
+/** Share the public query allowlist across the scheduler, base lines and the server-side relay. */
+export function publicGalleryUrl(raw: string): URL | null {
   let u: URL;
   try {
     u = new URL(raw);
   } catch {
     return null;
   }
-  if (u.origin !== 'https://trixiebooru.org' || u.username || u.password || u.hash) return null;
-  for (const [k, v] of u.searchParams)
-    if (!['q', 'filter_id', 'page', 'per_page', 'sf', 'sd', 'fields'].includes(k) || /\bmy\s*:/i.test(v)) return null;
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password || u.hash) return null;
+  for (const key of u.searchParams.keys()) {
+    if (!['q', 'filter_id', 'page', 'per_page', 'sf', 'sd', 'fields'].includes(key)) return null;
+  }
+  return u;
+}
+
+export function routeOperation(raw: string, init: RequestInit): Operation | null {
+  if (!isAnonymousGalleryRead(init)) return null;
+  const u = publicGalleryUrl(raw);
+  if (!u || u.origin !== 'https://trixiebooru.org') return null;
+  for (const value of u.searchParams.values()) if (/\bmy\s*:/i.test(value)) return null;
   const path = u.pathname;
   if (path === '/api/v1/json/search/images') return 'search';
   if (path === '/api/v1/json/search/tags') return 'tags';

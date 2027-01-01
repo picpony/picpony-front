@@ -1,9 +1,9 @@
 import { api, seg } from './http';
 
 /**
- * 标签组 — a named set of tags kept on the account, searched as one (搜索这组标签) and shared as a
- * link (the original front end's 自定义标签收藏组). The forum's 标签组分享 imports other people's
- * into the same list (`import_shared_tag_group`). Rust: `src/pg/tag_groups.rs`.
+ * 标签组 — a named set of tags kept on the account, searched as one (搜索这组标签) and shared by
+ * link. Users can import groups from 标签组分享 posts into the same list (`import_shared_tag_group`).
+ * Rust: `src/pg/tag_groups.rs`.
  *
  * Strict at both ends, like every account list: a refusal is an `ApiError`, never an empty list
  * or a save that seemed to land. An edit carries the group's `revision`; a group changed
@@ -18,7 +18,7 @@ export interface TagGroup {
   revision: number;
 }
 
-/** The original front end's limits: 50 groups of up to 50 tags (the backend's too). */
+/** Both the UI and the backend allow up to 50 groups of 50 tags each. */
 export const MAX_TAG_GROUPS = 50;
 export const MAX_TAGS_PER_TAG_GROUP = 50;
 export const MAX_TAG_GROUP_NAME = 30;
@@ -73,8 +73,7 @@ export function tagTerm(tag: string): string {
 }
 
 /**
- * A group as one search: its tags joined by Philomena's AND (the comma), as the original
- * 搜搜这个组合 built it. Empty for a group with no tags.
+ * Join the group's tags with Philomena's AND operator (a comma). An empty group yields an empty query.
  */
 export function tagGroupQuery(tags: readonly string[]): string {
   return tags.map(tagTerm).join(', ');

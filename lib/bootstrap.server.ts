@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { SITE_STATUS_CACHE_TAG } from '@/lib/constants';
 import { readForcedMediaMethod } from '@/lib/mediaQuota.server';
 import { cacheSeconds } from '@/lib/serverMemo';
+import { validThirdPartyOrigin } from '@/lib/routePlan';
 import { upstreamOrigin } from '@/lib/upstream.server';
 import {
   DEFAULT_BLOCK_FILTERS,
@@ -30,7 +31,7 @@ export type { MaintenanceState };
  * routing policy, maintenance status, system block-tag definitions and page 1 of the public image
  * blocklist in one round-trip, tagged with all three invalidation tags so any admin write through
  * `/api/v1/[...path]` expires it immediately. Fails open with safe defaults when the backend is
- * unreachable instead of cascading into separate legacy endpoint reads.
+ * unreachable instead of fanning out into separate reads.
  */
 
 const BOOTSTRAP_TIMEOUT_MS = 1500;
@@ -50,7 +51,6 @@ const OPEN_MAINTENANCE: MaintenanceState = { active: false, message: '' };
 const FALLBACK_ROUTE_POLICY: InlineRoutePolicy = {
   api: '',
   thirdPartyUrl: '',
-  thirdPartyPassApiKey: false,
   forceMediaAcceleration: false,
 };
 
@@ -70,7 +70,6 @@ interface RawBootstrap {
     policy?: {
       api_policy?: unknown;
       third_party_url?: unknown;
-      third_party_pass_api_key?: unknown;
       force_media_acceleration?: unknown;
     };
   };
@@ -196,8 +195,7 @@ async function fetchSiteBootstrapRaw(): Promise<SiteBootstrap | null> {
     const routePolicy: InlineRoutePolicy = {
       api: policy.api_policy,
       ...(raw.routing_policy?.scheduler ? { scheduler: raw.routing_policy.scheduler } : {}),
-      thirdPartyUrl: typeof policy.third_party_url === 'string' ? policy.third_party_url : '',
-      thirdPartyPassApiKey: policy.third_party_pass_api_key === true,
+      thirdPartyUrl: validThirdPartyOrigin(policy.third_party_url),
       forceMediaAcceleration,
       // The cached Rust response owns the switch; only the selected method is public.
       forcedMediaMethod: forceMediaAcceleration ? readForcedMediaMethod() : null,

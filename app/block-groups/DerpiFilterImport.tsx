@@ -56,10 +56,10 @@ function FilterRows() {
 }
 
 /**
- * 从 Derpibooru 导入 — the original front end's import: the filters the bound API key's account
- * made, each one turned into a new 屏蔽组 (its hidden tags and spoilered tags, ids resolved to
- * names, plus the plain tags its expressions name). A filter that is only expressions and
- * wildcards has nothing a block group can hold, and says so rather than making an empty group.
+ * `从 Derpibooru 导入` creates a block group from a filter owned by the account linked to the
+ * bound API key. The import resolves hidden and spoilered tag IDs to names and includes plain
+ * tags from expressions. If expressions and wildcards yield no tags, the dialog explains why
+ * rather than creating an empty group.
  */
 export default function DerpiFilterImport({ isOpen, onClose, canCreate, onImport }: DerpiFilterImportProps) {
   const { user } = useSession();

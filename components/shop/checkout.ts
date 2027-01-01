@@ -78,10 +78,9 @@ function refreshAfterPurchase(token: string) {
 /**
  * `checkout_cart`, and everything a purchase changes.
  *
- * On success, as the original front end did: the lines leave the cart, and the balance becomes
- * the one the backend reports after the purchase — written into the session at once, so the shop, the drawer and /tasks agree before the
- * re-reads land. The session write is token-checked (`updateUserInfo`): a purchase answered after
- * a sign-out changes nobody's balance.
+ * On success, remove the purchased quantities from the cart and write the returned balance
+ * to the session immediately so the shop, drawer and `/tasks` agree before the next read.
+ * `updateUserInfo` checks the token so a late response cannot change the balance after sign-out.
  *
  * **A lost answer is not a refusal.** A POST that got no answer may have been charged, so the cart
  * is kept, the reads are refreshed (the balance then shows whether it went through), and the

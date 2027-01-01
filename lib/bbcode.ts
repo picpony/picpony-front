@@ -1,13 +1,8 @@
 import { getAssetUrl } from '@/lib/utils';
 
 /**
- * The forum's rich text, both ways: BBCode (what the backend stores, and what both front ends
- * read) to HTML for display and for the editor, the editor's HTML back to BBCode, and BBCode to
- * plain text for a teaser or a quote.
- *
- * **The vocabulary is the original front end's**, because the two front ends read one database:
- * `b i u s color= bg= url(=) img quote(=) code list(=1) * p div br center right h1–h6 table tr
- * td th`. What either one writes, the other renders — a centred paragraph, a highlight, a table.
+ * Convert the forum's stored BBCode to HTML for display and editing, back from editor HTML,
+ * or to plain text for a teaser or quote.
  */
 
 export function escapeHTML(str: string): string {
@@ -47,8 +42,7 @@ export function safeUrl(raw: string): string | null {
 /** Allowlists a CSS colour: a hex literal, a bare named colour, or a numeric `rgb()`/`rgba()`/
  *  `hsl()`/`hsla()`. The functional forms are required because the editor reports colours as
  *  `rgb(…)` and the CSSOM keeps `rgba(…)` with an alpha; the argument list restricted to digits,
- *  units and separators is what keeps `url(...)` out. A bare function name (`rgba`, written by
- *  the original front end's regex when it met a colour with an alpha) is not a colour. */
+ *  units and separators is what keeps `url(...)` out. Bare function names are not colours. */
 export function safeColor(raw: string): string | null {
   const color = raw.trim();
   const ok =
@@ -1009,7 +1003,7 @@ export function bbcodeToPlainText(bbcode: string | null | undefined, options: Pl
   return chars.length > maxLength ? `${chars.slice(0, maxLength).join('').trimEnd()}…` : text;
 }
 
-/** The first picture a text shows, as written — the original front end's "first image as cover". */
+/** The first image of a post can serve as its cover. */
 export function firstImageOf(bbcode: string | null | undefined): string | null {
   if (!bbcode) return null;
   const find = (nodes: BBNode[]): string | null => {

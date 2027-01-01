@@ -4,20 +4,16 @@
  *
  * - An anonymous random id in `LS_KEYS.visitorId`, valid when it matches `/^[A-Za-z0-9_-]{16,64}$/`
  *   (`site::visitor_id`) and replaced when it does not.
- * - `{visitor_id, path}` once at load, then every ten minutes while the tab is in view and on
+ * - `{visitor_id}` once at load, then every ten minutes while the tab is in view and on
  *   returning to it — never while hidden, never with one already in flight, never within a minute
  *   of the last.
  * - Signed-in visitors, non-production builds, automated/headless browsers, and internal tool
  *   routes (`/perf`, `/admin`) are never counted.
- * - Only the sanitized pathname is sent (no query or hash; private route segments are masked to
- *   their route template).
+ * - The pathname is checked locally and is never included in the beacon.
  */
 
 /** The backend's validity rule for a visitor id (`site::visitor_id`): 16–64 URL-safe characters. */
 const VISITOR_ID = /^[A-Za-z0-9_-]{16,64}$/;
-/** The backend's cap on a path, in UTF-8 bytes (`site::visit_path`). */
-const MAX_PATH = 512;
-const MAX_PATH_BYTES = 512;
 /** Between two counts while the tab is in view. */
 export const VISIT_INTERVAL_MS = 10 * 60 * 1000;
 /** The least time between two counts. */
@@ -47,14 +43,6 @@ function fillRandom(bytes: Uint8Array) {
   for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
 }
 
-/** Paths whose segments carry a visitor's words or a share's identity, and what they become. */
-const PRIVATE_SEGMENTS: readonly [RegExp, string][] = [
-  [/^\/subscriptions\/[^/]+\/?$/, '/subscriptions/[tag]'],
-  [/^\/favorites\/folder\/[^/]+\/?$/, '/favorites/folder/[id]'],
-  [/^\/favorites\/shared\/[^/]+\/[^/]+\/?$/, '/favorites/shared/[ownerId]/[folderId]'],
-  [/^\/favorites\/privacy\/[^/]+\/?$/, '/favorites/privacy/[ownerId]'],
-];
-
 /** Internal / tool routes that are never counted as site visits. */
 const IGNORED_PATH = /^\/(?:perf|admin)(?:\/|$)/i;
 
@@ -63,25 +51,6 @@ export function isTrackablePath(pathname: string): boolean {
   let path = pathname.split(/[?#]/)[0] || '/';
   if (!path.startsWith('/')) path = `/${path}`;
   return !IGNORED_PATH.test(path);
-}
-
-/** What `POST /api/v1/site-visits` is told about where the visitor is: see the module note. Control
- *  characters (which the backend refuses) cannot occur in a `location.pathname`. */
-export function visitorPath(pathname: string): string {
-  let path = pathname.split(/[?#]/)[0] || '/';
-  if (!path.startsWith('/')) path = `/${path}`;
-  for (const [pattern, name] of PRIVATE_SEGMENTS) {
-    if (pattern.test(path)) {
-      path = name;
-      break;
-    }
-  }
-  const chars = Array.from(path).slice(0, MAX_PATH);
-  /* A pathname is normally percent-encoded ASCII, but one that is not must still fit the
-     backend's byte cap, or the count is refused; cut by character, never inside one. */
-  const encoder = new TextEncoder();
-  while (encoder.encode(chars.join('')).length > MAX_PATH_BYTES) chars.pop();
-  return chars.join('');
 }
 
 /**
@@ -110,7 +79,7 @@ export interface VisitorTrackerDeps {
   storeId: (id: string) => void;
   pathname: () => string;
   /** The request. Must never reject; its settling ends the in-flight guard. */
-  send: (visitorId: string, path: string) => Promise<void>;
+  send: (visitorId: string) => Promise<void>;
 }
 
 /** One tracker per page life. */
@@ -130,13 +99,12 @@ export function createVisitorTracker(deps: VisitorTrackerDeps) {
     /** Count this visit unless a guard says not to; resolves once the request settled (or at once). */
     async visit(): Promise<boolean> {
       if (deps.isHidden() || inFlight || deps.isSignedIn()) return false;
-      const rawPath = deps.pathname();
-      if (!isTrackablePath(rawPath)) return false;
+      if (!isTrackablePath(deps.pathname())) return false;
       if (lastSent !== null && deps.now() - lastSent < VISIT_MIN_GAP_MS) return false;
       inFlight = true;
       lastSent = deps.now();
       try {
-        await deps.send(id(), visitorPath(rawPath));
+        await deps.send(id());
       } finally {
         inFlight = false;
       }

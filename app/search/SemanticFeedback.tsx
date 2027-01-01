@@ -26,8 +26,8 @@ const reported = new Set<string>();
 /**
  * 反馈本次搜索结果 — under a search whose words a model turned into tags. It sends the words and
  * what the model made of them (never what the user then kept) to the administrators' archive,
- * behind the sign-in captcha. The original front end asked the backend a second time whether a
- * model had been involved; the parse's own answer already says so, so this asks nothing extra.
+ * behind the sign-in captcha. The parse result indicates whether a model produced the tags,
+ * so checking eligibility needs no extra request.
  */
 export default function SemanticFeedback({
   query,

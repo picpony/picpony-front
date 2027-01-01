@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
-import { deferred, flush, installBrowserEnv, plain, readRepoFile } from '../helpers/env.mjs';
+import { deferred, flush, installBrowserEnv, plain } from '../helpers/env.mjs';
 import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('uploadRecovery.test');
@@ -14,7 +14,6 @@ const env = installBrowserEnv({
 const upload = await import('@/lib/api/upload.ts');
 const credentials = await import('@/lib/derpiCredential.ts');
 const limits = await import('@/lib/uploadLimits.ts');
-const { POST } = await import('@/app/api/upload/submit/route.ts');
 
 beforeEach(() => {
   env.reset();
@@ -491,38 +490,25 @@ test('confirmation cannot silently switch session or credential revision', async
   assert.equal(f.read().draft.file.name, 'b.png');
 });
 
-const validBody = {
-  key: 'fixtureKey123',
-  url: `https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`,
-  tag_input: 'safe, pony, cute',
-};
-const submit = (body) =>
-  POST(
-    new Request('https://app.invalid/api/upload/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
-  );
-
-test('the submit hop rejects malformed bodies without contacting any upstream', async () => {
-  env.setFetch(async () => {
-    assert.fail('An invalid form contacted the upstream');
-  });
+test('invalid upload fields stop before confirmation or staging', (t) => {
+  const f = screenFixture(t);
+  f.draft();
+  const valid = f.read().draft;
   for (const patch of [
-    { url: 'javascript:alert(1)' },
-    { url: 'https://user:pass@example.test/a.png' },
-    { key: '!' },
-    { source_url: 'example.test' },
-    { tag_input: '' },
+    { source: 'javascript:alert(1)' },
+    { source: 'https://user:pass@example.test/a.png' },
+    { tags: ['pony', 'a'.repeat(10_000)] },
+    { description: '马'.repeat(16_667) },
   ]) {
-    const response = await submit({ ...validBody, ...patch });
-    assert.equal(response.status, 400);
+    f.store.updateDraft(f.hooks.readToken(), { ...valid, ...patch });
+    const form = findElement(f.render(), (node) => node.type === 'form');
+    form.props.onSubmit({ preventDefault() {} });
+    assert.equal(f.confirmations.length, 0);
+    assert.equal(f.stages.length, 0);
   }
 });
 
-test('P4-F2: the description is measured in UTF-8 bytes, on the form and on the hop alike', async () => {
-  assert.equal(limits.utf8Length('小马'), 6);
+test('the upload form measures trimmed descriptions in UTF-8 bytes', () => {
   assert.equal(limits.uploadDescriptionProblem('马'.repeat(16_666)), null, '49,998 bytes fit');
   assert.match(
     limits.uploadDescriptionProblem('马'.repeat(20_000)) ?? '',
@@ -531,30 +517,10 @@ test('P4-F2: the description is measured in UTF-8 bytes, on the form and on the 
   );
   assert.equal(limits.uploadDescriptionProblem('a'.repeat(50_000)), null);
   assert.equal(limits.uploadDescriptionProblem(` ${'a'.repeat(50_000)} \n`), null, 'measured trimmed, as sent');
-
-  const forwarded = [];
-  env.setFetch(async (_url, init) => {
-    forwarded.push(JSON.parse(String(init.body)));
-    return Response.json({ image: { id: 9 } }, { status: 201 });
-  });
-  /* The longest description the form accepts reaches Derpibooru — line breaks, which JSON
-     doubles, included — where the 128KB cap answered 413. */
-  const longest = '马'.repeat(16_000) + '\n'.repeat(1_900);
-  assert.equal(limits.uploadDescriptionProblem(longest), null);
-  const accepted = await submit({ ...validBody, description: longest });
-  assert.notEqual(accepted.status, 413);
-  assert.notEqual(accepted.status, 400);
-  assert.equal(forwarded.length, 1);
-  assert.equal(forwarded[0].image.description, longest.trim());
-
-  /* One the form refuses, the hop refuses too — as an invalid description, never as 请求过大. */
-  const refused = await submit({ ...validBody, description: '马'.repeat(20_000) });
-  assert.equal(refused.status, 400);
-  assert.equal((await refused.json()).error.message, '作品描述无效');
-  assert.equal(forwarded.length, 1);
+  assert.match(limits.uploadDescriptionProblem('马'.repeat(16_667)), /50001 字节/);
 });
 
-test('P4-F2: the form and the hop agree on a source address and on the tag list', () => {
+test('the upload form checks source addresses and builds the tag list with the rating first', () => {
   for (const [value, ok] of [
     ['https://example.test/art', true],
     ['https://user:pass@example.test/art', false],
@@ -566,13 +532,4 @@ test('P4-F2: the form and the hop agree on a source address and on the tag list'
   }
   assert.equal(limits.uploadTagInput('safe', ['pony', 'cute']), 'safe, pony, cute');
   assert.equal(limits.uploadTagInput(null, ['pony']), 'pony');
-
-  const page = readRepoFile('app/upload/page.tsx');
-  assert.match(page, /uploadSourceUrl\(text\)/, "the form checks a source with the hop's own function");
-  assert.match(page, /uploadDescriptionProblem\(draft\.description\)/);
-  assert.match(page, /UPLOAD_MAX_TAG_INPUT/);
-  assert.doesNotMatch(page, /Array\.from\(draft\.description\)\.length/, 'no character count left');
-  const route = readRepoFile('app/api/upload/submit/route.ts');
-  assert.match(route, /const webUrl = uploadSourceUrl;/);
-  assert.match(route, /UPLOAD_MAX_DESCRIPTION_BYTES/);
 });

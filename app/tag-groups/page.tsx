@@ -44,9 +44,9 @@ function writeGroups(token: string, update: (groups: TagGroup[]) => TagGroup[]) 
 }
 
 /**
- * 标签组 — the original front end's 自定义标签收藏组: named sets of tags kept on the account, each
- * searched as one (搜索这组标签) or shared as a link that opens that search for somebody else. Up
- * to 50 groups of 50 tags. The forum's 标签组分享 imports other people's groups into this list.
+ * An account can save up to 50 named groups of up to 50 tags each. `搜索这组标签` searches
+ * all tags in a group together. Sharing a group creates a link to that search. The forum's
+ * `标签组分享` lets users import other people's groups into this list.
  */
 export default function TagGroupsPage() {
   const { token, ready } = useSession();
@@ -174,9 +174,9 @@ export default function TagGroupsPage() {
   );
 
   /**
-   * 分享 — the original's contract: a link to the group's search (`createShareLink`), naming who
-   * shared it, copied. A copy the browser refuses once the link has been made
-   * (the gesture can be spent by then) is offered again as the toast's 复制.
+   * `分享` copies a link to the group's search with the sharer's name. The initial gesture can
+   * expire while `createShareLink` runs, so if the browser refuses the clipboard write, the
+   * toast offers a fresh `复制` action.
    */
   const share = useCallback(
     async (group: TagGroup) => {

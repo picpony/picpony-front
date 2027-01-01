@@ -6,9 +6,8 @@
  * one. The worn set keeps this app's `{ badge_name, badge_color }` shape, with the badge's `id`,
  * which is what `PUT /me/badges/equipment` takes back.
  *
- * **An expired badge is still held, and never worn.** The original front end hid an expired badge
- * from the equipped set (`getValidEquippedBadges`) and made it unselectable in the equip list;
- * the wall still lists it, marked 已过期. The backend drops expired badges from a worn set itself.
+ * Expired badges stay on the wall marked `已过期` but cannot be equipped. The backend omits
+ * them from the equipped set.
  *
  * Plain module: the profile header renders on the server, and `tests/unit/profiles.test.mjs` tests it.
  */
@@ -31,7 +30,7 @@ export interface EquippedBadge {
   badge_color: string;
 }
 
-/** The original front end's limit (「最多只能佩戴3个徽章」); the backend allows five. */
+/** The UI limits each user to three equipped badges; the backend allows five. */
 export const MAX_EQUIPPED_BADGES = 3;
 
 interface WireBadge {

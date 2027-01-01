@@ -344,10 +344,9 @@ export function TransferDialog({
 }
 
 /**
- * 合并到… — the original front end's rule: the target is one of the selected folders (the first
- * preselected), and the others are merged into it and go away. The list and the choice it opened
- * with are held for the exit: the selection they come from is gone by then (the mode ends with the
- * merge), and the chosen radio jumped back to the first row as the dialog left (M1-009).
+ * `合并到…` keeps one of the selected folders (the first by default) and merges the others
+ * into it. Keep the list and target through exit so clearing the selection after the merge
+ * does not move the radio button back to the first row (M1-009).
  */
 export function MergeDialog({
   open,

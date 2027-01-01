@@ -12,11 +12,11 @@ def exercise(browser, base, fixtures, width):
     state['counts'] = [dict(node='relay', operation='search', outcome=result, prev='', final=True,
                             hits=hits, elapsed=250, total_ms=hits*180)
                        for result, hits in [('ok', 18), ('relay_busy', 2), ('relay_client', 1), ('service_pause', 1)]]
-    old = dict(global_api_route_policy='auto', global_api_third_party_urls=[], global_api_third_party_url='',
-               global_api_third_party_pass_api_key=False, global_api_third_party_history=[],
-               relay_origin_previous_policy=None, global_force_media_acceleration=False, revision=1,
-               media_control=dict(method=None, usedBytes=0, limitBytes=100_000_000_000, untilMs=1811779200000, version=0,
-                                  taiwan=dict(usedBytes=0, limitBytes=20_000_000_000, untilMs=1814371200000, version=0)))
+    stored = dict(global_api_route_policy='auto', global_api_third_party_urls=[], global_api_third_party_url='',
+                  global_api_third_party_history=[], relay_origin_previous_policy=None,
+                  global_force_media_acceleration=False, revision=1,
+                  media_control=dict(method=None, usedBytes=0, limitBytes=100_000_000_000, untilMs=1811779200000, version=0,
+                                     taiwan=dict(usedBytes=0, limitBytes=20_000_000_000, untilMs=1814371200000, version=0)))
     calls, errors = [], []
     reads, writes, relay_config = [], [], []
     lose_answer = False
@@ -43,20 +43,21 @@ def exercise(browser, base, fixtures, width):
             reads.append(parse_qs(urlparse(req.url).query)['minutes'][0])
             return GalleryFixtures.json(route,state)
         if path == '/api/v1/routing-policy':
-            return GalleryFixtures.json(route, dict(policy=dict(api_policy='direct', third_party_pass_api_key=False),
+            return GalleryFixtures.json(route, dict(policy=dict(api_policy='direct', third_party_url=None),
                                                      scheduler=dict(revision=state['revision'], plan=state['plan'])))
         if path == '/api/v1/routing-state':
             return GalleryFixtures.json(route, dict(revision=state['revision'], plan=state['plan'], now=1000, until=0, shared_until=0))
         if path == '/api/v1/admin/api-route-policy':
             if req.method == 'PUT':
                 patch = req.post_data_json
+                assert set(patch) == {'policy', 'third_party_urls', 'force_media_acceleration', 'media_control'}
                 assert patch['media_control'] == dict(method=None, untilMs=1811779200000, version=0)
                 urls = patch['third_party_urls']
                 assert urls == ['https://gallery.example.org', 'https://backup.example.org']
-                old.update(global_api_route_policy=patch['policy'], global_api_third_party_urls=urls,
-                           global_api_third_party_url=urls[0] if patch['policy']=='third_party' else '', revision=old['revision']+1,
-                           global_api_third_party_pass_api_key=patch['third_party_pass_api_key'])
-            return GalleryFixtures.json(route,old)
+                stored.update(global_api_route_policy=patch['policy'], global_api_third_party_urls=urls,
+                              global_api_third_party_url=urls[0] if patch['policy']=='third_party' else '',
+                              revision=stored['revision']+1)
+            return GalleryFixtures.json(route, stored)
         if path == '/api/v1/routing-reports':
             return GalleryFixtures.json(route,{'accepted':1})
         if challenge and (path == '/api/relay' or path.startswith('/api/v1/json/')):
@@ -125,8 +126,6 @@ def exercise(browser, base, fixtures, width):
         expect(names).to_have_value('原站直连')
         direct.click()
         expect(names).to_have_count(0)
-        status = page.get_by_text('旧版客户端 API Key 透传 · 已关闭', exact=True)
-        expect(status).to_be_visible()
         button('冷却时间设置').scroll_into_view_if_needed()
         page.screenshot(path=out/f'compact-{width}.png')
         for title, field in [('调度参数与恢复', '最大尝试数'), ('冷却时间设置', 'HTTP 500')]:
@@ -209,36 +208,28 @@ def exercise(browser, base, fixtures, width):
             assert len(writes) == 3 and writes[-1]['revision'] == 2 and state['plan'] == writes[0]['plan']
             lose_answer = False
             print('PASS revisions: window switch, conflict, restore as draft, unconfirmed save without replay', flush=True)
-        button('管理透传').click()
         heading = page.get_by_text('基础线路与媒体加速', exact=True)
+        heading.scroll_into_view_if_needed()
         expect(heading).to_be_in_viewport()
         policy = page.get_by_role('combobox', name='API 线路规则')
-        key = page.get_by_role('switch', name='允许旧版客户端向第三方传递 API Key')
-        expect(key).to_have_count(0)
         policy.click()
         page.get_by_role('option',name='第三方线路',exact=True).click()
-        expect(key).not_to_be_checked()
         page.get_by_role('textbox',name='第三方候选地址').fill('https://gallery.example.org\nhttps://backup.example.org')
-        key.click()
-        expect(key).to_be_checked()
-        page.screenshot(path=out/f'key-settings-{width}.png')
+        page.screenshot(path=out/f'base-settings-{width}.png')
         button('保存线路设置').click()
-        expect(dialog).to_contain_text('旧版客户端')
-        expect(dialog).to_contain_text('首选地址 https://gallery.example.org')
-        expect(dialog).not_to_contain_text('https://backup.example.org')
-        expect(dialog).to_contain_text('自动换站后将关闭透传')
+        expect(dialog).to_contain_text('图库 API：第三方线路')
         confirm.click()
-        expect(page.get_by_text('旧版客户端 API Key 透传 · 已开启',exact=True)).to_be_visible()
-        expect(page.get_by_text('当前第三方地址：https://gallery.example.org')).to_be_visible()
-        assert old['global_api_third_party_pass_api_key'] is True
+        active = page.get_by_text('当前使用的第三方地址：https://gallery.example.org。', exact=True)
+        expect(active).to_be_visible()
+        assert stored['global_api_route_policy'] == 'third_party'
         policy.click()
         page.get_by_role('option',name='按用户设置',exact=True).click()
         button('保存线路设置').click()
-        expect(dialog).not_to_contain_text('旧版客户端')
+        expect(dialog).to_contain_text('图库 API：按用户设置')
         confirm.click()
-        expect(status).to_be_visible()
-        assert old['global_api_third_party_pass_api_key'] is False
-        print('PASS',width,'accordion, preserved draft, mock Key opt-in, recipient, policy reset',flush=True)
+        expect(active).to_have_count(0)
+        assert stored['global_api_route_policy'] == 'auto'
+        print('PASS',width,'accordion, preserved draft, base route candidates, policy reset',flush=True)
         if width > 600:
             observer=ctx.new_page()
             observer.goto(base+'/settings',wait_until='networkidle')

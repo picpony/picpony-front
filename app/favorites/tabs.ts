@@ -3,9 +3,8 @@
  * the tab is in the address, written in place and never as a new entry (decision 18: Back leaves
  * the screen), so a reload restores it and a link opens it.
  *
- * **隐私空间 is offered only while 显示隐私空间 (`showPrivacyFaves`) is on** — the original front end
- * showed its privacy page under the same switch. A link naming it lands on 收藏夹 otherwise, the
- * address corrected in place.
+ * The `隐私空间` tab requires `显示隐私空间` (`showPrivacyFaves`). When the setting is off,
+ * links to the tab open `收藏夹` and the address is corrected in place.
  */
 import { isHistoryLayerState } from '@/lib/historyLayers';
 import { replaceListUrl } from '@/lib/pageHistory';

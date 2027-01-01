@@ -3,7 +3,7 @@
  * through this app's own `app/api/v1/[...path]` proxy so the session's `auth_bind` cookie stays
  * first-party.
  *
- * The protocol: resource paths only (no `?action=`); a 2xx answers with the bare JSON DTO (or 204
+ * The protocol: resource paths only; a 2xx answers with the bare JSON DTO (or 204
  * and no body); a failure is a non-2xx with `{"error":{"code","message"}}`. A session is a Bearer
  * token plus the `auth_bind` cookie, and every write also carries `X-CSRF-Token`.
  *

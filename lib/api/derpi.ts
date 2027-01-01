@@ -133,10 +133,8 @@ export async function getFeatured(signal?: AbortSignal, contentFilter?: string):
 }
 
 /**
- * A search with this device's exclusions around it — the profile and Derpibooru-profile upload
- * grids. They used to send the bare `uploader_id:` query, so a safe-mode visitor saw every
- * suggestive or grimdark upload on a profile the home feed would have hidden; the original
- * front end wrapped the same query in the exclusions and the public blacklist, and so does this.
+ * Apply device exclusions and the public blacklist to image searches. Profile upload grids
+ * need the same filtering as the home feed: `uploader_id:` alone does not enforce safe mode.
  * `contentFilter` is the resource's snapshot (see `derpiUserUploads`).
  */
 export async function searchDerpiImages(
@@ -250,7 +248,7 @@ export async function getDerpiPopularTags(
 export const TAG_COUNT_BATCH = 50;
 
 /**
- * 把标签名转义成 Philomena 查询里的一个字面量（与老前端同一套字符集）：
+ * 把标签名转义成 Philomena 查询里的一个字面量：
  * 这些字符在查询语法里有意义，不转义会被当成语法而不是名字的一部分。
  */
 function escapePhilomenaTerm(tag: string): string {
@@ -260,8 +258,7 @@ function escapePhilomenaTerm(tag: string): string {
 /**
  * 一次拿回一批标签的收录量，键为小写标签名；没查到的标签不在返回的 map 里。
  *
- * 走常规 `proxyFetch`，与老前端不同：老前端对该查询显式 `directOnly`，但直连
- * 未必通——PicPony API 中转默认开着正是为此，直连专用意味着连不上的用户永远看不到计数。
+ * 通过 `proxyFetch` 使用配置的 API 线路。默认开启 PicPony API 中转，无法直连时也能获取计数。
  */
 export async function getDerpiTagCounts(tags: string[], signal?: AbortSignal): Promise<Record<string, number>> {
   if (tags.length === 0) return {};

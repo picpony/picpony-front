@@ -1,10 +1,9 @@
 /**
  * Visitor and share tracking, with no browser and no live service: who is counted and when
  * (`lib/visitor.ts` — production only, never automated or headless, never signed in, never twice
- * in a minute, never while hidden or in flight), what a count says (the pathname alone, a private
- * segment replaced by its route's name), the anonymous id, and the request (`trackVisitor` /
+ * in a minute, never while hidden or in flight), the anonymous id, and the request (`trackVisitor` /
  * `POST /site-visits` in `lib/api/tracking.ts`) — its body, its headers, and that it cannot throw
- * into its caller; and that `track_share` is gone.
+ * into its caller; and that shares are counted only by link creation.
  */
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
@@ -71,8 +70,8 @@ test('only a production build in an ordinary browser counts visits', () => {
 
 // --- the anonymous id -----------------------------------------------------------------------
 
-test('a stored id is kept when it has the original front end’s shape, and replaced otherwise', () => {
-  assert.equal(visitor.isVisitorId('vmfz1k2x3-a1b2c3d4e5-f6g7h8i9j0'), true, 'the original’s own ids survive');
+test('a stored id is reused only when valid', () => {
+  assert.equal(visitor.isVisitorId('vmfz1k2x3-a1b2c3d4e5-f6g7h8i9j0'), true);
   assert.equal(visitor.isVisitorId('A_b-' + 'x'.repeat(12)), true);
   assert.equal(visitor.isVisitorId('short'), false);
   assert.equal(visitor.isVisitorId('x'.repeat(97)), false);
@@ -93,29 +92,6 @@ test('a fresh id is v<time>-<random>-<random>, valid by the same rule, random fr
   assert.match(a, /^v[0-9a-z]+-[0-9a-z]{8}-[0-9a-z]{8}$/);
   assert.notEqual(a, b);
   assert.equal(visitor.isVisitorId(a), true);
-});
-
-// --- what a count says ----------------------------------------------------------------------
-
-test('a count names the pathname alone: never the query, never the hash', () => {
-  assert.equal(visitor.visitorPath('/search?q=secret+words&from=alice'), '/search');
-  assert.equal(visitor.visitorPath('/pic/123#comments'), '/pic/123');
-  assert.equal(visitor.visitorPath('/'), '/');
-  assert.equal(visitor.visitorPath(''), '/');
-  assert.equal(visitor.visitorPath('?q=x'), '/');
-  assert.equal(visitor.visitorPath('forum/5'), '/forum/5');
-  assert.equal(visitor.visitorPath('/forum/5'), '/forum/5');
-});
-
-test('a segment that is somebody’s words or a share’s identity becomes its route’s name', () => {
-  assert.equal(visitor.visitorPath('/subscriptions/oc%3Anyx'), '/subscriptions/[tag]');
-  assert.equal(visitor.visitorPath('/subscriptions/rainbow%20dash/'), '/subscriptions/[tag]');
-  assert.equal(visitor.visitorPath('/subscriptions'), '/subscriptions', 'the list itself is a route');
-  assert.equal(visitor.visitorPath('/favorites/folder/123'), '/favorites/folder/[id]');
-  assert.equal(visitor.visitorPath('/favorites/folder/123/'), '/favorites/folder/[id]');
-  assert.equal(visitor.visitorPath('/favorites/shared/7/12'), '/favorites/shared/[ownerId]/[folderId]');
-  assert.equal(visitor.visitorPath('/favorites/privacy/7'), '/favorites/privacy/[ownerId]');
-  assert.equal(visitor.visitorPath('/user/1'), '/user/1', 'a public profile id is not private');
 });
 
 test('isTrackablePath skips internal /perf and /admin routes without minting an id', async () => {
@@ -144,23 +120,6 @@ test('isTrackablePath skips internal /perf and /admin routes without minting an 
   }
 });
 
-test('a path is capped at the backend’s 512 bytes, never inside a character', () => {
-  const ascii = `/forum/${'a'.repeat(600)}`;
-  assert.equal(visitor.visitorPath(ascii).length, 512);
-  const long = `/forum/${'帖'.repeat(400)}`;
-  const capped = visitor.visitorPath(long);
-  assert.ok(new TextEncoder().encode(capped).length <= 512, 'site::visit_path counts bytes');
-  assert.equal(capped, `/forum/${'帖'.repeat(168)}`);
-  const astral = visitor.visitorPath(`/${'😀'.repeat(300)}`);
-  assert.ok(new TextEncoder().encode(astral).length <= 512);
-  assert.ok(
-    Array.from(astral)
-      .slice(1)
-      .every((c) => c === '😀'),
-    'a surrogate pair is never split',
-  );
-});
-
 // --- when -----------------------------------------------------------------------------------
 
 function harness(overrides = {}) {
@@ -183,8 +142,9 @@ function harness(overrides = {}) {
       state.stores += 1;
     },
     pathname: () => '/search',
-    send: (id, path) => {
-      state.sent.push({ id, path });
+    send: (...args) => {
+      assert.equal(args.length, 1, 'only the anonymous id leaves the tracker');
+      state.sent.push({ id: args[0] });
       return state.pending ?? Promise.resolve();
     },
     ...overrides,
@@ -198,7 +158,6 @@ test('the first visit mints and keeps an id; the next within a minute is not cou
   assert.equal(state.sent.length, 1);
   assert.equal(visitor.isVisitorId(state.sent[0].id), true);
   assert.equal(state.stored, state.sent[0].id, 'the id is stored for the next load');
-  assert.equal(state.sent[0].path, '/search');
   state.now += visitor.VISIT_MIN_GAP_MS - 1;
   assert.equal(await tracker.visit(), false, 'a minute has not passed');
   state.now += 1;
@@ -213,7 +172,7 @@ test('a hidden tab and a signed-in visitor are never counted, and get no id', as
   assert.equal(await tracker.visit(), false);
   state.hidden = false;
   state.signedIn = true;
-  assert.equal(await tracker.visit(), false, 'the original skipped whenever a session was stored');
+  assert.equal(await tracker.visit(), false, 'a signed-in session is not an anonymous visit');
   assert.equal(state.sent.length, 0);
   assert.equal(state.stores, 0, 'nothing was minted for a visit that was not counted');
 });
@@ -246,23 +205,22 @@ test('an id that is not one is replaced, and a failed send still lifts the guard
   await assert.rejects(tracker.visit(), 'not stuck in flight');
 });
 
-test('the interval is the original’s ten minutes', () => {
+test('the interval is ten minutes', () => {
   assert.equal(visitor.VISIT_INTERVAL_MS, 10 * 60 * 1000);
   assert.equal(visitor.VISIT_MIN_GAP_MS, 60 * 1000);
 });
 
 // --- the requests -----------------------------------------------------------------------------
 
-test('trackVisitor: POST /api/v1/site-visits {visitor_id, path}, no token, kept alive', async () => {
+test('trackVisitor sends only visitor_id with no token and keeps the request alive', async () => {
   respond = () => new Response(null, { status: 204 });
-  await trackVisitor('vabc-12345678-12345678', '/search');
+  await trackVisitor('vabc-12345678-12345678');
   assert.equal(calls.length, 1);
   const [{ url, init }] = calls;
   assert.equal(url.pathname, '/api/v1/site-visits');
   assert.equal(init.method, 'POST');
   assert.deepEqual(JSON.parse(init.body), {
     visitor_id: 'vabc-12345678-12345678',
-    path: '/search',
   });
   assert.equal(init.keepalive, true);
   const headers = new Headers(init.headers);
@@ -274,19 +232,16 @@ test('trackVisitor never rejects — a dead line, a 500 and a refusal all resolv
   env.setFetch(async () => {
     throw new TypeError('Failed to fetch');
   });
-  assert.equal(await trackVisitor('vabc-12345678-12345678', '/'), undefined);
+  assert.equal(await trackVisitor('vabc-12345678-12345678'), undefined);
   env.setFetch(async () => new Response('oops', { status: 500 }));
-  assert.equal(await trackVisitor('vabc-12345678-12345678', '/'), undefined);
+  assert.equal(await trackVisitor('vabc-12345678-12345678'), undefined);
   env.setFetch(async () =>
     Response.json({ error: { code: 'RATE_LIMITED', message: '请求过于频繁' } }, { status: 429 }),
   );
-  assert.equal(await trackVisitor('vabc-12345678-12345678', '/'), undefined);
+  assert.equal(await trackVisitor('vabc-12345678-12345678'), undefined);
 });
 
-test('track_share is gone: the share module exports no counter; a share is one link creation, counted by the server', async () => {
-  /* The backend dropped the client-reported share count (anyone could raise their own task); share
-     progress comes from the real link creation (`POST /api/v1/share-links`), on the server. */
-  assert.equal('trackShare' in share, false);
+test('a share sends just one link creation, counted by the server', async () => {
   const sent = [];
   env.setFetch(async (url, init = {}) => {
     sent.push({ url: String(url), method: init.method });

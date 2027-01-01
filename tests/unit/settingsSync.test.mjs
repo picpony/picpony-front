@@ -800,15 +800,12 @@ test('P5-F1: an entry the other tab re-keyed or replaced with a newer change is 
 
 /* ---- Settings screen validation & copy contracts (review P5-F2, P5-F7, P5-O7, P5-O8) ---- */
 
-test('P5-F2: the settings field accepts exactly the keys Derpibooru mints, and only keys the upload hop takes', () => {
-  const hop = readRepoFile('app/api/upload/submit/route.ts');
-  const keyOk = new RegExp(/const KEY_OK = \/(.+)\/;/.exec(hop)[1]);
+test('P5-F2: the settings field accepts exactly the keys Derpibooru mints', () => {
   /* Philomena: `:crypto.strong_rand_bytes(15) |> Base.url_encode64()`. */
   for (let i = 0; i < 500; i += 1) {
     const key = randomBytes(15).toString('base64url');
     assert.equal(key.length, 20);
     assert.ok(API_KEY_PATTERN.test(key), key);
-    assert.ok(keyOk.test(key), key);
   }
   for (const key of [
     'abcdefghij+lmnopqrst',
@@ -820,9 +817,8 @@ test('P5-F2: the settings field accepts exactly the keys Derpibooru mints, and o
   ]) {
     assert.equal(API_KEY_PATTERN.test(key), false, key);
   }
-  /* Whatever the field lets through, the hop takes. */
   for (const key of ['A'.repeat(20), '-_'.repeat(10), 'a1B2c3D4e5F6g7H8i9J0']) {
-    assert.ok(API_KEY_PATTERN.test(key) && keyOk.test(key), key);
+    assert.ok(API_KEY_PATTERN.test(key), key);
   }
 });
 

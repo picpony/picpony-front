@@ -75,7 +75,7 @@ export function useTextTranslation(text: string, onError: (message: string) => v
 // The picture
 // ---------------------------------------------------------------------------
 
-/** The original front end's cadence and patience: a poll every 2 s, for up to three minutes. */
+/** Wait two seconds between polls while visible, for at most 90 polls. */
 const POLL_INTERVAL_MS = 2000;
 const MAX_POLLS = 90;
 

@@ -328,7 +328,7 @@ test('P1-5: trackVisitor falls back to navigator.sendBeacon with JSON Blob when 
       },
     });
 
-    await trackVisitor('v1234567890abcdef', '/search');
+    await trackVisitor('v1234567890abcdef');
     assert.equal(fetchCalls, 0, 'sendBeacon handles the visit without calling fetch');
     assert.equal(beacons.length, 1);
     assert.equal(beacons[0].url, '/api/v1/site-visits');
@@ -336,7 +336,6 @@ test('P1-5: trackVisitor falls back to navigator.sendBeacon with JSON Blob when 
     assert.equal(beacons[0].data.type, 'application/json');
     assert.deepEqual(JSON.parse(await beacons[0].data.text()), {
       visitor_id: 'v1234567890abcdef',
-      path: '/search',
     });
 
     /* If sendBeacon returns false, fall back cleanly to fetch without rejecting. */
@@ -344,7 +343,7 @@ test('P1-5: trackVisitor falls back to navigator.sendBeacon with JSON Blob when 
       configurable: true,
       value: { sendBeacon: () => false },
     });
-    await trackVisitor('v1234567890abcdef', '/forum');
+    await trackVisitor('v1234567890abcdef');
     assert.equal(fetchCalls, 1);
 
     /* Session revocation still sends authenticated DELETE /auth/session and omits unsupported keepalive. */

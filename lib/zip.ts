@@ -217,10 +217,10 @@ const UNSAFE = /[\\/:*?"<>|\u0000-\u001f\u007f]/g;
 const MAX_NAME = 180;
 
 /**
- * A safe, unique name for an archive entry — the original front end's rule: the last segment of
- * the source URL, decoded, unsafe characters as `_`, at most 180 characters, `fallback` when nothing
- * is left; a second entry of the same name (compared without case, as Windows and macOS do) becomes
- * `name_2.ext`, then `name_3.ext`. `taken` is the archive's names so far, lower-cased; it is updated.
+ * Build an archive entry name from the last segment of the source URL. Decode it, replace unsafe
+ * characters with `_`, cap it at 180 characters and use `fallback` if empty. Compare names
+ * case-insensitively (as Windows and macOS do), numbering duplicates `name_2.ext`, `name_3.ext`,
+ * and so on. Add the lower-cased result to `taken`.
  */
 export function uniqueEntryName(url: string, fallback: string, taken: Set<string>): string {
   const segment = url.split(/[?#]/, 1)[0].split('/').pop() ?? '';

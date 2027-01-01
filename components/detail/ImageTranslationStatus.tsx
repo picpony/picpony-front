@@ -6,7 +6,6 @@ import Spinner from '@/components/Spinner';
 import { ICON } from '@/lib/icons';
 import type { ImageTranslation } from '@/lib/translation';
 
-/** What the job is doing, in the original front end's words. */
 function progressText({ phase }: Pick<ImageTranslation, 'phase'>): string {
   switch (phase) {
     case 'requesting':

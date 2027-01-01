@@ -853,7 +853,6 @@ function bootstrapPayload(maintenance = { maintenance_mode: false, maintenance_m
       policy: {
         api_policy: 'auto',
         third_party_url: null,
-        third_party_pass_api_key: false,
       },
       revision: 1,
     },
@@ -893,6 +892,7 @@ function loadBootstrap({ respond, env = {}, cookie, readForcedMediaMethod = () =
       },
       '@/lib/constants': { SITE_STATUS_CACHE_TAG: 'site-status' },
       '@/lib/mediaQuota.server': { readForcedMediaMethod },
+      '@/lib/routePlan': load('lib/routePlan.ts'),
       '@/lib/serverMemo': { cacheSeconds: (s) => s },
       '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
       '@/lib/blockFilters': blockFilters,

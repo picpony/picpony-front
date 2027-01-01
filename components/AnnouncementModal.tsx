@@ -15,8 +15,6 @@ import { runWhenIdle } from '@/lib/utils';
 /**
  * The site announcement, once per version.
  *
- * The body is `AnnouncementBody`'s: Markdown, or the HTML it was written as before Markdown.
- *
  * It is the app's own interruption, so it waits its turn: it opens only while the screen is
  * quiet — no dialog, sheet, drawer or open picture, no hero flight, no route transition —
  * rather than stacking a second modal task (and a second scrim) on the one the user is in.
@@ -98,9 +96,7 @@ export default function AnnouncementModal() {
               <time dateTime={stamp?.toISOString()}>{formatDateTime(announcement.date)}</time>
             </p>
           )}
-          {/* Sanitised by the adapter (`lib/api/picpony.ts`): Markdown as written, HTML once for
-              every consumer. The dialog is surface-container-high, which is the quote's own default
-              step, so a quote here takes the next one up (`--rt-quote-surface`) or it vanishes. */}
+          {/* A quote needs a higher surface step than its host dialog. */}
           <div
             className="text-body-m text-on-surface-variant"
             style={

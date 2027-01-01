@@ -21,9 +21,8 @@ async function copyShareLink(url: string): Promise<boolean> {
 }
 
 /**
- * 分享搜索结果 — the original front end's feature: the link (`createShareLink` — the long one
- * until the backend has short links again), copied. The link is this search's own URL, page left out, with `from=<username>` so
- * the recipient's screen can say who sent it.
+ * `分享搜索结果` copies the link returned by `createShareLink`. The target search URL omits
+ * the page number and includes `from=<username>` so recipients can see who shared it.
  *
  * **A copy that fails is offered again, as a tap.** The link is made over the network first,
  * and some browsers only allow a clipboard write inside the gesture that asked for it — by the

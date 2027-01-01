@@ -65,7 +65,7 @@ for (const { html, expected, actual } of browser.conversions) {
 }
 assert.match(browser.roundtrips[5].roundtrip, /\[quote="Alice"\]/);
 assert.match(browser.roundtrips[5].roundtrip, /\[code\]\[b\]literal\[\/b\]\n\n<script>x<\/script>\[\/code\]/);
-/* A row ends its line, as the original front end writes it; the renderer reads both. */
+/* The renderer accepts a table row with or without a trailing newline. */
 assert.match(
   browser.roundtrips[8].roundtrip,
   /\[table\]\[tr\]\[th\]heading\[\/th\]\[td\]\[b\]cell\[\/b\]\[\/td\]\[\/tr\]\n?\[\/table\]/,

@@ -1,6 +1,6 @@
 /**
  * Shared security headers and JSON error response helpers for route handlers
- * (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/s/*`).
+ * (`/api/v1/*`, `/api/relay`, `/api/search/*`, `/api/media/*`, `/s/*`).
  *
  * Every handler listed in `next.config.ts`'s `headers()` exclusion owns its own headers, because
  * config-level CSP replaces rather than merges with a handler's. Centralising the sandbox header

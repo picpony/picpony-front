@@ -18,10 +18,9 @@ import { ChoiceSurface, FolderChecklist, NewFolderRow } from './FolderDialogs';
  * 收藏到… — which of your folders a picture is in, as checkboxes (`set_image_fave_folders`, one
  * write for the whole choice). A sheet on a phone, a dialog from `sm` up.
  *
- * - **Opens on** the folders the picture is in; a picture not yet favourited opens on the default
- *   folder (the original front end opened on the main folder, which is the default until one is
- *   chosen), and one favourited without a folder on record on the main folder, where the backend
- *   keeps it.
+ * - **Initial selection**: check the folders that contain the picture. If a saved favourite
+ *   has no known folder, check the main folder. For a new favourite, check the default
+ *   folder (the main folder unless the user chose another).
  * - **新建收藏夹** at the foot creates a folder and checks it.
  * - **Clearing every box** unfavourites the picture — the backend's rule for an empty list — so
  *   保存 says 取消收藏 then, and the toast offers 撤销.

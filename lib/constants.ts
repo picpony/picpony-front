@@ -73,8 +73,6 @@ export const LS_KEYS = {
   darkMode: 'darkMode',
   followSystemScheme: 'followSystemPrefersColorScheme',
   sidebarCollapsed: 'sidebar_collapsed',
-  /** Migration only: earlier builds kept a second, plaintext copy here. */
-  derpiApiKey: 'derpi_api_key',
   developer: 'picpony_developer',
   readAnnouncementVersion: 'read_announcement_version',
   itemsPerPage: 'picpony_items_per_page',

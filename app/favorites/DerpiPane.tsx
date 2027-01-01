@@ -52,9 +52,9 @@ function importSentence(
  * through the device's content settings like every list here (C11, R5-024): the page says how many
  * it withheld. A missing key is its own state, pointing at the binding in 账户.
  *
- * 导入本页到云端 is the original front end's import: the page's pictures that are not PicPony
- * favourites yet, after a confirm with the count, into the default folder or a chosen one, in
- * batches, with progress and 停止 (`importFavourites`).
+ * `导入本页到云端` skips pictures already in PicPony favourites. After the user confirms the
+ * count and destination (the default folder or another one), `importFavourites` adds the
+ * remaining pictures in batches. The dialog shows progress and offers `停止`.
  */
 export default function DerpiPane({ token, active }: { token: string; active: boolean }) {
   const { user, ready } = useSession();

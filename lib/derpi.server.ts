@@ -1,6 +1,6 @@
 import { requestGalleryPause } from './blockFilters.server';
 import { beforeGallery } from './galleryGate.server';
-import { retryAt, untilTime } from './routePlan';
+import { publicGalleryUrl, retryAt, untilTime } from './routePlan';
 import { createServerMemo } from './serverMemo';
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import { withDerpiContentFilter } from '@/lib/searchQuery';
@@ -19,6 +19,8 @@ const readSharedPause = createServerMemo({
 /** Feed, featured and detail requests share one anonymous server IP. No retries during SSR. */
 export async function fetchDerpiSeed(path: string, contentFilter?: string): Promise<Response | null> {
   if (Date.now() < backoffUntil) return null;
+  const url = publicGalleryUrl(UPSTREAM + path);
+  if (!url) return null;
   const deadline = Date.now() + DERPI_SEED_TIMEOUT_MS;
   // Feed and featured renders share the same fresh bootstrap rather than
   // adding one state round-trip for each independent SSR request.
@@ -26,7 +28,9 @@ export async function fetchDerpiSeed(path: string, contentFilter?: string): Prom
   if ((pause ?? (await readSharedPause())) || Date.now() < backoffUntil) return null;
   const remaining = deadline - Date.now();
   if (remaining <= 0) return null;
-  const response = await fetch(withDerpiContentFilter(UPSTREAM + path, contentFilter), {
+  const response = await fetch(withDerpiContentFilter(url.href, contentFilter), {
+    credentials: 'omit',
+    redirect: 'error',
     cache: 'no-store',
     signal: AbortSignal.timeout(remaining),
     headers: { 'User-Agent': 'PicPony/1.0' },

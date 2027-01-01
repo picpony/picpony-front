@@ -54,7 +54,7 @@ export default function CompanionRuntime() {
   /* The ponies' chunk — the engine's frame, its stylesheet, the catalogue read — is fetched only
      for an account that has chosen some (G1-017): the selection is one small read made here, where
      mounting the runtime to find out cost both reads and the chunk on every signed-in cold load.
-     Not a synced flag: the original front end edits the same selection and would leave one stale.
+     Read the account selection itself instead of mirroring it in a separate settings flag.
      Latched per account once wanted, so 清空 still fades the ponies on the engine's own clock and
      撤销 finds them where they stood (`PoniesRuntime`'s grace for an emptied frame). */
   const poniesAllowed = present && Boolean(token) && tier === 'standard';

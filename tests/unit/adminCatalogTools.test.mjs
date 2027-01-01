@@ -93,22 +93,10 @@ test('purchase pages read by cursor with keyword and signal; a refund is one POS
   response({ records: [], next_cursor: null });
   assert.equal((await api.getShopPurchases('admin', '', 2)).next, null);
   assert.equal(requests[1].query.before, 2);
-  response({
-    records: [
-      {
-        id: 7,
-        user_id: 5,
-        username: 'u',
-        reason: '购买商品：旧',
-        amount: -40,
-        balance_after: 0,
-        created_at: row.created_at,
-      },
-    ],
-    next_cursor: null,
-  });
-  assert.equal((await api.getLegacyShopPurchases('admin', '')).rows[0].amount, -40);
-  assert.equal(requests.at(-1).path, '/admin/shop/legacy-purchases');
+  assert.deepEqual(
+    requests.map(({ path }) => path),
+    ['/admin/shop/purchases', '/admin/shop/purchases'],
+  );
   response({ purchase_id: 2, refunded: 40, balance: 40 });
   await api.refundShopPurchase('admin', 2);
   assert.deepEqual(shape([requests.at(-1)]), [{ method: 'POST', path: '/admin/shop/purchases/2/refunds' }]);
@@ -121,9 +109,9 @@ test('mascot and pony writes name the revision; 台词 is one text of at most 50
   await api.toggleMascot('t', 6, 9, false);
   await api.deleteMascot('t', 7, 9);
   await api.saveMascotSwitch('t', 8, true);
-  await api.savePonies('t', 3, true, [{ name: '紫悦', path: 'ponies/twilight/', preview: '', enabled: false }]);
-  await api.savePonyName('t', 3, 'ponies/twilight/', 'Twilight', ' 紫悦 ');
-  await api.savePonySpeech('t', 3, 'ponies/twilight/', 'hello', '友谊');
+  await api.savePonies('t', 3, true, [{ name: '紫悦', path: 'twilight_sparkle', preview: '', enabled: false }]);
+  await api.savePonyName('t', 3, 'twilight_sparkle', 'Twilight', ' 紫悦 ');
+  await api.savePonySpeech('t', 3, 'twilight_sparkle', 'hello', '友谊');
   assert.deepEqual(shape(requests), [
     {
       method: 'POST',
@@ -148,17 +136,17 @@ test('mascot and pony writes name the revision; 台词 is one text of at most 50
       json: {
         expected_revision: 3,
         enabled: true,
-        ponies: [{ name: '紫悦', path: 'ponies/twilight/', preview: '', enabled: false }],
+        ponies: [{ name: '紫悦', path: 'twilight_sparkle', preview: '', enabled: false }],
       },
     },
     {
       method: 'PUT',
-      path: '/admin/ponies/ponies%2Ftwilight%2F/name',
+      path: '/admin/ponies/twilight_sparkle/name',
       json: { expected_revision: 3, old_name: 'Twilight', new_name: '紫悦' },
     },
     {
       method: 'PUT',
-      path: '/admin/ponies/ponies%2Ftwilight%2F/speeches',
+      path: '/admin/ponies/twilight_sparkle/speeches',
       json: { expected_revision: 3, speech_name: 'hello', new_text: '友谊' },
     },
   ]);
@@ -189,7 +177,7 @@ test('mascot and pony reads keep the revision; scan preserves drafts and missing
   response({
     enabled: false,
     revision: 2,
-    ponies: [{ name: '紫悦', path: 'p/ts', preview: '', enabled: true }],
+    ponies: [{ name: '紫悦', path: 'twilight_sparkle', preview: '', enabled: true }],
   });
   const result = await api.getPonies('t');
   assert.equal(result.enabled, false);
@@ -197,18 +185,24 @@ test('mascot and pony reads keep the revision; scan preserves drafts and missing
   assert.equal(result.ponies[0].enabled, true);
   const { mergeDiscovery } = load('lib/adminCatalogTools/model.ts');
   const merged = mergeDiscovery(result.ponies, [
-    { name: '原名', path: 'p/ts', preview: '', enabled: false },
-    { name: '新角色', path: 'p/new', preview: '', enabled: false },
+    { name: '原名', path: 'twilight_sparkle', preview: '', enabled: false },
+    { name: '新角色', path: 'new_pony', preview: '', enabled: false },
   ]);
   assert.equal(merged[0].name, '紫悦');
   assert.equal(merged[0].enabled, true);
   assert.equal(merged[1].enabled, false);
-  response({ ponies: [{ name: '新角色', path: 'p/new', preview: '' }] });
+  response({ ponies: [{ name: '新角色', path: 'new_pony', preview: '' }] });
   await api.scanPonies('t');
   assert.deepEqual(shape([requests.at(-1)]), [{ method: 'POST', path: '/admin/ponies/scans' }]);
-  response({ path: 'p/ts', speeches: [{ name: 'hello', text: '你好', audio: ['hello.mp3'] }] });
-  assert.equal((await api.getPonySpeeches('t', 'p/ts'))[0].text, '你好');
-  assert.equal(requests.at(-1).path, '/admin/ponies/p%2Fts/speeches');
+  response({ path: 'twilight_sparkle', speeches: [{ name: 'hello', text: '你好', audio: ['hello.mp3'] }] });
+  assert.equal((await api.getPonySpeeches('t', 'twilight_sparkle'))[0].text, '你好');
+  assert.equal(requests.at(-1).path, '/admin/ponies/twilight_sparkle/speeches');
+});
+test('the pony directory must be a single safe catalogue segment', () => {
+  const { ponyPath } = load('lib/adminCatalogTools/model.ts');
+  assert.equal(ponyPath('Twilight_1.2-a'), 'Twilight_1.2-a');
+  for (const bad of ['.hidden', 'a..b', 'a/b', 'a b', 'a\\b', 'a%2Fb', 'a'.repeat(65)])
+    assert.throws(() => ponyPath(bad));
 });
 test('extension queue actions are retired', () => {
   const { api } = fixtureApi();
@@ -373,5 +367,4 @@ test('adminWrite generates fresh v4 Idempotency-Keys, turns 204 into {}, and ret
   answer = new Error('denied');
   await assert.rejects(mutations.adminWrite('PUT', '/admin/x', { token: 't' }), /denied/);
   assert.equal(calls.length, 4);
-  assert.equal(mutations.requireAdminSuccess, undefined, 'the PHP envelope check is gone');
 });

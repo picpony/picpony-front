@@ -29,10 +29,9 @@ function emptyFilters(): BlockFilters {
 }
 
 /**
- * The backend's answer — `{tags: [{id, filter, tag}], filters: {<key>: [tag, …]}}`, every one of
- * the five keys present (an empty group is an empty list) — as the five groups, lower-cased. `null`
- * for a body that is not that answer (an error body, an old backend), so the caller keeps the
- * defaults rather than switching every filter off.
+ * Read all five lists from `filters: {<key>: [tag, …]}`, trimming, lowercasing and deduplicating
+ * tags. Empty lists are valid. If any list is missing or not an array, return `null` so the caller
+ * keeps the defaults rather than disabling filters.
  */
 export function parseBlockFilters(raw: unknown): BlockFilters | null {
   const filters = (raw as { filters?: unknown } | null)?.filters;

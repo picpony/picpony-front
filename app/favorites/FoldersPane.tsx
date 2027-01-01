@@ -42,7 +42,7 @@ import { settingsHref } from '@/app/settings/tabs';
  * 收藏夹 — your folders, each a card with its newest picture for a cover, its count and its marks
  * (默认, 不公开), opening the folder's own page. 新建收藏夹 and 选择 head the grid; in the folder
  * batch mode the cards are checkboxes (the main folder is protected and cannot be chosen) and the
- * bar offers 全选, 合并到… and 删除 — the original front end's folder batch mode.
+ * bar offers 全选, 合并到… and 删除.
  *
  * A folder page left with Back shrinks back into its card here (`useFolderReturn`).
  */

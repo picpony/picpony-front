@@ -1,3 +1,6 @@
+# Nested checkouts have their own generated files and formatting checks.
+.agents/worktrees/
+
 # Generated outputs verified by exact-match scripts (colors / emoji / net:audit)
 lib/generated/
 app/theme-palettes.css

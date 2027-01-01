@@ -4,8 +4,8 @@
  * The privacy space's unlocked state, in memory only. Its password is never kept here. Lock,
  * expiry, sign-out and account changes drop the list and invalidate every older answer.
  *
- * Presence is the original front end's five-second heartbeat, only while the space is on screen
- * and the document visible. Leaving sends `active: false` with keepalive and starts the chosen
+ * Send a heartbeat every five seconds only while the space is on screen and the document is
+ * visible. Leaving sends `active: false` with keepalive and starts the chosen
  * unlock duration. The deadline is checked on return too: a suspended tab cannot extend it by
  * cancelling a timer the browser has not yet delivered.
  */

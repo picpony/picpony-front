@@ -176,7 +176,7 @@ test('advanced conditions are parsed out of the query and written back in place,
   assert.equal(query.countSearchFilters(kept.filters), 0);
 });
 
-test('semantic eligibility is the original front end’s: Chinese words and no query syntax', () => {
+test('semantic parsing requires Chinese text without query syntax', () => {
   assert.equal(query.isSemanticText('在下雨天撑伞的小蝶'), true);
   assert.equal(query.isSemanticText('小蝶, 雨天'), true);
   assert.equal(query.isSemanticText('fluttershy'), false);
@@ -247,7 +247,7 @@ test('the query’s -tag terms and the image-search check share one exclusion se
   assert.equal(allowed({ id: 4, tags: ['human', 'safe'] }), false, '只看小马 wants a pony tag');
   assert.equal(allowed({ id: 5, tags: ['Spider', 'pony'] }), false, 'hidden tags, case-insensitively');
   assert.equal(allowed({ id: 42, tags: ['pony'] }), false, 'the public blacklist');
-  assert.equal(allowed({ id: 6, tags: [] }), true, 'an untagged record passes, as it did in the original front end');
+  assert.equal(allowed({ id: 6, tags: [] }), true, 'tag filters allow an untagged record');
   const developer = query.imageFilterFor({
     ...settings,
     contentFilter: 'developer',

@@ -893,7 +893,7 @@ export function saveGlossaryCachePolicy(token: string, { hit_seconds, miss_secon
 export type FeedbackCounts = Record<'all' | 'pending' | 'processed' | 'rejected' | 'guests', number>;
 
 export interface TagFeedbackRow {
-  suggestion: string | null;
+  suggestion: string;
   current_translation: string | null;
   pending_count: number;
   review_note: string;
@@ -1237,29 +1237,26 @@ export const maintainWiki = async (
   );
 export const WIKI_IMPORT_LIMIT = 900 * 1024;
 
-// Map old PicPony wiki dumps before measuring the request. Never send row IDs or editor metadata.
+const WIKI_METADATA = new Set(['id', 'last_editor_id', 'revision', 'expected_revision', 'updated_at']);
+
+// An unrecognised field may contain translation data. Do not turn it into a blank replacement.
+// Keep invalid rows in place as null so the server reports the correct source position.
 export function wikiImportRow(row: unknown) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
   const item = row as Record<string, unknown>;
-  const lock = item.locked ?? item.is_locked ?? false;
-  return {
-    en: item.en ?? item.en_name,
-    alternate:
-      item.alternate ??
-      item.zhalter ??
-      item.alter_name ??
-      item.variants ??
-      item.alter ??
-      item.alias ??
-      item.aliases ??
-      '',
-    original_dub: item.original_dub ?? item.zhfan ?? '',
-    mandarin_dub: item.mandarin_dub ?? item.zhoff ?? '',
-    fan_citation: item.fan_citation ?? item.fancite ?? '',
-    official_citation: item.official_citation ?? item.offcite ?? '',
+  if (typeof item.en !== 'string') return null;
+  const entry = {
+    en: item.en,
+    alternate: item.alternate ?? '',
+    original_dub: item.original_dub ?? '',
+    mandarin_dub: item.mandarin_dub ?? '',
+    fan_citation: item.fan_citation ?? '',
+    official_citation: item.official_citation ?? '',
     description: item.description ?? '',
-    locked: lock === 1 || lock === '1' ? true : lock === 0 || lock === '0' ? false : lock,
+    locked: item.locked ?? false,
   };
+  if (Object.keys(item).some((key) => !Object.hasOwn(entry, key) && !WIKI_METADATA.has(key))) return null;
+  return entry;
 }
 
 export function wikiImportBody(mode: 'json' | 'text', rows: unknown[], fillOnly = false) {

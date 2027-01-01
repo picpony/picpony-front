@@ -19,10 +19,9 @@ import { useResource, SKIP } from '@/lib/resource';
 import { forumThread } from '@/lib/resources';
 
 /**
- * 编辑帖子 — the author's own post, in the form it was written with (the original front end let
- * only the author edit; staff may delete, from the thread). Not in the drawer, so it has a back
- * affordance, to the thread. Saved, it goes back to the thread, which shows the edit at once:
- * the list's copy and the thread's are corrected here rather than re-read.
+ * Only the author can edit a post, using the same form as for a new post. Staff can delete
+ * posts from the thread. The editor has no drawer entry, so it offers a back button.
+ * Saving updates both the list and thread caches so the edit is visible on return.
  */
 export default function EditForumPostPage({ params }: { params: Promise<{ id: string }> }) {
   /* The thread's id comes from this route's own `params`, never `useParams()`: that follows the

@@ -53,6 +53,8 @@ Use the elevation filter tokens for alpha-shaped silhouettes and bubble tails. D
 
 The original Browser Ponies engine runs in the sandboxed opaque-origin `/companions/ponies-frame` document (`app/companions/ponies-frame/route.ts` and `public/companions/ponies-frame.js`).
 
+Use the exact `path` from `GET /ponies` for preview and featured-order lookups. A catalogue path is a single directory name of at most 64 ASCII letters, digits, underscores, hyphens or dots. No leading dot or consecutive dots are allowed.
+
 | Concern | Contract |
 | --- | --- |
 | Sandbox and CSP | Keep `sandbox="allow-scripts"` without `allow-same-origin`; deliver CSP through an HTTP response header naming the explicit request origin rather than a `<meta>` `'self'` policy, which Firefox 115+ and Safari 16.4+ reject on opaque origins |

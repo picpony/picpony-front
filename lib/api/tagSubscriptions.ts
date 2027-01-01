@@ -261,12 +261,12 @@ function countOf(row: DerpiTagRow): number {
 /**
  * The live picture count for a tag, and the name to subscribe under.
  *
- * The original front end's two reads: `name:<tag>` (ten rows, the one whose name or slug is the
- * tag), then the tag as a query (fifty rows, matching an alias too). One step it did not take,
- * and it mattered: **an alias is a tag record of its own with 0 pictures** (`name:rd` answers the
- * record `rd`, `images: 0`, `aliased_tag: "rainbow+dash"` — read 2026-09-27), so subscribing to
- * an alias recorded 0 and no sync could ever raise it. An alias is followed to its tag here
- * (`slug:<aliased_tag>`), and the subscription is to the tag.
+ * Match the name or slug in the first ten `name:<tag>` results. If none match, search for the
+ * tag directly and check up to fifty results, including their aliases.
+ *
+ * An alias can have its own record with zero pictures (`name:rd` returned `images: 0` and
+ * `aliased_tag: "rainbow+dash"` on Derpibooru, 2026-09-27). Follow `slug:<aliased_tag>` to
+ * subscribe under the canonical name and track its actual count.
  *
  * A tag Derpibooru does not know is a not-found error with its own sentence, and one whose count
  * it did not send is an `invalid` refusal with its own (`countOf`); anything else — a rate limit,

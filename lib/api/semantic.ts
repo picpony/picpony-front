@@ -350,10 +350,9 @@ export interface ImageSearchAnswer {
 }
 
 /**
- * `POST /api/search/api/reverse-search {targetImageUrl, distance}` — the original front end's
- * second 以图搜图 mode: the service fetches the picture from its link. This is the separate
- * image-search service, not the PicPony backend: it answers `{images, total}` or a
- * `searchQuery`, and `{error}` (sometimes with `success: false`) when it fails.
+ * `POST /api/search/api/reverse-search {targetImageUrl, distance}` searches by image URL.
+ * The image-search service, separate from the PicPony backend, fetches the picture and returns
+ * `{images, total}` or a `searchQuery`, and `{error}` (sometimes with `success: false`) on failure.
  */
 export async function searchImageByUrl(
   targetImageUrl: string,

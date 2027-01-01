@@ -399,7 +399,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [deletingPost, setDeletingPost] = useState(false);
-  /* The original front end's rule: the author edits; the author or staff delete. */
+  /* Only the author can edit a post. The author or staff can delete it. */
   const moreItems: MenuAction[] = [
     ...(own ? [{ value: 'edit', label: '编辑', icon: <MdEdit /> }] : []),
     ...(own || staff ? [{ value: 'delete', label: '删除', icon: <MdDeleteOutline />, destructive: true }] : []),

@@ -262,6 +262,7 @@ const eslintConfig = defineConfig([
     // Git-ignored screenshots, measurement harnesses and generated browser bundles.
     '.workbuddy/**',
     '.claude/**',
+    '.agents/worktrees/**',
   ]),
 ]);
 

@@ -671,7 +671,7 @@ function createCaptureStub({ featuredId, feedIds, metaById, mediaById, dictionar
         status: 200,
         contentType: 'application/json; charset=utf-8',
         body: JSON.stringify({
-          policy: { api_policy: 'direct', third_party_url: null, third_party_pass_api_key: false },
+          policy: { api_policy: 'direct', third_party_url: null },
           revision: 1,
         }),
       };

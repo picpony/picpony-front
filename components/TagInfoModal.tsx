@@ -48,10 +48,8 @@ function EntrySkeleton({ paused }: { paused: boolean }) {
 /**
  * A tag's glossary entry, and the way to report it wrong.
  *
- * The entry is the dictionary's public read (`tagEntry`, an indexed exact-name read), so a
- * visitor who is not signed in sees it too — the original front end showed it to everyone; this
- * dialog used to answer 登录后可查看词库信息 instead. The heading is the real tag, so a chip that
- * shows a Chinese name is one tap from the English one.
+ * `tagEntry` is a public, indexed lookup by exact name. Even when the chip shows a Chinese
+ * translation, the dialog heading shows the English tag.
  *
  * **反馈错误** turns the same dialog into the feedback form (`POST /dictionary/feedback`): a
  * reason, and optionally the translation it should have. One dialog with two branches rather than
@@ -65,8 +63,8 @@ function EntrySkeleton({ paused }: { paused: boolean }) {
  * the new view starts: the reason field under a mouse, the dialog itself under a finger (the new
  * title is announced and no keyboard is raised), 反馈错误 on the way back.
  *
- * **订阅 / 已订阅** follows the tag (`SubscribeButton`, shared with /subscriptions): subscribing reads
- * the tag's live count from Derpibooru first, as the original front end's 订阅此标签 did.
+ * `SubscribeButton` (shared with `/subscriptions`) uses the account's list to show `订阅` or
+ * `已订阅` and fetches the tag's live count from Derpibooru before subscribing.
  *
  * The tag it shows is held through the close animation: `tag` goes null the moment the dialog is
  * asked to close, and reading it directly blanked the heading for the whole fade.
@@ -208,7 +206,6 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
                 >
                   添加到待定标签
                 </Button>
-                {/* The original front end's 订阅此标签: the account's list says which of the two it is. */}
                 {shown !== null && <SubscribeButton tag={shown} />}
                 <Button
                   variant="accent"

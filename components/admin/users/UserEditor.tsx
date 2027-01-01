@@ -143,8 +143,7 @@ export default function UserEditor({
     if (form.username.trim() !== before.username) next.username = validateUsername(form.username) ?? undefined;
     if (form.email.trim() !== before.email && form.email.trim()) next.email = validateEmail(form.email) ?? undefined;
     if (form.password) next.password = validateNewPassword(form.password) ?? undefined;
-    /* A supplied key is held to the rule the user's own 账户 dialog and the upload hop share (review
-       P6-F4); leaving it blank leaves the stored key untouched (or unbinds when checked). */
+    /* Apply the same rule as the account dialog. A blank field keeps the stored key unless cleared. */
     if (form.apiKey.trim()) next.apiKey = validateApiKey(form.apiKey) ?? undefined;
     if (Object.values(next).some(Boolean)) {
       setState((previous) => ({ ...previous, errors: next }));

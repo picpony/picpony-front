@@ -26,7 +26,7 @@ export function clamp01(value: number): number {
  * Normalises a media URL: the Rust backend's same-origin media paths (`/api/v1/media/<asset>`,
  * `/api/v1/mascots/images/<asset>`, `/api/v1/ponies/assets/...`, `/api/v1/translation/files/...`)
  * stay same-origin paths through `app/api/v1/[...path]/route.ts`, and explicit `http(s)://` URLs
- * pass through unchanged. Anything else (such as retired bare `/uploads/...` paths) resolves to `''`.
+ * pass through unchanged. Anything else resolves to `''`.
  */
 export function getAssetUrl(path: string): string {
   if (!path) return '';

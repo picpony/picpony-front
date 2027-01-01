@@ -104,7 +104,6 @@ import {
   mergeSessionUser,
   readToken,
   readUserInfo,
-  removeLegacyDerpiKey,
   updateUserInfo,
   useMediaQuery,
   useSession,
@@ -831,7 +830,6 @@ export default function AppLayout({
      and a change in another tab alike. Initial hydration adopts the current token
      without remounting the public SSR content or discarding the login's warm read. */
   useEffect(() => {
-    removeLegacyDerpiKey();
     let previous = readToken();
     const changed = () => {
       const current = readUserInfo();
@@ -845,7 +843,6 @@ export default function AppLayout({
       previous = next;
     };
     const onStorage = (event: StorageEvent) => {
-      if (event.key === LS_KEYS.derpiApiKey || event.key === LS_KEYS.userInfo) removeLegacyDerpiKey();
       if (event.key === null || event.key === LS_KEYS.userInfo) changed();
     };
     window.addEventListener('user_info_updated', changed);

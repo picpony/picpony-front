@@ -24,7 +24,7 @@ def exercise(browser, base, upstream, width, scheme, motion):
                    taiwan=dict(usedBytes=5_000_000_000, limitBytes=20_000_000_000,
                                untilMs=1814371200000, version=9))
     stored = dict(global_api_route_policy="auto", global_api_third_party_urls=[],
-                  global_api_third_party_url="", global_api_third_party_pass_api_key=False,
+                  global_api_third_party_url="",
                   global_api_third_party_history=[], relay_origin_previous_policy=None,
                   global_force_media_acceleration=False, media_control=control, revision=27)
     writes, errors, reads = [], [], []

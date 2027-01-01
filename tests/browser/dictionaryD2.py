@@ -42,8 +42,8 @@ def exercise(browser, base, upstream, width):
 
     rows = [
         report(9, "薄荷星", "建议补上常见的中文别称，方便搜索。", "小马驹"),
-        report(8, None, "请核对这个词条的简介。", None),
-        report(7, "游客", "缺少译名\n建议的正确翻译：夜空", None, "artist:night sky"),
+        report(8, None, "请核对这个词条的简介。", ""),
+        report(7, "游客", "缺少译名", "夜空", "artist:night sky"),
     ]
     writes, errors, reviews = [], [], []
     conflict = False
@@ -222,7 +222,7 @@ def exercise(browser, base, upstream, width):
         print(
             "PASS",
             width,
-            "submit, global counts, search, notes, reopen, detach, atomic accept, guest cleanup, legacy create, conflict",
+            "submit, global counts, search, notes, reopen, detach, atomic accept, guest cleanup, create, conflict",
             flush=True,
         )
     except Exception:

@@ -252,21 +252,21 @@ def exercise(browser, base, upstream, width, role):
         field.fill(
             json.dumps(
                 {
-                    "_embedded": [
+                    "entries": [
                         dict(
                             en="pony",
-                            zhfan="原配甲",
-                            zhoff="国语乙",
-                            zhalter="alt",
-                            fancite="fan",
-                            offcite="official",
+                            original_dub="原配甲",
+                            mandarin_dub="国语乙",
+                            alternate="alt",
+                            fan_citation="fan",
+                            official_citation="official",
                         )
                     ]
                 }
             )
         )
         expect(imp.get_by_text("原配甲 / 国语乙", exact=True)).to_be_visible()
-        page.screenshot(path=out / f"legacy-{width}.png")
+        page.screenshot(path=out / f"entries-{width}.png")
         imp.get_by_role("button", name="预览并导入（1）").click()
         page.get_by_role("button", name="开始导入", exact=True).click()
         expect(imp).to_have_count(0)

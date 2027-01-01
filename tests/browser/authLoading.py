@@ -138,7 +138,7 @@ def check_derpi_account(browser, base, upstream):
     def handle(route):
         req = route.request
         url = urlparse(req.url)
-        if '/revelations' in url.path or 'key' in parse_qs(url.query) or 'obsolete-fixture' in req.url:
+        if '/revelations' in url.path or 'key' in parse_qs(url.query) or 'unexpected-fixture' in req.url:
             errors.append('Unexpected credential transfer')
             return route.abort()
         if url.path == '/api/v1/me':
@@ -170,16 +170,16 @@ def check_derpi_account(browser, base, upstream):
         page.get_by_role('button', name='从 Derpibooru 导入', exact=True).click()
         expect(page.get_by_text('Fixture filter', exact=True)).to_be_visible()
         assert seen == ['favorites', 'filters'], seen
-        # An old tab can still have both legacy values. Neither may survive a reload.
+        # A session refresh must not publish arbitrary credential fields from a browser snapshot.
         page.evaluate("""() => {
-          localStorage.setItem('derpi_api_key', 'obsolete-fixture');
           const session = JSON.parse(localStorage.getItem('user_info'));
-          localStorage.setItem('user_info', JSON.stringify({...session, derpiApiKey: 'obsolete-fixture'}));
+          localStorage.setItem('user_info', JSON.stringify({...session, api_key: 'unexpected-fixture'}));
         }""")
         page.reload(wait_until='networkidle')
-        page.wait_for_function("""() => !localStorage.getItem('derpi_api_key') &&
-            !('derpiApiKey' in JSON.parse(localStorage.getItem('user_info'))) &&
-            JSON.parse(localStorage.getItem('user_info')).token === 'fixture-session'""")
+        page.wait_for_function("""() => {
+          const session = JSON.parse(localStorage.getItem('user_info'));
+          return session.token === 'fixture-session' && !('api_key' in session);
+        }""")
 
         # Unbinding on a second device changes only /me; the open page must retire the old rows.
         page.clock.install()

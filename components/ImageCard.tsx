@@ -236,8 +236,8 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
                 </Badge>
               )}
               {(comments !== null || onSite > 0) && (
-                /* Derpibooru's count, then PicPony's own as `+n` — the original front end's
-                   reading, and the one the detail's merged comment list adds up to. */
+                /* Show Derpibooru's comment count followed by PicPony's `+n`. Together they
+                   match the merged comment list on the detail page. */
                 <Badge
                   tone="media"
                   size="sm"

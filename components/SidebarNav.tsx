@@ -334,7 +334,7 @@ const SidebarNav = memo(function SidebarNav({
   const inFavorites = backgroundPathname === '/favorites' || backgroundPathname.startsWith('/favorites/folder/');
   const inTasks = backgroundPathname === '/tasks' || backgroundPathname === '/tasks/coins';
   const staff = isStaff(user?.role);
-  /* 标签订阅's count: the new pictures across the account's subscriptions (the original's badge). */
+  /* 标签订阅 counts new pictures across the account’s subscriptions. */
   const subscriptionUpdates = useSubscriptionUpdates();
 
   return (

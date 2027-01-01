@@ -28,8 +28,8 @@ import type { ForumPost } from '@/lib/types/forum';
 const TAG_PREVIEW = 8;
 
 /**
- * 前往约稿平台. The original front end asked before it let a reader leave for an artist's
- * commission page, and so does this — with the same caution, in the confirm's own register.
+ * Before opening a commission link, ask for confirmation and explain that PicPony does
+ * not guarantee the transaction.
  */
 function CommissionLink({ href }: { href: string }) {
   const { confirm, confirmDialog } = useConfirm();
@@ -140,11 +140,9 @@ function GroupRow({
 }
 
 /**
- * A 标签组分享 post's groups, each with the one thing a reader does with it: 导入, into their own
- * tag groups or block groups (`import_shared_tag_group` / `import_shared_block_group`, the
- * original front end's contract). Signed out, 导入 asks for the sign-in it needs; each import is
- * confirmed, because it adds to the reader's account. A block group arrives switched off, as it
- * did in the original — the confirm says so, and the toast offers the screen that switches it on.
+ * Importing a shared tag or block group adds it to the reader's account, so each import
+ * requires sign-in and confirmation. Imported block groups start disabled; the success
+ * toast links to the screen where the reader can enable them.
  */
 function SharedGroups({ groups }: { groups: SharedGroupsBody }) {
   const router = useRouter();
@@ -282,7 +280,7 @@ export default function ForumPostBody({
   if (post.category === 'taggroups') {
     return (
       <>
-        {/* Plain text: the original front end took it from a text box, not the editor. */}
+        {/* Group descriptions are plain text, not BBCode. */}
         {post.content.trim() && <p className="whitespace-pre-line">{post.content.trim()}</p>}
         {post.shared_groups && <SharedGroups groups={post.shared_groups} />}
       </>

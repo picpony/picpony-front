@@ -6,8 +6,7 @@ import { readRepoFile, resolveRepoPath } from '../helpers/env.mjs';
 
 requireTypeStripping('ponyChooser');
 
-const { filterPonies, normalizePonyKey, ponyNameParts, ponyPreview, samePonySelection } =
-  await import('@/lib/desktopPonies/chooser.ts');
+const { filterPonies, ponyNameParts, ponyPreview, samePonySelection } = await import('@/lib/desktopPonies/chooser.ts');
 const { PONY_PREVIEWS } = await import('@/lib/desktopPonies/previewCatalog.ts');
 
 test('search finds original names and English paths; selected filter never changes selection order', () => {
@@ -32,7 +31,7 @@ test('search finds original names and English paths; selected filter never chang
   assert.equal(samePonySelection(['小蝶', '云宝黛西'], ['云宝黛西', '小蝶']), true);
 });
 
-test('featured ordering matches canonical ASCII slugs and legacy spaced paths identically', () => {
+test('featured ordering uses exact catalogue slugs', () => {
   const slugCatalog = [
     { name: 'AK叶琳', path: 'a_k_yearling' },
     { name: '塞拉斯蒂娅公主', path: 'princess_celestia' },
@@ -62,22 +61,10 @@ test('featured ordering matches canonical ASCII slugs and legacy spaced paths id
     expectedOrder,
   );
 
-  const legacyCatalog = [
-    { name: 'AK叶琳', path: 'a.k. yearling' },
-    { name: '塞拉斯蒂娅公主', path: 'Princess Celestia' },
-    { name: '露娜公主', path: 'princess luna' },
-    { name: 'DJ Pon-3', path: 'vinyl scratch' },
-    { name: '苹果杰克', path: 'applejack' },
-    { name: '瑞瑞', path: 'rarity' },
-    { name: '萍琪派', path: 'pinkie pie' },
-    { name: '小蝶', path: 'fluttershy' },
-    { name: '云宝黛西', path: 'rainbow dash' },
-    { name: '暮光闪闪', path: 'Twilight Sparkle' },
-  ];
-  assert.deepEqual(
-    filterPonies(legacyCatalog, '', false, []).map((p) => p.name),
-    expectedOrder,
-  );
+  const unlisted = { name: '新角色', path: 'rainbow dash' };
+  const other = { name: '其他角色', path: 'other' };
+  assert.deepEqual(filterPonies([other, unlisted], '', false, []), [other, unlisted]);
+  assert.equal(ponyPreview(unlisted), null);
 });
 
 test('long names separate their actual supplied variant without inventing labels or truncating names', () => {
@@ -95,14 +82,12 @@ test('every original preview is a static PNG with recorded provenance, and unkno
   assert.equal(catalogKeys.length, 36);
   for (const key of catalogKeys) {
     assert.match(key, /^[a-z0-9_-]+$/, `preview catalog key must be a normalized ASCII slug: ${key}`);
+    assert.equal(ponyPreview({ name: key, path: key }), PONY_PREVIEWS[key]);
   }
+  const urls = new Set(Object.values(PONY_PREVIEWS));
   for (const record of provenance) {
-    const slug = normalizePonyKey(record.path);
-    const url = PONY_PREVIEWS[slug];
-    assert.equal(url, `/companions/previews/${record.file}`, `preview URL mismatch for ${slug}`);
-    assert.equal(ponyPreview({ name: record.name, path: slug }), url, `slug lookup failed for ${slug}`);
-    assert.equal(ponyPreview({ name: record.name, path: slug.toUpperCase() }), url, `case lookup failed for ${slug}`);
-    assert.equal(ponyPreview(record), url, `legacy lookup failed for ${record.path}`);
+    const url = `/companions/previews/${record.file}`;
+    assert.ok(urls.delete(url), `missing or duplicate preview: ${url}`);
     assert.equal(new URL(record.source).hostname, 'picpony.top');
     assert.match(record.source_sha256, /^[a-f0-9]{64}$/);
     const local = resolveRepoPath('public', url.replace(/^\//, ''));
@@ -111,6 +96,7 @@ test('every original preview is a static PNG with recorded provenance, and unkno
     assert.equal(bytes.subarray(1, 4).toString(), 'PNG');
     assert.equal(bytes.includes(Buffer.from('acTL')), false, 'No animated PNG');
   }
+  assert.equal(urls.size, 0);
   assert.equal(ponyPreview({ name: 'AK叶琳', path: 'a_k_yearling' }), '/companions/previews/2c3a5695f63207e9.png');
   assert.equal(
     ponyPreview({ name: '云宝黛西（幼驹）', path: 'rainbow_dash_filly' }),

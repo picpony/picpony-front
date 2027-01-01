@@ -21,8 +21,8 @@ import { shareThumbSrc } from './messageText';
  * on its own, with no list to step through. The folder's page is `/favorites/shared/<ownerId>/
  * <folderId>` and the privacy space's `/favorites/privacy/<ownerId>`, the favourites screens'.
  *
- * Use only the viewer's verified record for this ID. The sender's URL, including on legacy
- * cards, cannot establish which picture it shows or whether the recipient may see it.
+ * Use only the viewer's verified record for this ID. A sender-supplied URL cannot establish
+ * which picture it shows or whether the recipient may see it.
  */
 export default function ShareCard({ target, preview }: { target: ShareTarget; preview?: PonyImage }) {
   const router = useRouter();

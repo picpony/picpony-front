@@ -21,8 +21,7 @@ export interface MaintenanceState {
 /**
  * `GET /api/v1/routing-policy` (`app_config::website_get`) — the public site-wide line policy,
  * already sanitised by the backend (`Website::safe`): an unknown or unusable value reads as
- * `auto` (the client decides), `third_party_url` is `null` unless it is a clean public HTTPS
- * entry, and `third_party_pass_api_key` is `false` unless the line is `third_party`.
+ * `auto` (the client decides), `third_party_url` is `null` unless it is a clean public HTTPS origin.
  */
 export interface WebsiteRoutingPolicy {
   scheduler?: import('../routePlan').Schedule;
@@ -30,8 +29,6 @@ export interface WebsiteRoutingPolicy {
     /** `auto` | `direct` | `picpony_api` | `third_party` */
     api_policy: string;
     third_party_url: string | null;
-    /** Whether the visitor's own Derpibooru key is forwarded to the third-party line. */
-    third_party_pass_api_key: boolean;
     /** Independent of API routing; older backends omit it. */
     force_media_acceleration?: boolean;
     /** The site proxy adds a method only when acceleration is forced and pinned. */
@@ -55,8 +52,6 @@ export interface SiteStatusResponse {
   global_api_route_policy?: string;
   /** Only meaningful when the policy is `third_party`; validated before use. */
   global_api_third_party_url?: string;
-  /** When false the user's Derpibooru key is stripped from the forwarded query. */
-  global_api_third_party_pass_api_key?: boolean;
   global_force_media_acceleration?: boolean;
   global_forced_media_method?: MediaMethod | null;
 }

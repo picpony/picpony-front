@@ -43,6 +43,16 @@ after(() => {
 
 /** Task ids are the backend's turn UUIDs. */
 const T = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const deleteDto = (cid, revision, turnId, ids, extra = {}) => ({
+  conversation_id: cid,
+  revision,
+  removed: ids.length,
+  deleted_turn_id: turnId,
+  deleted_message_ids: ids,
+  cleared_compactions: 0,
+  cancelled_turns: 0,
+  ...extra,
+});
 
 const action = () => ({
   name: 'call_site_api',
@@ -256,7 +266,7 @@ test('route allowlist, bounded drafts and redaction preserve the account boundar
     'javascript:alert(1)',
     'https://example.test',
     '//evil.test',
-    '/api.php?action=anything',
+    '/api/v1/me',
     '/admin',
     '/favorites/privacy/secret',
     '/\\evil.test',
@@ -937,7 +947,7 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
     }
     if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages/${cancelMsgId}` && method === 'DELETE') {
       deletedBody = JSON.parse(String(init.body));
-      return Response.json({ revision: 6 });
+      return Response.json(deleteDto(cid, 6, taskId, [cancelMsgId]));
     }
     throw new Error(`Unexpected fetch in cancel test: ${method} ${pathname}`);
   });
@@ -2424,7 +2434,7 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
     }
     if (pathname === `/api/v1/me/assistant/conversations/${cidFail}/messages/${failMsgId}` && method === 'DELETE') {
       deletedFailRevision = JSON.parse(String(init.body)).expected_revision;
-      return Response.json({ revision: 4 });
+      return Response.json(deleteDto(cidFail, 4, taskFail, [failMsgId]));
     }
     throw new Error(`Unexpected fetch in failed parity test: ${method} ${pathname}`);
   });
@@ -2965,7 +2975,7 @@ test('R2 attachment URLs parse safely, render thumbnails with graceful 404 fallb
       });
     }
     if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages/${msgId}` && method === 'DELETE') {
-      return Response.json({ revision: 3 });
+      return Response.json(deleteDto(cid, 3, T(822), [msgId]));
     }
     if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages` && method === 'DELETE') {
       return Response.json({ revision: 4 });
@@ -3416,16 +3426,6 @@ test('whole-turn deletion parses turn_id/user_message_id, deletes full turns fro
     }
     return null;
   };
-  const deleteDto = (cid, revision, turnId, ids, extra = {}) => ({
-    conversation_id: cid,
-    revision,
-    removed: ids.length,
-    deleted_turn_id: turnId,
-    deleted_message_ids: ids,
-    cleared_compactions: 0,
-    cancelled_turns: 0,
-    ...extra,
-  });
   const makeAttachment = (id, previewUrl) => ({
     id,
     name: `${id}.webp`,
@@ -3463,7 +3463,7 @@ test('whole-turn deletion parses turn_id/user_message_id, deletes full turns fro
   assert.equal(parsedTurn.userMessageId, uParse);
   assert.equal(parsedTurn.messages[0].turnId, tParse);
 
-  // 2. `deleteAssistantMessage` parses full DTO, `current_revision` replay, not-found no-op, legacy fallback, and 409 AssistantRefusal.
+  // 2. `deleteAssistantMessage` parses full DTO, `current_revision` replay, not-found no-op, incomplete response rejection, and 409 AssistantRefusal.
   env.setFetch(async () =>
     Response.json(deleteDto(T(919), 5, tParse, [uParse, aParse], { current_revision: 7, already_applied: true })),
   );
@@ -3482,13 +3482,13 @@ test('whole-turn deletion parses turn_id/user_message_id, deletes full turns fro
     deletedTurnId: null,
   });
 
-  env.setFetch(async () => Response.json({ revision: 8 }));
-  assert.deepEqual(await deleteAssistantMessage('tok-turn-del', T(919), 7, aParse), {
-    revision: 8,
-    removed: 1,
-    deletedMessageIds: [aParse],
-    deletedTurnId: null,
-  });
+  for (const incomplete of [{ revision: 8 }, deleteDto(T(919), 8, tParse, [uParse])]) {
+    env.setFetch(async () => Response.json(incomplete));
+    await assert.rejects(
+      deleteAssistantMessage('tok-turn-del', T(919), 7, aParse),
+      (error) => error.kind === 'invalid',
+    );
+  }
 
   env.setFetch(async () =>
     Response.json({ error: { code: 'HISTORY_CONFLICT', message: '聊天记录已更新' } }, { status: 409 }),
@@ -3590,9 +3590,10 @@ test('whole-turn deletion parses turn_id/user_message_id, deletes full turns fro
   }
 
   // 4. Pre-reload live turn: `user_message_id` makes freshly sent user bubble immediately deletable,
-  // and deleting via assistant bubble revokes partner user bubble's local `blob:` preview URL (including legacy fallback).
-  const [cidLive, liveTurn1, liveUser1, liveAsst1, liveTurn2, liveAsst2] = Array.from({ length: 6 }, (_, i) =>
-    T(950 + i),
+  // and deleting via assistant bubble revokes partner user bubble's local `blob:` preview URL.
+  const [cidLive, liveTurn1, liveUser1, liveAsst1, liveTurn2, liveUser2, liveAsst2] = Array.from(
+    { length: 7 },
+    (_, i) => T(950 + i),
   );
   let turnIndex = 0;
 
@@ -3629,7 +3630,8 @@ test('whole-turn deletion parses turn_id/user_message_id, deletes full turns fro
               state: 'done',
               code: null,
               conversation_revision: 4,
-              messages: [{ id: liveAsst2, content: '兼容旧响应回复', thinking: '' }],
+              user_message_id: liveUser2,
+              messages: [{ id: liveAsst2, turn_id: liveTurn2, content: '再看一张', thinking: '' }],
               pending_confirmation: null,
               client_calls: [],
               notice: null,
@@ -3640,7 +3642,7 @@ test('whole-turn deletion parses turn_id/user_message_id, deletes full turns fro
       return Response.json(deleteDto(cidLive, 3, liveTurn1, [liveUser1, liveAsst1]));
     }
     if (pathname === `/api/v1/me/assistant/conversations/${cidLive}/messages/${liveAsst2}` && method === 'DELETE') {
-      return Response.json({ revision: 5 });
+      return Response.json(deleteDto(cidLive, 5, liveTurn2, [liveUser2, liveAsst2]));
     }
     throw new Error(`unexpected fetch in live turn delete test: ${method} ${pathname}`);
   });
@@ -3668,9 +3670,9 @@ test('whole-turn deletion parses turn_id/user_message_id, deletes full turns fro
 
     const blob2 = 'blob:https://app.invalid/turn2-preview';
     sLive.addAttachments([makeAttachment('live-att-2', blob2)]);
-    sLive.setDraft('旧后端图');
+    sLive.setDraft('第二张图');
     await sLive.send();
-    assert.equal(sLive.getSnapshot().messages[0].id, '');
+    assert.equal(sLive.getSnapshot().messages[0].id, liveUser2);
     assert.equal(sLive.getSnapshot().messages[0].turnId, liveTurn2);
     await sLive.removeMessage(liveAsst2);
     assert.deepEqual(sLive.getSnapshot().messages, []);

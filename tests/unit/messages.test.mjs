@@ -87,7 +87,7 @@ test('PicPony pages and mirrored Derpibooru pictures open in the app; non-app ha
   for (const nonApp of [
     'https://picpony.top/api/v1/me',
     'https://picpony.top/api/relay?url=x',
-    'https://picpony.top/api/upload/submit',
+    'https://picpony.top/api/v1/me/derpi/images',
     'https://picpony.top/api/search/api/upload-search',
     'https://picpony.top/s/AbCdEfGhIjKlMnOpQrStUvWx',
   ]) {

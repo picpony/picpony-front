@@ -1,9 +1,8 @@
 'use client';
 
 /**
- * Downloading favourites as one ZIP — the original front end's 批量下载 and 下载全部, without its
- * JSZip: the pictures are already compressed, so a store-only archive (`lib/zip.ts`) holds them as
- * they are.
+ * 批量下载 and 下载全部 package favourites as ZIP files. The pictures are already compressed,
+ * so the store-only writer (`lib/zip.ts`) can archive them without JSZip.
  *
  * - Route each transfer like the viewer; keep canonical URLs for archive names.
  * - **One picture at a time**, at most two active ranges, and the caller can stop between
@@ -16,8 +15,8 @@
  *   into one archive ran out of memory and lost all of it (G3-013).
  * - **Never an empty archive**: none fetched is a failure the caller reports; otherwise the file
  *   is saved and the count of what made it in and what did not is the result.
- * - **Names** are the original front end's (`uniqueEntryName`): the source URL's last segment,
- *   made safe and de-duplicated, `pony_<id>.png` when nothing is left.
+ * - `uniqueEntryName` sanitises and deduplicates the last segment of the source URL, falling
+ *   back to `pony_<id>.png` if nothing remains.
  */
 
 import { fileBytes, readDownload, saveBlob } from '@/lib/download';
@@ -189,7 +188,7 @@ export function archiveName(stamp: number, part = 1, parts = 1): string {
   return parts > 1 ? `picpony_batch_${stamp}_${part}of${parts}.zip` : `picpony_batch_${stamp}.zip`;
 }
 
-/** Hand the archive to the browser's own download, under the original front end's name. */
+/** Hand the archive to the browser's download manager. */
 export function saveArchive(archive: Blob, name = archiveName(Date.now())) {
   saveBlob(archive, name, 30_000);
 }

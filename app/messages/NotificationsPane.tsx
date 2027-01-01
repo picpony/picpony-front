@@ -37,10 +37,8 @@ type NotificationsPaneProps = {
 /**
  * 系统 or 互动: a paged list of notices, newest first.
  *
- * **系统 is public.** A signed-out visitor reads the site-wide notices without a token, as the
- * original front end let them. 互动 is somebody's own and is not offered until there is a
- * somebody (decision 22), so its props take no missing token — it used to show a sign-in pane,
- * and before that 「消息加载失败 / 请先登录 / 重试」, a retry that could never succeed.
+ * `系统` notices are public and can be read without a token. `互动` notices are personal, so
+ * the tab is available only when signed in and its pane requires a token (decision 22).
  *
  * **Page 1 on screen marks its unread notices read** on the server (the backend's read receipt
  * takes the ids; a read marks nothing by itself), and the tab's count and the app bar's badge are

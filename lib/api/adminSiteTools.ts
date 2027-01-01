@@ -263,7 +263,6 @@ interface WireApiRoute {
   global_api_route_policy: string;
   global_api_third_party_url: string;
   global_api_third_party_urls: string[];
-  global_api_third_party_pass_api_key: boolean;
   global_force_media_acceleration?: boolean;
   media_control?: MediaControl | null;
   relay_origin_previous_policy: string | null;
@@ -278,7 +277,6 @@ export async function readSiteRoutes(token: string, signal?: AbortSignal): Promi
     api: {
       policy: apiLine.global_api_route_policy,
       third_party_urls: apiLine.global_api_third_party_urls.join('\n'),
-      third_party_pass_api_key: apiLine.global_api_third_party_pass_api_key,
       force_media_acceleration: apiLine.global_force_media_acceleration === true,
       ...(media && { media_method: apiLine.global_force_media_acceleration ? (media.method ?? 'user') : 'worker' }),
     },
@@ -303,7 +301,6 @@ export const saveApiRoute = (token: string, values: Values, media?: MediaControl
   return write<SavedRoute>(token, 'PUT', '/admin/api-route-policy', {
     policy: body.policy,
     third_party_urls: text(body.third_party_urls).split('\n').filter(Boolean),
-    third_party_pass_api_key: body.third_party_pass_api_key,
     force_media_acceleration: body.force_media_acceleration,
     ...(media && { media_control: mediaControlPatch(media, values) }),
   });
@@ -1315,6 +1312,9 @@ export async function collectSiteStats(token: string, current: () => boolean, si
       const line = resolveApiLine();
       if (line === 'picpony_api') guardRelay();
       const res = await fetch(buildApiLineUrl(url.toString(), line), {
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'error',
         signal: deadline.signal,
       });
       if (!res.ok) {

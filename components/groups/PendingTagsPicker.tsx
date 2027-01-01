@@ -22,12 +22,8 @@ interface PendingTagsPickerProps {
 }
 
 /**
- * 待定标签库 in a group editor — the original front end's import: tags set aside earlier, picked
- * here as filter chips and added to the group together (添加选中), or pruned (删除选中 / 清空全部).
- *
- * **Nothing is drawn while the library is empty.** It is filled from elsewhere (tags set aside on
- * another screen, or a library carried over from the original front end), and a panel explaining
- * an empty scratch list in every editor would be furniture.
+ * 待定标签库 in a group editor: pick tags as filter chips to add together (添加选中) or prune
+ * them (删除选中 / 清空全部). Hide the panel when the scratch list is empty.
  *
  * **A tag already in the list says so in words** (G4-017): its chip is checked and unavailable, its
  * name reads 「…，已在列表中」, and the line under the heading counts them. It was a native `title`

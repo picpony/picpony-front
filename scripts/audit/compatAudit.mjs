@@ -1966,7 +1966,6 @@ export async function extractInlineBootScripts(rootDir = REPO_ROOT) {
     sample: {
       api: 'auto',
       thirdPartyUrl: 'https://example.test/</script>',
-      thirdPartyPassApiKey: false,
       blockFilters: { versions: [] },
       blacklist: [1],
     },

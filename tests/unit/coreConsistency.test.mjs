@@ -1360,7 +1360,7 @@ test('AnnouncementModal formats RFC3339 announcement timestamps instead of print
   hooks.dispose();
 });
 
-test('AnnouncementModal forwards saved readAnnouncementVersion as skipVersion to avoid sanitising dismissed notices', async () => {
+test('AnnouncementModal forwards saved readAnnouncementVersion as skipVersion and stays closed', async () => {
   const format = load('lib/format.ts', {}, { Date, Intl });
   const hooks = createReactHarness();
   const react = { ...hooks.react, useSyncExternalStore: (_sub, read) => read() };
@@ -1407,28 +1407,21 @@ test('AnnouncementModal forwards saved readAnnouncementVersion as skipVersion to
   hooks.dispose();
 });
 
-test('AnnouncementBody renders Markdown through the shared renderer and HTML written before as it was', async () => {
+test('AnnouncementBody sends all content through the shared Markdown renderer, never raw HTML', () => {
   const hooks = createReactHarness();
-  const scrolled = [];
-  const isLegacyAnnouncementHtml = (content) => /<(?:br|p|b)\b/i.test(content);
-  const { default: AnnouncementBody } = load(
-    'components/AnnouncementBody.tsx',
-    {
-      ...hooks.dependencies,
-      '@/components/MarkdownRenderer': { default: 'MarkdownRenderer' },
-      '@/lib/api/picpony': { isLegacyAnnouncementHtml },
-      '@/lib/overlayScrollbar': { useRichTextScrollbars: (_ref, key) => scrolled.push(key) },
-    },
-    {},
-  );
-  const markdown = '## 更新\n\n- **新增** [链接](https://example.com)';
-  const rendered = AnnouncementBody({ content: markdown });
-  assert.equal(rendered.type, 'MarkdownRenderer', 'a Markdown body is the shared renderer');
-  assert.equal(rendered.props.content, markdown, 'as written, for the renderer to sanitise');
-  const html = '<p>旧公告<br><b>保留</b></p>';
-  const legacy = AnnouncementBody({ content: html });
-  assert.equal(legacy.props.dangerouslySetInnerHTML.__html, html, 'an HTML body is rendered as it was');
-  assert.deepEqual(scrolled, [null, html], 'only the HTML path mounts the rich-text scrollbars');
+  const { default: AnnouncementBody } = load('components/AnnouncementBody.tsx', {
+    ...hooks.dependencies,
+    '@/components/MarkdownRenderer': { default: 'MarkdownRenderer' },
+  });
+  for (const content of [
+    '## 更新\n\n- **新增** [链接](https://example.com)',
+    '<p><img src=x onerror=alert(1)><a href="javascript:alert(1)">链接</a></p>',
+    '正文<br>第二行 `代码`',
+  ]) {
+    const rendered = AnnouncementBody({ content });
+    assert.equal(rendered.type, 'MarkdownRenderer');
+    assert.deepEqual(plain(rendered.props), { content });
+  }
   hooks.dispose();
 });
 

@@ -340,11 +340,8 @@ const adminForm = (tree, label) =>
 const iconButton = (tree, label) =>
   find(tree, (node) => node.type === '@/components/IconButton:default' && node.props['aria-label'] === label);
 
-test('admin reads and writes surface the backend sentence; there is no envelope left to check', async () => {
+test('admin reads and writes surface backend errors without duplicating the panel title', () => {
   const fx = fixture();
-  assert.equal(mutationResponses.requireAdminSuccess, undefined, 'the PHP `success` check is gone');
-  assert.equal(fx.queries.adminData, undefined);
-  assert.equal(fx.queries.adminList, undefined);
   const { ApiError } = fx.errors;
   /* A refusal reads as the backend's own words, under the panel's title only when it adds something. */
   const refusal = new ApiError('http', {
@@ -1660,13 +1657,14 @@ const glossaryTags = [1, 2].map((id) => ({
   revision: 1,
 }));
 /* `GET /editor/dictionary/feedback` rows. */
-const feedbackRow = (id, tag, content) => ({
+const feedbackRow = (id, tag, content, suggestion = '') => ({
   revision: 4,
   id,
   user_id: 3,
   username: '访客',
   tag,
   content,
+  suggestion,
   status: 'pending',
   handled_by: null,
   handler_username: null,
@@ -2213,7 +2211,7 @@ test('handling a feedback opens its tag under its row, and saving the tag closes
     glossaryData(),
   );
   await openGlossary(fx);
-  const feedback = feedbackRow(31, 'TAG-2', '缺少翻译\n建议的正确翻译：标签二');
+  const feedback = feedbackRow(31, 'TAG-2', '缺少翻译', '标签二');
   dialog(fx.render(), 'FeedbackDialog').props.onHandle(feedback);
   assert.equal(find(fx.render(), (node) => node.type === '@/components/SearchInput:default').props.value, 'TAG-2');
   fx.hooks.effects();
@@ -2409,7 +2407,7 @@ test('review P6-F2: a feedback closes only when its own tag is saved, never on a
     glossaryData(),
   );
   await openGlossary(fx);
-  const feedback = feedbackRow(31, 'TAG-2', '建议的正确翻译：标签二');
+  const feedback = feedbackRow(31, 'TAG-2', '缺少翻译', '标签二');
   dialog(fx.render(), 'FeedbackDialog').props.onHandle(feedback);
   fx.hooks.effects();
   await new Promise((resolve) => setTimeout(resolve, 450));
@@ -2481,7 +2479,7 @@ test('review P6-F4: the user editor holds a changed API key to the shared 20-cha
   };
   const detail = detailOf({
     ...user,
-    upstream_credential: { revision: 2, has_key: true, key_hint: 'legacy…', state: 'verified' },
+    upstream_credential: { revision: 2, has_key: true, key_hint: 'abcd…', state: 'verified' },
   });
   const requests = [];
   const fx = fixture(
@@ -2503,7 +2501,7 @@ test('review P6-F4: the user editor holds a changed API key to the shared 20-cha
     const table = byType(fx.render(), 'DataTable');
     return expandTree(table.props.expandedRow(user), ['UserEditor']);
   };
-  /* An untouched legacy key is not re-validated: the account stays editable. */
+  /* An unrelated profile edit never resubmits the stored key. */
   change(input(editor(), 'id', 'users-inline-7-username'), 'Alicia');
   adminForm(editor()).props.onSubmit();
   assert.deepEqual(plainOf(requests.at(-1)), { username: 'Alicia' });
@@ -2602,18 +2600,7 @@ test('review P6-F5: a server-paged list moves off a page it no longer has', asyn
   assert.equal(pager().props.page, 1);
   fx.hooks.dispose();
 
-  const row = {
-    id: 9,
-    user_id: 3,
-    username: 'u',
-    tag: 'a',
-    content: 'x',
-    status: 'pending',
-    handled_by: null,
-    handler_username: null,
-    handled_at: null,
-    created_at: '2026-10-01T00:00:00Z',
-  };
+  const row = feedbackRow(9, 'a', 'x');
   const feedback = fixture(
     'glossary/FeedbackDialog',
     {},

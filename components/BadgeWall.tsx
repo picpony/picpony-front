@@ -69,11 +69,9 @@ interface BadgeWallProps {
 }
 
 /**
- * A profile's badge wall — every badge the user holds, each opening its description (decision
- * 15, the original front end's 徽章墙 and its description dialog). Held badges come off the
- * profile record; the descriptions come from the dictionary, read on the first open and warmed on
- * intent. An expired badge stays on the wall, after the current ones, marked with a glyph and
- * 已过期 in its dialog; it is simply never worn.
+ * The badge wall lists every badge on the profile (decision 15). Each badge opens a
+ * description from the dictionary, prefetched on intent and read when the dialog opens.
+ * Expired badges appear last with an icon and `已过期` in the dialog. They cannot be worn.
  *
  * Nothing renders when the user holds no badge: an empty wall is a heading over nothing.
  */

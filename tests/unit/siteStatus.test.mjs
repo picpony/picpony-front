@@ -176,6 +176,7 @@ test('anonymous SSR shares only the in-flight protection check and does not outl
 
 test('the server reads the Rust bootstrap resource: route policy and maintenance, tagged', async () => {
   const calls = [];
+  let origin = 'https://relay.example.test';
   globalThis.fetch = async (url, init) => {
     const { pathname } = new URL(url);
     if (pathname === '/api/v1/bootstrap') {
@@ -185,8 +186,7 @@ test('the server reads the Rust bootstrap resource: route policy and maintenance
           scheduler: { revision: 12, plan: null },
           policy: {
             api_policy: 'third_party',
-            third_party_url: 'https://relay.example.test',
-            third_party_pass_api_key: true,
+            third_party_url: origin,
             force_media_acceleration: true,
           },
           revision: 3,
@@ -214,10 +214,14 @@ test('the server reads the Rust bootstrap resource: route policy and maintenance
   assert.deepEqual(boot.routePolicy.scheduler, { revision: 12, plan: null });
   assert.equal(boot.routePolicy.forceMediaAcceleration, true);
   assert.equal(boot.routePolicy.thirdPartyUrl, 'https://relay.example.test');
-  assert.equal(boot.routePolicy.thirdPartyPassApiKey, true, "the pass-key flag is the routing policy's own field");
   assert.deepEqual(boot.maintenance, { active: true, message: '暂停更新' });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].next.tags, [SITE_STATUS_CACHE_TAG, BLOCK_FILTERS_CACHE_TAG, PUBLIC_BLACKLIST_CACHE_TAG]);
+
+  for (origin of ['https://user:private@relay.example.test', 'https://relay.example.test/?key=private']) {
+    const { routePolicy } = await readSiteBootstrap();
+    assert.equal(routePolicy.thirdPartyUrl, '', 'an invalid origin must not be inlined into the document');
+  }
 });
 
 test('`auto` is a policy of its own, not `direct`', async () => {
@@ -228,7 +232,6 @@ test('`auto` is a policy of its own, not `direct`', async () => {
             policy: {
               api_policy: 'auto',
               third_party_url: null,
-              third_party_pass_api_key: false,
             },
             revision: 1,
           },
@@ -250,20 +253,17 @@ test('`auto` is a policy of its own, not `direct`', async () => {
       : new Response('not in this fixture', { status: 503 });
   const { routePolicy } = await readSiteBootstrap();
   assert.equal(routePolicy.api, 'auto');
-  assert.equal(routePolicy.thirdPartyPassApiKey, false);
   assert.deepEqual(
     route.routePolicyFromWire({
       policy: {
         api_policy: 'auto',
         third_party_url: null,
-        third_party_pass_api_key: false,
       },
       revision: 1,
     }),
     {
       global_api_route_policy: 'auto',
       global_api_third_party_url: '',
-      global_api_third_party_pass_api_key: false,
       global_force_media_acceleration: false,
       global_forced_media_method: null,
     },
@@ -306,7 +306,6 @@ test('a route save preserves untouched API fields and defeats an old in-flight p
   window.__picponyRoutePolicy = {
     api: 'third_party',
     thirdPartyUrl: 'https://example.test',
-    thirdPartyPassApiKey: false,
   };
   let reads = 0;
   globalThis.fetch = async () => {
@@ -520,7 +519,6 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
           policy: {
             api_policy: 'direct',
             third_party_url: null,
-            third_party_pass_api_key: false,
           },
           revision: 5,
         },
@@ -598,7 +596,6 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
           policy: {
             api_policy: 'direct',
             third_party_url: null,
-            third_party_pass_api_key: false,
           },
           revision: 1,
         },
@@ -667,7 +664,6 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
           policy: {
             api_policy: 'third_party',
             third_party_url: 'https://r.test',
-            third_party_pass_api_key: false,
           },
           revision: 1,
         },
@@ -711,7 +707,6 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
           policy: {
             api_policy: 'direct',
             third_party_url: null,
-            third_party_pass_api_key: false,
           },
           revision: 1,
         },
@@ -880,7 +875,7 @@ test('seasonal theme admin writes expire the shared bootstrap cache tag and boot
   globalThis.fetch = async () =>
     Response.json({
       routing_policy: {
-        policy: { api_policy: 'auto', third_party_url: null, third_party_pass_api_key: false },
+        policy: { api_policy: 'auto', third_party_url: null },
         revision: 1,
       },
       maintenance: { maintenance_mode: false, maintenance_message: '' },

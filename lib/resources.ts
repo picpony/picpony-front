@@ -1036,7 +1036,7 @@ ${ownerId}`,
 });
 
 /**
- * 浏览历史, one page — or one page of one calendar day, `YYYY-MM-DD` (the original's 按日期筛选).
+ * One page of 浏览历史, optionally filtered by calendar day (`YYYY-MM-DD`).
  * Token-gated: stays client-side. A minute: opening any picture adds a row.
  */
 export const browsingHistory = /* @__PURE__ */ defineResource<
@@ -1082,10 +1082,9 @@ export const coinTransactions = /* @__PURE__ */ defineResource<{ token: string; 
  * empty list — the empty one invited the user to recreate groups they already had.
  *
  * **Every answer is put in force on this device** (`lib/blockGroupMirror.ts`): the switched-on
- * groups' tags become the lists every image read obeys. The session read starts this one, so a
- * sign-in on a new device applies the account's groups without a visit to /block-groups — the
- * original front end read them at every load. An answer for a session that has since changed is
- * not mirrored.
+ * groups' tags apply to every image read. The session read loads the groups so a new device
+ * applies them at sign-in without a visit to `/block-groups`. Ignore responses for a session
+ * that has since changed.
  */
 export const blockGroups = /* @__PURE__ */ defineResource<{ token: string }, BlockGroup[]>({
   name: 'block-groups',

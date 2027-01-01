@@ -1,8 +1,6 @@
 /**
- * A small fixed-window limiter for the anonymous hops (review P1-F11): `/api/relay`,
- * `/api/upload/submit`, and `/api/search/*` forward to upstream services from this server's
- * address with no sign-in, so without a ceiling anybody can borrow the server's egress — and one
- * abuser's volume becomes an upstream rate limit on every PicPony visitor.
+ * A fixed-window limiter for `/api/relay` and `/api/search/*`. Both forward anonymous requests
+ * from this server's address, so one client's volume can trigger upstream rate limits for everyone.
  *
  * **Process-local by design.** The deployment is one `next start` (`output: 'standalone'`); behind
  * several replicas each one counts on its own, which still bounds a client to N × the limit. A

@@ -6,10 +6,8 @@ import { LS_KEYS } from '@/lib/constants';
 /**
  * The shop's cart: one per account, kept in `localStorage` (`LS_KEYS.shopCart`).
  *
- * **Per account, and that is the whole point.** The original front end held the cart in memory,
- * so a reload emptied it, and its sign-out never cleared it, so the next account to sign in on
- * the same page inherited the previous one's items. Keyed by the account here: a reload keeps the
- * cart, a sign-out hides it, and another account on the same device sees only its own.
+ * Reloading preserves the cart. Signing out hides it, and another account on the same
+ * device sees only its own items.
  *
  * A line is an item id, a quantity and the name it was added under — the name only so a line
  * whose item has since left the shop can still say which one it was. Price and stock are never

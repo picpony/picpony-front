@@ -339,7 +339,7 @@ test('the Derpibooru ladder is bounded and keeps the last status when it runs ou
   t.mock.timers.reset();
 });
 
-test('proxyFetch stops on refusals and unsupported methods; a preference change cannot reroute a retry', async (t) => {
+test('proxyFetch stops on refusals; a preference change cannot reroute a retry', async (t) => {
   t.after(() => {
     route.applySavedRoutePolicy({ global_api_route_policy: 'direct' });
     t.mock.timers.reset();
@@ -369,18 +369,6 @@ test('proxyFetch stops on refusals and unsupported methods; a preference change 
   }
 
   t.mock.timers.reset();
-  // A 403 carrying an API key is a credential failure and must not be retried.
-  let keyedCalls = 0;
-  env.setFetch(async () => {
-    keyedCalls += 1;
-    return new Response('', { status: 403 });
-  });
-  await assert.rejects(
-    client.proxyFetch('https://trixiebooru.org/api/v1/json/images/1?key=secret'),
-    (error) => error instanceof ApiError && error.status === 403,
-  );
-  assert.equal(keyedCalls, 1, 'keyed 403 must never be retried');
-
   // With automatic routing and the API relay off, retries stay on the same direct host across all 3 attempts.
   route.applySavedRoutePolicy({ global_api_route_policy: 'auto' });
   env.values.set(LS_KEYS.useApiRelay, 'false');
@@ -411,37 +399,73 @@ test('proxyFetch stops on refusals and unsupported methods; a preference change 
   assert.equal(route.resolveApiLine(), 'picpony_api', 'the next request sees the new preference');
 });
 
-test('a third-party key revocation during backoff stops the retry', async (t) => {
+test('gallery requests reject credentials and writes instead of falling back to another line', async (t) => {
+  t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'direct' }));
+  const url = 'https://trixiebooru.org/api/v1/json/search/images?q=pony';
+  const requests = [];
+  env.setFetch(async (target, options) => {
+    requests.push({ target, options });
+    return Response.json({ images: [] });
+  });
+  for (const policy of ['direct', 'picpony_api', 'third_party']) {
+    route.applySavedRoutePolicy({
+      global_api_route_policy: policy,
+      global_api_third_party_url: 'https://mirror.invalid',
+    });
+    const invalid = { kind: 'invalid', retryable: false };
+    await assert.rejects(client.proxyFetch(url + '&key=private'), invalid);
+    await assert.rejects(client.proxyFetch(url + '&%6Bey=private', { method: 'HEAD' }), invalid);
+    for (const options of [
+      { method: 'POST', body: 'private' },
+      { method: 'DELETE' },
+      { headers: { Authorization: 'Bearer private' } },
+      { headers: { 'X-API-Key': 'private' } },
+      { credentials: 'include' },
+    ]) {
+      await assert.rejects(client.proxyFetch(url, options), invalid);
+    }
+    assert.deepEqual(requests, []);
+    await client.proxyFetch(url, { method: 'HEAD' });
+    assert.equal(requests.length, 1);
+    const { target, options } = requests.pop();
+    assert.equal(options.method, 'HEAD');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.referrerPolicy, 'no-referrer');
+    assert.equal(options.headers, undefined);
+    assert.equal(target, route.buildApiLineUrl(url, policy));
+  }
+});
+
+test('a third-party destination change during backoff stops the retry', async (t) => {
   t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'direct' }));
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   route.applySavedRoutePolicy({
     global_api_route_policy: 'third_party',
     global_api_third_party_url: 'https://mirror.invalid',
-    global_api_third_party_pass_api_key: true,
   });
   const urls = [];
   env.setFetch(async (url) => {
     urls.push(url);
     return new Response(null, { status: 503 });
   });
-  const pending = assert.rejects(client.proxyFetch('https://derpibooru.org/api/v1/json/images/featured?key=test-key'), {
+  const pending = assert.rejects(client.proxyFetch('https://derpibooru.org/api/v1/json/images/featured'), {
     status: 503,
   });
   await flush();
-  route.applySavedRoutePolicy({ global_api_third_party_pass_api_key: false });
+  route.applySavedRoutePolicy({ global_api_third_party_url: 'https://next.invalid' });
   t.mock.timers.tick(300);
   await pending;
-  assert.deepEqual(urls, ['https://mirror.invalid/api/v1/json/images/featured?key=test-key']);
+  assert.deepEqual(urls, ['https://mirror.invalid/api/v1/json/images/featured']);
 });
 
-test('private operations use only the signed-in API regardless of third-party key policy', async (t) => {
+test('private operations use only the signed-in API across third-party line changes', async (t) => {
   t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'direct' }));
   const { getDerpiFaves } = await import('@/lib/api/favorites');
   const { getDerpiUserFilters, getDerpiFilterTags } = await import('@/lib/api/blockGroups');
   route.applySavedRoutePolicy({
     global_api_route_policy: 'third_party',
     global_api_third_party_url: 'https://mirror.invalid',
-    global_api_third_party_pass_api_key: false,
   });
   const urls = [];
   env.setFetch(async (url, init) => {
@@ -454,7 +478,7 @@ test('private operations use only the signed-in API regardless of third-party ke
   await getDerpiFilterTags(credential, 3);
   await derpi.getFeatured();
   assert.deepEqual(urls.splice(3, 1), [{ url: 'https://mirror.invalid/api/v1/json/images/featured', auth: null }]);
-  route.applySavedRoutePolicy({ global_api_third_party_pass_api_key: true });
+  route.applySavedRoutePolicy({ global_api_third_party_url: 'https://next.invalid' });
   await getDerpiUserFilters(credential);
   const paths = urls.map(({ url, auth }) => {
     const target = new URL(url, 'https://app.invalid');

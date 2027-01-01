@@ -26,7 +26,6 @@ const { ApiError } = await import('@/lib/api/errors.ts');
 const relay = await import('@/app/api/relay/route.ts');
 const shareRoute = await import('@/app/s/[id]/route.ts');
 const v1 = await import('@/app/api/v1/[...path]/route.ts');
-const { POST: uploadSubmitPost } = await import('@/app/api/upload/submit/route.ts');
 const searchRoute = await import('@/app/api/search/[...path]/route.ts');
 const { default: robots } = await import('@/app/robots.ts');
 const nextConfig = loadTsModule('next.config.ts', {
@@ -512,7 +511,6 @@ test('only the current owner can list private uploads, without creating a public
   route.applySavedRoutePolicy({
     global_api_route_policy: 'third_party',
     global_api_third_party_url: 'https://mirror.invalid',
-    global_api_third_party_pass_api_key: false,
   });
   const owner = {
     id: 7,
@@ -735,7 +733,7 @@ test('failed resource entries respect their LRU limit', async () => {
   assert.equal(resource.peek({ id: 'c' }).error.message, 'unavailable');
 });
 
-test('relay rejects off-namespace targets and executable upstream documents', async () => {
+test('relay rejects off-namespace targets, credentialed URLs and executable upstream documents', async () => {
   let calls = 0;
   env.setFetch(async () => {
     calls += 1;
@@ -749,6 +747,9 @@ test('relay rejects off-namespace targets and executable upstream documents', as
     'https://user:pass@derpibooru.org/api/',
     'https://derpibooru.org:444/api/',
     'https://derpibooru.org/',
+    'https://derpibooru.org/api/v1/json/images?key=private',
+    'https://trixiebooru.org/api/v1/json/images?q=safe&%6bey=private&key=other',
+    'https://derpibooru.org/api/v1/json/images?api_key=private',
   ]) {
     const response = await relay.GET(request(`https://app.invalid/api/relay?url=${encodeURIComponent(target)}`));
     assert.equal(response.status, 400, target);
@@ -1179,7 +1180,6 @@ test('resource SSR seeding is isolated and inline route policy escapes script te
   }
   const policy = {
     api: 'third_party',
-    thirdPartyPassApiKey: false,
     thirdPartyUrl: '</script><script>window.stolen=true</script>',
   };
   const script = inlineRoutePolicyScript(policy);
@@ -1190,9 +1190,7 @@ test('resource SSR seeding is isolated and inline route policy escapes script te
   assert.equal(result.window.__picponyRoutePolicy.thirdPartyUrl, policy.thirdPartyUrl);
 });
 
-test('third-party key forwarding honors policy and an older policy refresh cannot win', async () => {
-  /* `GET /api/v1/routing-policy` carries no pass-the-key flag: from the public read the user's key
-     is always stripped. An administrator's acknowledged save can still turn it on locally. */
+test('the third-party line keeps the public query and an older policy refresh cannot win', async () => {
   env.setFetch(async (url) =>
     String(url).includes('/routing-policy')
       ? json({
@@ -1205,16 +1203,10 @@ test('third-party key forwarding honors policy and an older policy refresh canno
       : new Response('', { status: 503 }),
   );
   await route.refreshRoutePolicy();
-  let target = new URL(
-    route.buildApiLineUrl('https://derpibooru.org/api/v1/json/images?key=fake&key=duplicate', 'third_party'),
+  const target = new URL(
+    route.buildApiLineUrl('https://derpibooru.org/api/v1/json/search/images?q=pony&page=2', 'third_party'),
   );
-  assert.equal(target.origin, 'https://third-party.invalid');
-  assert.equal(target.searchParams.has('key'), false);
-  route.applySavedRoutePolicy({ global_api_third_party_pass_api_key: true });
-  target = new URL(
-    route.buildApiLineUrl('https://derpibooru.org/api/v1/json/images?key=fake&key=duplicate', 'third_party'),
-  );
-  assert.equal(target.searchParams.has('key'), true);
+  assert.equal(target.href, 'https://third-party.invalid/api/v1/json/search/images?q=pony&page=2');
   const first = deferred();
   const second = deferred();
   let calls = 0;
@@ -1264,7 +1256,6 @@ test('a cancelled caller stops waiting for the shared policy without cancelling 
       policy: {
         api_policy: 'direct',
         third_party_url: null,
-        third_party_pass_api_key: false,
       },
       revision: 1,
     }),
@@ -1743,7 +1734,7 @@ test('P2-F7: one parser for the upstream origin, failing loudly on a malformed o
   for (const bad of [
     'picpony.top',
     'ftp://x.test',
-    'https://x.test/api.php',
+    'https://x.test/api/v1',
     'https://u:p@x.test',
     'https://x.test?a=1',
   ]) {
@@ -1798,7 +1789,7 @@ test('P1-F11: a limiter per client address (last validated XFF hop) with Retry-A
   }
 });
 
-test('P1-F11: /api/relay and /api/upload/submit answer 429 with SANDBOX_HEADERS past their ceiling, before any upstream call', async () => {
+test('/api/relay answers 429 with SANDBOX_HEADERS past its ceiling, before any upstream call', async () => {
   let upstreamCalls = 0;
   env.setFetch(async () => {
     upstreamCalls += 1;
@@ -1817,24 +1808,9 @@ test('P1-F11: /api/relay and /api/upload/submit answer 429 with SANDBOX_HEADERS 
   for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
     assert.equal(limited.headers.get(key), value, `/api/relay 429 ${key}`);
   }
-
-  const submitCall = () =>
-    uploadSubmitPost(
-      new Request('https://app.invalid/api/upload/submit', {
-        method: 'POST',
-        headers: { 'x-real-ip': '192.0.2.51', 'content-type': 'text/plain' },
-        body: 'x',
-      }),
-    );
-  for (let i = 0; i < 30; i += 1) assert.equal((await submitCall()).status, 415);
-  const limitedSubmit = await submitCall();
-  assert.equal(limitedSubmit.status, 429);
-  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
-    assert.equal(limitedSubmit.headers.get(key), value, `/api/upload/submit 429 ${key}`);
-  }
 });
 
-test('P1-F12: all four proxy hops share one set of header rules', () => {
+test('proxy hops share one set of header rules', () => {
   const upstream = new Headers({
     connection: 'x-secret, keep-alive',
     'x-secret': '1',
@@ -1846,12 +1822,7 @@ test('P1-F12: all four proxy hops share one set of header rules', () => {
   });
   const out = forwardableResponseHeaders(upstream, new Set(['vary']));
   assert.deepEqual([...out.keys()], ['content-type']);
-  for (const file of [
-    'app/api/v1/[...path]/route.ts',
-    'app/api/relay/route.ts',
-    'app/api/upload/submit/route.ts',
-    'app/api/search/[...path]/route.ts',
-  ]) {
+  for (const file of ['app/api/v1/[...path]/route.ts', 'app/api/relay/route.ts', 'app/api/search/[...path]/route.ts']) {
     const text = readRepoFile(file);
     assert.match(text, /forwardableResponseHeaders/, file);
     assert.doesNotMatch(text, /const SKIP_RESPONSE_HEADERS/, file);
@@ -2096,20 +2067,13 @@ test('/api/search/* allowlists only upload-search and reverse-search, strips cre
   }
 });
 
-test('all five route handlers emit full SANDBOX_HEADERS (nosniff, SANDBOX_CSP, X-Robots-Tag, private no-store)', async () => {
+test('route handlers emit full SANDBOX_HEADERS (nosniff, SANDBOX_CSP, X-Robots-Tag, private no-store)', async () => {
   env.setFetch(async () => json({ ok: true }));
   const v1Ok = await v1.GET(request('https://app.invalid/api/v1/me'), context(['me']));
   const v1Bad = await v1.GET(request('https://app.invalid/api/v1/bad'), context(['..']));
   const relayOk = await relay.GET(
     request('https://app.invalid/api/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages', {
       headers: { 'x-real-ip': '192.0.2.70' },
-    }),
-  );
-  const uploadBad = await uploadSubmitPost(
-    new Request('https://app.invalid/api/upload/submit', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.71' },
-      body: '{}',
     }),
   );
   const searchOk = await searchRoute.POST(
@@ -2129,7 +2093,6 @@ test('all five route handlers emit full SANDBOX_HEADERS (nosniff, SANDBOX_CSP, X
     ['/api/v1 200', v1Ok],
     ['/api/v1 400', v1Bad],
     ['/api/relay 200', relayOk],
-    ['/api/upload/submit 400', uploadBad],
     ['/api/search 200', searchOk],
     ['/s/[id] 302', shareOk],
     ['rateLimited 429', limited],
@@ -2189,7 +2152,6 @@ test('service worker bypasses /api/* and /s/* completely, including navigations 
     '/api/v1/me',
     '/API/V1/me',
     '/api/relay?url=x',
-    '/api/upload/submit',
     '/api/search/api/upload-search',
     '/s',
     '/s/AbCdEfGhIjKlMnOpQrStUvWx',

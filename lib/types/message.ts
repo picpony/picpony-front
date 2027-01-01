@@ -49,8 +49,7 @@ export interface UnreadCountsResponse {
   forum: number;
 }
 
-/** A site announcement; one declaration on purpose — a shape declared twice will disagree.
- * `content` is HTML that has already been through `sanitizeHtml` in the adapter. */
+/** A site announcement. `content` is untrusted Markdown source. */
 export interface Announcement {
   id: number;
   version: string;

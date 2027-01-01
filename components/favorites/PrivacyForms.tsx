@@ -199,8 +199,8 @@ export function PrivacyUnlockForm({
 }
 
 /**
- * 忘记密码 — the original front end's reset: the account's password first (`verify_password`),
- * and only then `reset_privacy_space`, which empties the space and clears its password.
+ * `忘记密码` verifies the account password before erasing the contents and password of the
+ * privacy space.
  */
 export function PrivacyResetDialog({
   open,
@@ -415,9 +415,9 @@ export function PrivacyPasswordDialog({
 }
 
 /**
- * The privacy space's own settings — where the original front end offered them, on the space:
- * 不合规内容自动收藏到此 (`autoPrivacyFaves`) and how long it stays unlocked once left
- * (`privacyUnlockDurationSeconds`). Both follow the account (C3).
+ * Two account settings (C3) control the privacy space: whether new favourites tagged
+ * `explicit` go here automatically in developer mode (`autoPrivacyFaves`) and how long
+ * the space stays unlocked after leaving (`privacyUnlockDurationSeconds`).
  */
 export function PrivacySettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const autoPrivacy = useSyncedSetting('autoPrivacyFaves');

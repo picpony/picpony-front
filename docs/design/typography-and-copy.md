@@ -34,9 +34,8 @@ PicPony posts, replies and comments use explicit `format="bbcode"`. Derpibooru M
 
 A tag's description, a site announcement's body and a system notification's body are Markdown
 written in `MarkdownEditor` and read through `MarkdownRenderer`; banner announcements stay plain.
-An announcement written as HTML before that is still rendered as sanitised markup
-(`AnnouncementBody` tells the two by an unescaped tag outside Markdown code; `sanitizeAnnouncements`
-sanitises only those).
+The announcement modal, history and admin preview render the same Markdown source. Never infer
+a content format from tags or inject a response as raw HTML.
 
 A newline is a line break; a blank line starts a paragraph. `bbcodeToSafeHtml`, `remarkHardBreaks` and `htmlToBBCode` preserve that round trip. Drop break-only paragraphs and line breaks adjacent to block boundaries.
 

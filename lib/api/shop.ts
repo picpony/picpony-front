@@ -1,13 +1,12 @@
 /**
- * 金币商店 — the items on sale and the checkout (decision 15), the original front end's two actions.
+ * 金币商店 — items on sale and checkout (decision 15).
  *
  * **Browsing is public**: `GET /shop/items` answers without a token, so a visitor sees the shop
  * and only the checkout asks for an account.
  *
- * **What the user has bought** is not an action of its own: the original front end showed a
- * purchase only as a line of 金币明细 (`GET /me/coins/transactions`) and, for an item that grants one,
- * as a badge under 我的徽章 (my badges). The checkout therefore refreshes those reads rather
- * than keeping a list of its own (see `runCheckout` in `components/shop/checkout.ts`).
+ * Purchases appear in 金币明细 (`GET /me/coins/transactions`) and any granted badges in 我的徽章.
+ * Checkout refreshes those reads instead of keeping a separate purchase history (see `runCheckout`
+ * in `components/shop/checkout.ts`).
  */
 
 import { ApiError } from './errors';

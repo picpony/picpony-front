@@ -59,10 +59,9 @@ function LedgerSkeleton() {
 }
 
 /**
- * 金币明细 — every coin the account earned or spent: the reason, the amount (signed), and when,
- * in Beijing time, under its day. The original front end showed it as a dialog on the shop page;
- * it is a page here, reached from the coin figure on /tasks (and the shop), because a ledger is a
- * list that wants the whole column and a pager.
+ * `金币明细` groups earnings and spending by day in Beijing time. Each entry shows the reason,
+ * signed amount and time. The coin balance on `/tasks` and in the shop opens a dedicated page
+ * so the ledger and pager have the full column.
  *
  * **Paged by the backend**, thirty to a page, newest first. The backend pages by cursor and
  * reports no total, so the pager offers the pages known to exist (`getCoinTransactions`).

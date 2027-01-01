@@ -26,8 +26,8 @@ function previewWiki(mode: 'json' | 'text', input: string, fillOnly: boolean) {
   if (mode === 'json' && input.trim()) {
     try {
       const value = JSON.parse(input);
-      const rows = Array.isArray(value) ? value : (value?.entries ?? value?._embedded);
-      if (!Array.isArray(rows)) return { error: '请提供数组，或包含 entries、_embedded 数组的对象' };
+      const rows = Array.isArray(value) ? value : value?.entries;
+      if (!Array.isArray(rows)) return { error: '请提供数组，或包含 entries 数组的对象' };
       json = rows;
     } catch {
       return { error: 'JSON 格式无效，请检查括号和引号' };
@@ -268,9 +268,11 @@ export default function WikiImportDialog({
                 {preview.samples.map((row, i) => (
                   <li key={i} className="py-2 wrap-anywhere">
                     <p className="text-label-l">
-                      {typeof row?.en === 'string' && row.en.trim() && row.en.trim() !== '0'
-                        ? row.en.slice(0, 100)
-                        : '英文名无效'}
+                      {row === null
+                        ? '词条格式无效'
+                        : typeof row?.en === 'string' && row.en.trim() && row.en.trim() !== '0'
+                          ? row.en.slice(0, 100)
+                          : '英文名无效'}
                     </p>
                     <p className="text-body-s text-on-surface-variant">
                       {[row?.original_dub, row?.mandarin_dub]
@@ -290,7 +292,7 @@ export default function WikiImportDialog({
           <AdminNote>
             每次最多 10,000 条，文件和编码后的请求均不超过 900 KiB。
             {importMode === 'json'
-              ? '支持数组、entries 和旧版 _embedded。重复英文名以首次有效记录为准，库内重名跳过。'
+              ? '支持数组和含 entries 数组的对象。重复英文名以首次有效记录为准，库内重名跳过。'
               : '按英文名、原配、国语、简介分列。含逗号或换行的字段用英文双引号包裹，内部双引号写两次。'}
           </AdminNote>
         </div>

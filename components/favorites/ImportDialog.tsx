@@ -14,9 +14,9 @@ import { cn } from '@/lib/utils';
 import { ProgressBody, StopButton, type ProgressState } from './ProgressDialog';
 
 /**
- * 导入到云端收藏 — the original front end's 导入本页到云端 confirm, with the one thing it lacked: the
- * folder the pictures go into (the default folder, preselected). It states how many of the page's
- * pictures are not favourited yet; the run itself is the caller's.
+ * `导入到云端收藏` shows how many pictures on this page are not yet in favourites and
+ * lets the user choose a destination, with the default folder preselected. The caller
+ * runs the import.
  *
  * **One dialog, two faces** (M1-010): 导入 turns the question into the run's meter in place — the
  * run's face fading in over the question on the overlay clock, as `AuthModal` swaps its

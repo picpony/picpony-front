@@ -37,7 +37,7 @@ const RichTextEditor = dynamic(() => import('@/components/RichTextEditor'), {
   loading: () => <EditorPlaceholder size="post" />,
 });
 
-/** The original front end's limits, which the backend enforces too. */
+/** Keep title and excerpt limits in sync with backend validation. */
 const TITLE_MIN = 5;
 const TITLE_MAX = 100;
 const EXCERPT_MAX = 300;
@@ -114,9 +114,9 @@ interface PostComposerProps {
 }
 
 /**
- * Writing a post, and editing one — the original front end's form, field for field: the kind of
- * post, 标题, the optional 简介, then the body the kind asks for (the editor; the editor and a
- * commission link; or a note and the groups to share), and the cover.
+ * New and edited posts share the category, title and optional excerpt fields. Discussions
+ * and commissions use the rich-text editor and cover picker; commissions also accept a
+ * link. Group shares use a plain-text note and a group picker instead.
  *
  * **Nothing typed is lost** (R6-042): the form is saved on this device as it changes, per account
  * and per post (`lib/forumDraft.ts`), and restored on the next visit with a line saying so and a

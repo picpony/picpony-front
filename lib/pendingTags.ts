@@ -4,15 +4,11 @@ import { useSyncExternalStore } from 'react';
 import { LS_KEYS } from '@/lib/constants';
 
 /**
- * 待定标签库 — tags set aside to put into a group later, the original front end's feature and
- * storage (`localStorage.pending_tags`, a JSON array of names), so a library collected there
- * carries over. Both group editors offer it (`components/groups/PendingTagsPicker.tsx`): pick some,
- * add them to the group in one go, or prune the library.
- *
- * Device-local, like the original: it is a scratch list, not account data.
+ * 待定标签库 is a device-local scratch list, not account data. Both group editors use the
+ * same JSON array of tag names for batch selection and removal.
  */
 
-/** The original's own bound, applied on read so a hand-edited value cannot flood an editor. */
+/** Bound reads too, so a hand-edited value cannot flood an editor. */
 export const MAX_PENDING = 200;
 
 const EMPTY: readonly string[] = Object.freeze([]);

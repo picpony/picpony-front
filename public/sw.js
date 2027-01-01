@@ -28,7 +28,7 @@
  * - **`/api/*`.** All internal BFF handlers live under `/api/`: `/api/v1/*` proxies account data
  *   and rewrites the `auth_bind` session cookie (a cached body or `Set-Cookie` on a shared device
  *   hands one user's session to the next); `/api/relay` enforces URL validation boundaries and
- *   echoes third-party bytes; `/api/upload/submit` and `/api/search/*` are dynamic API hops.
+ *   echoes third-party bytes; `/api/search/*` handles reverse image search.
  * - **`/s/*` and RSC payloads.** Short-link redirects (`/s/<id>`) and RSC payloads are dynamic
  *   handler / data responses that must go straight to the network.
  * - **Cross-origin Derpibooru media** (direct or accelerated). The `<img>` tags carry

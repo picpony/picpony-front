@@ -45,9 +45,9 @@ interface TaskDefinition {
 }
 
 /**
- * The tasks and their rewards, the original front end's — copy aside (R5-033) and the reward
- * figures, which are its own: what a claim actually pays is the server's, and its receipt is what
- * the toast reports. 累计任务 is not offered (R5-032): the original listed it as 暂未开发 too.
+ * Task labels (R5-033) and displayed rewards are defined here. The server determines the
+ * actual payout, so the toast shows the amounts from the claim receipt. The task list omits
+ * `累计任务` (R5-032).
  */
 const CATEGORIES: { id: TaskCategory; label: string; subtitle: string; tasks: TaskDefinition[] }[] = [
   {

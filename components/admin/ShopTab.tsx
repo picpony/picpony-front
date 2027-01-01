@@ -65,7 +65,7 @@ function ItemThumb({ url }: { url?: string | null }) {
  * above the row pressed). Price is a number with a coin glyph in the surface ink — a severity
  * colour on a price was decoration (R9-023).
  */
-type ShopTabValue = 'shop-items' | 'shop-purchases' | 'shop-legacy';
+type ShopTabValue = 'shop-items' | 'shop-purchases';
 export default function ShopTab({ token }: AdminPanelProps) {
   const [tab, setTab] = useState<ShopTabValue>('shop-items');
   const [visited, setVisited] = useState<ShopTabValue[]>(['shop-items']);
@@ -264,7 +264,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
         tabs={[
           { value: 'shop-items', label: '商品管理' },
           { value: 'shop-purchases', label: '消费记录' },
-          { value: 'shop-legacy', label: '旧版流水' },
         ]}
       />
       <TabPanes value={tab}>
@@ -309,9 +308,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
           {visited.includes('shop-purchases') && (
             <PurchasesPane token={token} onRefund={() => itemsQuery.expire(token)} />
           )}
-        </TabPane>
-        <TabPane value="shop-legacy">
-          {visited.includes('shop-legacy') && <PurchasesPane token={token} legacy />}
         </TabPane>
       </TabPanes>
       {confirmDialog}

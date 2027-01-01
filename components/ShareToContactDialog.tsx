@@ -68,9 +68,8 @@ export function matchesName(name: string, keyword: string) {
 type RowState = 'sending' | 'sent';
 
 /**
- * Share a picture, a favourites folder or a privacy space with somebody, as a card in a direct
- * message — the original front end's 「分享给联系人」, with the recent contacts on top and a
- * user search for anybody else.
+ * Send a picture, favourites folder or privacy space as a direct message card. The dialog
+ * lists recent contacts first and lets the sender search for other users.
  *
  *     const { share, shareDialog } = useShareToContact();
  *     share(imageShareTarget(image));

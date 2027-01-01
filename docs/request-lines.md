@@ -48,9 +48,9 @@ A forced base policy overrides the local switch. Settings show the named API lin
 | --- | --- |
 | `direct` | Original `trixiebooru.org/api/v1/json/...` URL |
 | `picpony_api` | Same-origin `/api/relay?url=…&xp_user=…` → `cdn.picpony.top/relay` with a `derpibooru.org` target |
-| `third_party` | One configured HTTPS origin with the original API path and query, subject to [key forwarding](#api-keys-and-rate-limits) |
+| `third_party` | One configured HTTPS origin with the original API path and [public query](#api-keys-and-rate-limits) |
 
-`auto` uses the synced API relay preference (on by default: `picpony_api`; off: `direct`). An unknown policy or invalid third-party origin resolves to `auto`. These legacy choices alone do not perform per-request load balancing. [Anonymous SSR reads](data-requests.md#home-cache-and-filtering) go directly to the gallery upstream.
+`auto` uses the synced API relay preference (on by default: `picpony_api`; off: `direct`). An unknown policy or invalid third-party origin resolves to `auto`. The editor, SSR bootstrap and browser accept only HTTPS origins without credentials, paths, queries or fragments. The base lines do not perform per-request load balancing. [Anonymous SSR reads](data-requests.md#home-cache-and-filtering) go directly to the gallery upstream.
 
 Use the inline policy when available. On a bootstrap miss the browser reads the policy and missing public rules concurrently and applies the line as soon as it arrives. `重新检测` only reloads `/api/v1/routing-policy`. Gallery requests wait at most 2 seconds, then use the last known policy or `auto`. Late results affect subsequent requests; an older response cannot undo a newer refresh or an acknowledged save.
 
@@ -132,18 +132,18 @@ The [Worker](../workers/derpi-media.mjs) accepts public dated `view` and renditi
 
 ## API keys and rate limits
 
-- The public gallery, featured image and aggregate counters run anonymously. Private favourites, uploads and filter imports always use the [signed-in API](backend-api.md). Only the backend can attach the account key to a fixed Derpibooru operation through its loopback relay. The browser’s line preference and `global_api_third_party_pass_api_key` cannot change this route.
+- The public gallery, featured image and aggregate counters run anonymously. [Public gallery URLs](../lib/routePlan.ts) accept only `q`, `filter_id`, `page`, `per_page`, `sf`, `sd` and `fields`. Reject credentials, fragments and unknown parameters before forwarding, including when a caller addresses the relay directly.
+- The [browser transport](../lib/api/client.ts) accepts only GET/HEAD without request bodies or caller-supplied headers. It omits credentials and referrers, rejects redirects and never reroutes a rejected request.
+- Private favourites, uploads and filter imports always use the [signed-in API](backend-api.md), independent of the selected line. Only the backend can attach the account key to a fixed Derpibooru operation through its loopback relay.
 - Publication stages the file at `/api/v1/me/uploads/works` and submits its URL to `/api/v1/me/derpi/images`. The backend checks the signed-in owner and the credential revision. Never replay an unconfirmed submission.
 - `xp_user` is an untrusted accounting label, never identity or authorization.
-- `/api/relay`, `/api/upload/submit` and `/api/search/*` are limited per client address (validated `X-Real-IP`, else the last validated `X-Forwarded-For` hop): 600 reads per minute, 30 submissions per ten minutes and 60 reverse-image searches per minute. Exceeding a limit returns 429 with `SANDBOX_HEADERS`.
-
-Older clients may supply their own query key. The base third-party opt-in is specific to the selected origin and is revoked on automatic rotation. Never forward a key to an unapproved destination or include it in scheduling reports.
+- `/api/relay` and `/api/search/*` are limited per client address (validated `X-Real-IP`, else the last validated `X-Forwarded-For` hop): 600 gallery reads and 60 reverse-image searches per minute respectively. Exceeding a limit returns 429 with `SANDBOX_HEADERS`.
 
 Browser holds are local. Shared protection and reports live in PostgreSQL. The anonymous web proxy’s rate limits and server memos remain process-local. See [deployment boundaries](architecture-guide.md#deployment).
 
 ## Failure and recovery
 
-A legacy gallery read fixes its destination before the first attempt. Changing a preference cannot send a retry to another host. If the third-party destination or key permission no longer permits the original request, retries stop. Server-side relay alerts (`/relay/origin-alert` and `/relay/origin-recovered`) can switch the site policy to a configured third party and back; the browser sees it on the next policy read.
+A base-line gallery read fixes its destination before the first attempt. Changing a preference cannot send a retry to another host. If the third-party origin changes or the line is no longer selected, retries stop. Server-side relay alerts (`/relay/origin-alert` and `/relay/origin-recovered`) can switch the site policy to a configured third party and back; the browser sees it on the next policy read.
 
 | Rule | Value or behaviour |
 | --- | --- |
@@ -151,7 +151,7 @@ A legacy gallery read fixes its destination before the first attempt. Changing a
 | API attempt deadline | 12 seconds |
 | Whole retry ladder | 25 seconds, including pauses |
 
-Only GET/HEAD network failures, attempt timeouts and `502`/`503`/`504` without a service hold retry on the legacy read line. Cancellation, any 4xx (including anonymous `403` and `429`) and `500`/`501` stop immediately. Exhausted failures retain their last status in `ApiError`. A user search’s `400` is `kind: 'syntax'` and does not offer a retry action.
+Only GET/HEAD network failures, attempt timeouts and `502`/`503`/`504` without a service hold retry on the base line. Cancellation, any 4xx (including anonymous `403` and `429`) and `500`/`501` stop immediately. Exhausted failures retain their last status in `ApiError`. A user search’s `400` is `kind: 'syntax'` and does not offer a retry action.
 
 Admin service-line checks probe direct `derpicdn.net` reachability with a decoded `Image()` (`probeImage`), not an opaque `no-cors` fetch.
 
@@ -165,18 +165,18 @@ Admin service-line checks probe direct `derpicdn.net` reachability with a decode
 - Bound and validate `xp_user`.
 - Preserve the handler's response sandbox policy.
 
-The active publish request has a 105-second BFF budget for the backend’s 90-second relay call. The legacy caller-key route `app/api/upload/submit/route.ts` has no account access and is not a fallback. It proxies Derpibooru submissions through the relay with `BODY_IDLE_MS` (30 s) stall pacing (`408 BODY_STALLED`), client abort cancellation (`499`) and a 512 KiB `BODY_TOO_LARGE` (`413`) ceiling.
+Publication through `/api/v1/me/derpi/images` has a 105-second BFF budget for the backend’s 90-second relay call.
 
-`app/api/search/[...path]/route.ts` proxies reverse image search under `/api/search/*` (replacing the former raw `/search-api/*` rewrite):
+`app/api/search/[...path]/route.ts` proxies reverse image search under `/api/search/*`:
 
 - Allow `POST` only for `api/upload-search` (multipart, 20 MiB cap, `BODY_IDLE_MS` pacing) and `api/reverse-search` (JSON, 64 KiB cap buffered whole with `Content-Length`); answer `404` for any other path.
 - Strip incoming credentials (`Cookie`, `Authorization`, `X-CSRF-Token`) and upstream `Server`, `X-Powered-By`, `Set-Cookie` and CORS headers.
 - Reject upstream redirects and non-JSON responses.
 - The Rust backend's assistant tool `search_by_image` also posts to `api/upload-search`, server to server without credentials, with a picture the user attached to the chat. The route's per-address ceiling therefore counts every assistant search as one address.
 
-All sandboxed handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/api/media/*`, `/s/*`) and `rateLimited()` 429 answers emit `SANDBOX_HEADERS` (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `X-Robots-Tag: noindex, nofollow`) from [lib/routeResponse.server.ts](../lib/routeResponse.server.ts).
+All sandboxed handlers (`/api/v1/*`, `/api/relay`, `/api/search/*`, `/api/media/*`, `/s/*`) and `rateLimited()` 429 answers emit `SANDBOX_HEADERS` (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `X-Robots-Tag: noindex, nofollow`) from [lib/routeResponse.server.ts](../lib/routeResponse.server.ts).
 
-`next.config.ts` applies `frame-ancestors 'self'`, `X-Frame-Options`, `nosniff` and `strict-origin-when-cross-origin` to every path except the sandboxed handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/api/media/*`, `/s/*`) and `/companions/ponies-frame`, whose handlers own their policies; a second config policy replaces the handler's CSP. Catch-all prefixes require a trailing slash and exact handlers match whole segments, so bare `/api/v1`, `/api/search`, `/api/media`, `/s` HTML 404s, app routes (`/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`, `/upload`) and static `/companions/*.js` assets retain the application's security headers. Proxies remove upstream server-identifying headers.
+`next.config.ts` applies `frame-ancestors 'self'`, `X-Frame-Options`, `nosniff` and `strict-origin-when-cross-origin` to every path except the sandboxed handlers (`/api/v1/*`, `/api/relay`, `/api/search/*`, `/api/media/*`, `/s/*`) and `/companions/ponies-frame`, whose handlers own their policies; a second config policy replaces the handler's CSP. Catch-all prefixes require a trailing slash and exact handlers match whole segments, so bare `/api/v1`, `/api/search`, `/api/media`, `/s` HTML 404s, app routes (`/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`, `/upload`) and static `/companions/*.js` assets retain the application's security headers. Proxies remove upstream server-identifying headers.
 
 Short links are created through `POST /api/v1/share-links`. Visiting `/s/<id>` redirects to the backend's preview page with `SANDBOX_HEADERS` instead of serving its user-supplied HTML from this origin. [app/robots.ts](../app/robots.ts) allows `/`, `/s/` and `/api/v1/share-links/` (via RFC 9309 longest-match so chat link-preview crawlers can fetch short links and share preview images while `X-Robots-Tag: noindex, nofollow` keeps them out of search indexes) and disallows `/_next/image`, `/api/`, `/admin`, `/perf`, `/settings`, `/messages`, `/claim-badge` and `/favorites/privacy/`.
 

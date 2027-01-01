@@ -18,10 +18,6 @@ import { ListRowsSkeleton } from './Skeletons';
 
 /**
  * 公告: every release note, newest first, ten to a page. Public.
- *
- * Each body is Markdown through the shared renderer — or, for one written as HTML before bodies
- * were Markdown, that markup sanitised by the adapter (`readAnnouncementHistory`), the same way the
- * pop-up's are. A link looks like a link and a list has its markers, in the app's paragraph rhythm.
  */
 export default function AnnouncementsPane({ active }: { active: boolean }) {
   const { page, turnPage } = useScreenPage('messages:announcement-page');

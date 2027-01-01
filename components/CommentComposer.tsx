@@ -56,11 +56,7 @@ type CommentComposerProps = {
 /** A quoted name cannot close its own tag. */
 const quotedName = (name: string) => name.replace(/"/g, '＂').replace(/]/g, '］');
 
-/**
- * The body the backend is sent — the original front end's reply shape, so a reply reads as one in
- * both front ends: a quote of what it answers (its words, not its markup, the first hundred
- * characters) above the reply.
- */
+/** Quote up to a hundred characters of the original words, not their markup, above the reply. */
 function replyBody(text: string, replyTo: ReplyTarget | null): string {
   if (!replyTo) return text;
   const quote = plainTextOf(replyTo.body, { keepQuotes: false, max: 100 });

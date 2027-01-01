@@ -15,7 +15,6 @@ import type {
 import type { ImagePreview, ImageRepresentation } from '@/lib/types/image';
 import { api, seg } from './http';
 import { createCursorPager, type CursorPage } from './cursorPages';
-import { sanitizeAnnouncements } from './picpony';
 import { randomId } from '@/lib/utils';
 
 /*
@@ -104,7 +103,7 @@ const CONTACT_PAGE = 100;
 // Reads
 // ---------------------------------------------------------------------------
 
-/** 公告: public, paged. Bodies are sanitised here, the same way the pop-up's are. */
+/** Public, paged announcements. Keep the Markdown source intact for the shared renderer. */
 export async function readAnnouncementHistory(page: number, signal?: AbortSignal): Promise<AnnouncementPage> {
   const result = await pager.read(
     'announcements',
@@ -125,7 +124,7 @@ export async function readAnnouncementHistory(page: number, signal?: AbortSignal
     content: row.content,
     date: row.created_at,
   }));
-  return { announcements: await sanitizeAnnouncements(rows), totalPages: result.totalPages };
+  return { announcements: rows, totalPages: result.totalPages };
 }
 
 /**

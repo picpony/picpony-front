@@ -351,7 +351,7 @@ export function parseImport(text: string): { tasks: ImportTask[]; skipped: numbe
   let skipped = 0;
   for (const [index, raw] of text.split(/\r\n?|\n/).entries()) {
     const line = raw.trim();
-    // Reserved comment rows carry names which cannot round-trip through legacy separators.
+    // Reserved comment rows carry names which cannot round-trip through the TXT separators.
     if (line.startsWith('#!picpony-v1 ')) {
       let fields: unknown;
       try {
@@ -473,15 +473,9 @@ export function historyAliases(value: unknown): string {
     : '';
 }
 
-/** Only old clients encoded a suggestion as a separate final line. Never
- * copy an explanation into a name, including one containing a quoted marker. */
-export function reportText(row: { content: string; suggestion?: string | null }) {
-  const content = row.content.trim();
-  if (row.suggestion != null) return { reason: content, suggestion: row.suggestion.trim() };
-  const match = /(?:^|\r?\n)[ \t]*建议的正确翻译[:：][ \t]*([^\r\n]+)$/.exec(content);
-  return match
-    ? { reason: content.slice(0, match.index).trim(), suggestion: match[1]!.trim() }
-    : { reason: content, suggestion: '' };
+/** A report’s explanation is never a source of aliases. */
+export function reportText(row: { content: string; suggestion: string }) {
+  return { reason: row.content.trim(), suggestion: row.suggestion.trim() };
 }
 
 export function withSuggestion(translations: string, suggestion: string): string {

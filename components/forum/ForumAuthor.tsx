@@ -29,8 +29,8 @@ interface ForumAuthorProps {
 }
 
 /**
- * Who wrote a post or a reply: the avatar, the name with the marks the original front end showed
- * beside it (role, level, up to three worn badges), and a line of meta under it.
+ * Posts and replies show the author's avatar, name, role, level and up to three equipped
+ * badges, with metadata below the name.
  *
  * **One tab stop per author** (R11-007). The avatar and the name both open the profile under a
  * pointer — the picture is the bigger target — but only the name is in the tab order and the

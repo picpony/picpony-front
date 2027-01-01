@@ -233,10 +233,7 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
         </TabPane>
         <TabPane value="banner">{bannerVisited && <BannerAnnouncementsPane token={token} read={banners} />}</TabPane>
       </TabPanes>
-      {/* The same treatment the readers get (`AnnouncementBody`): this is the only tool for
-        proofreading a site-wide notice. `--rt-quote-surface` comes with it because this preview is
-        also inside a `Modal`, the quote's own default step. Markdown as written, HTML sanitised at
-        read (`sanitizeAnnouncements`). */}
+      {/* Match the reader's Markdown and quote contrast inside a modal. */}
       <Modal
         maxWidth="lg"
         isOpen={Boolean(preview?.open)}

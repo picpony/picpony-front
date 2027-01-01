@@ -103,17 +103,15 @@ function dropQueuedAddress() {
  * **It opens on the tab with something unread** (R6-015) — the one you were last on if it has
  * some, else the first that has any — unless a link names a tab (`?tab=`) or a person
  * (`?to=`, which opens that conversation at once). With nothing unread it opens where
- * you were last, or on 公告. The bell used to land on 公告 while the unread messages waited two
- * tabs away.
+ * you were last, or on `公告`.
  *
- * **Signed out, the row is 公告 and 系统** (decision 22): the site's own notices, which read
- * without a token, as the original front end allowed. 互动 and 私信 are not in it at all —
- * neither a tab nor a pane, so nothing personal is read and the tab row's keys walk two tabs. A
- * link into either, or to a person, lands on 系统 (`landingTab`), its address is corrected to
- * say so, and what it asked for is kept: signing in on the spot adds the two tabs in place —
- * the screen survives a sign-in (`page.tsx`) — and opens that tab or conversation once the
- * sign-in dialog has gone, so the change happens in view and a conversation never opens under a
- * dialog that still holds the focus. A tab the visitor picks meanwhile supersedes the link.
+ * **Signed out, only `公告` and `系统` are available** (decision 22). Both are public and need
+ * no token. Omitting the `互动` and `私信` tabs and panes prevents private reads and keeps
+ * keyboard navigation within the two public tabs. A link to a private tab or a person lands
+ * on `系统` (`landingTab`). The screen corrects the URL but remembers the requested destination.
+ * Signing in adds both tabs without remounting the screen (`page.tsx`). The requested tab or
+ * conversation opens once the sign-in dialog releases focus, unless the visitor has selected
+ * another tab in the meantime.
  * Signing out replaces the screen, and the fresh one lands the same way.
  *
  * A pane is mounted the first time its tab is shown and kept after (`TabPanes`), so a visit

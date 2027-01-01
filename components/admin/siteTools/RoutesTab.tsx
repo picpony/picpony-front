@@ -1,7 +1,6 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
-import { scrollAppToElement } from '@/lib/scrollTo';
+import { useId, useState } from 'react';
 import Button from '@/components/Button';
 import Collapse from '@/components/Collapse';
 import { MdExpandMore } from '@/components/icons/common';
@@ -26,8 +25,7 @@ const POLICY_LABELS = Object.fromEntries((galleryRouteFields[0].options ?? []).m
 const HISTORY_SHOWN = 5;
 
 const PRIMARY_FIELDS = galleryRouteFields.slice(0, 1);
-const BACKUP_FIELDS = galleryRouteFields.slice(1, 2);
-const KEY_FIELD = galleryRouteFields.slice(2);
+const BACKUP_FIELDS = galleryRouteFields.slice(1);
 
 function BackupFields(editor: EditorFields) {
   const panel = useId();
@@ -56,13 +54,6 @@ function BackupFields(editor: EditorFields) {
           <SettingsFields fields={BACKUP_FIELDS} {...editor} />
         </div>
       </Collapse>
-      {editor.values.policy === 'third_party' ? (
-        <div className="pt-3">
-          <SettingsFields fields={KEY_FIELD} {...editor} />
-        </div>
-      ) : (
-        <AdminNote>仅选择第三方线路时，才可允许旧版客户端转发自行提供的 API Key。</AdminNote>
-      )}
     </div>
   );
 }
@@ -81,29 +72,6 @@ function RoutesTab({ token }: AdminPanelProps) {
     routesQuery.invalidate(token);
   };
   const data = routes.data;
-  const target = useRef<HTMLDivElement>(null);
-  const forwards = data?.api.policy === 'third_party' && data.api.third_party_pass_api_key === true;
-  const keySettings = data && (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-container-low p-4">
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="text-title-s">旧版客户端 API Key 透传 · {forwards ? '已开启' : '已关闭'}</div>
-        <p className="text-body-s text-on-surface-variant wrap-anywhere">
-          {forwards ? `当前第三方地址：${data.currentUrl || '等待分配'}。` : ''}
-          仅适用于旧版客户端自行提供的密钥。本站绑定的 API Key 不会发给第三方。
-        </p>
-      </div>
-      <Button
-        size="xs"
-        variant="tonal"
-        onClick={() => {
-          target.current?.focus({ preventScroll: true });
-          scrollAppToElement(target.current, { align: 'top' });
-        }}
-      >
-        管理透传
-      </Button>
-    </div>
-  );
   return (
     <div className="space-y-6">
       <SectionHeader
@@ -112,7 +80,6 @@ function RoutesTab({ token }: AdminPanelProps) {
         isLoading={routes.refreshing}
         refreshLabel="刷新用量"
       />
-      {keySettings}
       <SchedulerPanel token={token} />
       <ReadState
         title="全站线路加载失败"
@@ -122,11 +89,7 @@ function RoutesTab({ token }: AdminPanelProps) {
       >
         {data && (
           <>
-            <div
-              ref={target}
-              tabIndex={-1}
-              className="space-y-3 rounded-lg focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
-            >
+            <div className="space-y-3">
               <SectionHeading as="h3">基础线路与媒体加速</SectionHeading>
               <ConfigEditor
                 key={`${data.revision}:${data.media?.version}:${data.media?.untilMs}`}
@@ -166,10 +129,7 @@ function RoutesTab({ token }: AdminPanelProps) {
                 confirmation={(v) =>
                   `确定要保存全站线路设置吗？图库 API：${POLICY_LABELS[String(v.policy)]}。` +
                   (data.previousPolicy ? '手动保存将取消本轮自动切回。' : '') +
-                  describeMedia(v, data.media) +
-                  (v.policy === 'third_party' && v.third_party_pass_api_key
-                    ? `仅允许旧版客户端将自行提供的 API Key 发往首选地址 ${String(routePayload(v).third_party_urls).split('\n')[0]}。自动换站后将关闭透传，不影响本站绑定的密钥。`
-                    : '')
+                  describeMedia(v, data.media)
                 }
               >
                 {(data.currentUrl || data.previousPolicy) && (

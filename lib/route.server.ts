@@ -21,7 +21,6 @@ export interface InlineRoutePolicy {
   scheduler?: import('./routePlan').Schedule;
   api: string;
   thirdPartyUrl: string;
-  thirdPartyPassApiKey: boolean;
   forceMediaAcceleration: boolean;
   forcedMediaMethod?: MediaMethod | null;
   blockFilters?: BlockFilters;

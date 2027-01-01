@@ -442,7 +442,7 @@ test('strict reads throw typed failures and normalise list fields at the boundar
   );
 });
 
-test('an announcement written as HTML is sanitised inside the adapter for every consumer; Markdown passes as written', async () => {
+test('announcement history and latest preserve the same Markdown source even when it contains tags', async () => {
   const html =
     '正文<img src="x" onerror="window.__xss=1"><a href="javascript:window.__js=1">链接</a><b>保留</b><br>第二行';
   const markdown = '## 更新\n\n- **新增** <标签> & 更多\n\n> 引用';
@@ -457,27 +457,9 @@ test('an announcement written as HTML is sanitised inside the adapter for every 
   const history = await messaging.readAnnouncementHistory(1);
   assert.equal(history.totalPages, 2, 'a next cursor is one more page known to exist');
   assert.equal(history.announcements.length, 2);
-  const safe = history.announcements[0].content;
-  assert.doesNotMatch(safe, /onerror|javascript:/i);
-  assert.match(safe, /<b>保留<\/b>/);
-  assert.equal(history.announcements[1].content, markdown, "Markdown is the renderer's to sanitise, not the adapter's");
+  assert.equal(history.announcements[0].content, html);
+  assert.equal(history.announcements[1].content, markdown);
   assert.notEqual(history.announcements[1], (await messaging.readAnnouncementHistory(1)).announcements[1]);
-  assert.equal(picpony.isLegacyAnnouncementHtml('1 < 2 且 a & b'), false, 'comparison and ampersand are Markdown text');
-  assert.equal(
-    picpony.isLegacyAnnouncementHtml('\\<b> 是文字'),
-    false,
-    'the editor escapes `<`: an escaped tag is text',
-  );
-  assert.equal(picpony.isLegacyAnnouncementHtml('正文'), false);
-  assert.equal(picpony.isLegacyAnnouncementHtml('第一行<br>第二行'), true);
-  assert.equal(picpony.isLegacyAnnouncementHtml('<a href="/forum/1">帖子</a>'), true);
-  assert.equal(
-    picpony.isLegacyAnnouncementHtml('```html\n<div>示例</div>\n```'),
-    false,
-    'fenced code is an example, not markup',
-  );
-  assert.equal(picpony.isLegacyAnnouncementHtml('`<div>`'), false, 'inline code is an example');
-  assert.equal(picpony.isLegacyAnnouncementHtml('<https://example.com>'), false, 'an autolink is not an HTML tag');
   respond = () =>
     Response.json({
       announcement: {
@@ -488,11 +470,8 @@ test('an announcement written as HTML is sanitised inside the adapter for every 
         created_at: '2026-09-18T00:00:00Z',
       },
     });
-  assert.equal(
-    await picpony.getAnnouncement(undefined, { skipVersion: 'V2' }),
-    null,
-    'a dismissed version returns null before loading or running the HTML sanitiser',
-  );
+  assert.equal((await picpony.getAnnouncement()).content, html);
+  assert.equal(await picpony.getAnnouncement(undefined, { skipVersion: 'V2' }), null, 'dismissed version');
   respond = () => Response.json({ announcement: null });
   assert.equal(await picpony.getAnnouncement(), null, 'nothing published is no announcement');
   respond = () => Response.json({ error: { code: 'UNAVAILABLE', message: '服务暂时不可用' } }, { status: 503 });
@@ -626,9 +605,7 @@ test('wiki admin reads, versioned writes and import DTO mapping preserve the Rus
   await admin.getWikiDuplicates('session', 2, 50);
   assert.equal(calls[1].url.pathname, '/api/v1/editor/wiki/duplicates');
   assert.equal(calls[1].url.searchParams.get('page'), '2');
-  const draft = {
-    id: 31,
-    expected_revision: 7,
+  const entry = {
     en: 'twilight',
     alternate: 'TS',
     original_dub: 'A',
@@ -638,6 +615,7 @@ test('wiki admin reads, versioned writes and import DTO mapping preserve the Rus
     description: '\nE\t',
     locked: true,
   };
+  const draft = { id: 31, expected_revision: 7, ...entry };
   await admin.saveWikiEntry('session', draft);
   assert.equal(calls[2].url.pathname, '/api/v1/admin/wiki/entries/31');
   assert.equal(calls[2].init.method, 'PUT');
@@ -657,52 +635,29 @@ test('wiki admin reads, versioned writes and import DTO mapping preserve the Rus
   });
   assert.equal(calls[3].url.pathname, '/api/v1/admin/wiki/text-imports');
   assert.deepEqual(JSON.parse(calls[3].init.body).lines, ['en,A,B,C', '', ',bad']);
-  const legacy = {
-    en: 'applejack',
-    zhfan: 'a',
-    zhoff: 'b',
-    fancite: 'c',
-    offcite: 'd',
-    zhalter: 'AJ',
-    is_locked: 1,
-    id: 45,
-  };
-  assert.deepEqual(await admin.importWikiEntries('session', [legacy]), {
+  assert.deepEqual(await admin.importWikiEntries('session', [draft]), {
     inserted: 1,
     updated: 0,
     skipped: 0,
     failed: [],
   });
   assert.equal(calls[4].url.pathname, '/api/v1/admin/wiki/imports');
-  assert.deepEqual(JSON.parse(calls[4].init.body), {
-    entries: [
-      {
-        en: 'applejack',
-        alternate: 'AJ',
-        original_dub: 'a',
-        mandarin_dub: 'b',
-        fan_citation: 'c',
-        official_citation: 'd',
-        description: '',
-        locked: true,
-      },
-    ],
+  assert.deepEqual(JSON.parse(calls[4].init.body), { entries: [entry] });
+  assert.equal(admin.wikiImportRow({ name: 'pony' }), null);
+  assert.equal(admin.wikiImportRow({ en: 'pony', unexpected_translation: 'ignored?' }), null);
+  assert.deepEqual(admin.wikiImportBody('json', [entry, { en: 'pony', unexpected: true }, draft]), {
+    entries: [entry, null, entry],
   });
-  assert.deepEqual(
-    admin.wikiImportRow({ en_name: 'applejack', original_dub: '', zhfan: 'old', locked: false, is_locked: 1 }),
-    {
-      en: 'applejack',
-      alternate: '',
-      original_dub: '',
-      mandarin_dub: '',
-      fan_citation: '',
-      official_citation: '',
-      description: '',
-      locked: false,
-    },
-  );
-  for (const key of ['zhalter', 'alter_name', 'variants', 'alter', 'alias', 'aliases'])
-    assert.equal(admin.wikiImportRow({ en: 'a', [key]: 'b' }).alternate, 'b');
+  assert.deepEqual(admin.wikiImportRow({ en: 'pony', last_editor_id: 7, revision: 3 }), {
+    en: 'pony',
+    alternate: '',
+    original_dub: '',
+    mandarin_dub: '',
+    fan_citation: '',
+    official_citation: '',
+    description: '',
+    locked: false,
+  });
 });
 
 test('wiki overlap filters and explicit reference reads preserve namespaces, reject partial names', async () => {

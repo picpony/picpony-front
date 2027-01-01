@@ -1,14 +1,9 @@
 /**
  * The account fields' rules, once, with the sentence a form prints under the field.
  *
- * Sign-up, password reset and /settings' own forms all ask for the same three things, and
- * they had drifted apart: sign-up required 8–20 characters with a letter and a digit or
- * symbol while the reset form accepted any six, so a reset could create a password sign-up
- * would refuse — or be refused by the server with a message the form never prepared anyone
- * for. The rule is the backend's own, as the original front end checked it
- * (`/^(?=.*[A-Za-z])(?=.*[^A-Za-z]).{8,20}$/`), which the Rust backend keeps (`auth::password`: 8–20
- * bytes, an ASCII letter and a non-letter), and it governs every new password. A password reset
- * names the account by its email address alone (`POST /auth/password-resets {email}`).
+ * Sign-up, password reset and password changes follow `auth::password`: a new password must be
+ * 8–20 UTF-8 bytes and contain both an ASCII letter and a character outside `[A-Za-z]`.
+ * A reset identifies the account by email alone (`POST /auth/password-resets {email}`).
  *
  * Every validator returns `null` for a valid value and otherwise the message, so a form can
  * write it straight into the field's `error`. A **login** password is not validated against
@@ -53,10 +48,9 @@ export function validateEmail(value: string): string | null {
 }
 
 /**
- * How long the backend thinks a password is: its rule is a PCRE pattern without `/u`, so `.` is a
- * **byte** (review P2-O3, measured against `reset_password`: seven characters 「中中a1234」 — 11
- * bytes — pass there, and eight 「中文中文中文中a」 — 22 bytes — are refused). Counting UTF-16
- * units here accepted passwords the server then refused, and refused ones it would take.
+ * Count UTF-8 bytes, not UTF-16 code units, to match the backend. In the `reset_password`
+ * check (review P2-O3), 「中中a1234」 passes at 11 bytes despite having only seven characters,
+ * while 「中文中文中文中a」 fails at 22 bytes despite having eight.
  */
 export function passwordLength(value: string): number {
   /* Counted by code point rather than with `TextEncoder`, so this module stays free of globals. */
@@ -80,9 +74,7 @@ export function validateNewPassword(value: string): string | null {
 }
 
 /**
- * The privacy space's password — the backend's rule, as the original front end checked it
- * (`/^[a-zA-Z0-9]{6,20}$/`): 6 to 20 letters or digits. It is not the account's password and
- * follows none of that rule.
+ * The privacy space has a separate password rule: 6 to 20 ASCII letters or digits.
  */
 export const PRIVACY_PASSWORD_MIN = 6;
 export const PRIVACY_PASSWORD_MAX = 20;

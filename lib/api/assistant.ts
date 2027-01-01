@@ -7,7 +7,6 @@ import {
   parseState,
   parseTurnProjection,
   positiveId,
-  str,
   uuid,
   type AssistantClientCall,
   type AssistantCompactingState,
@@ -519,15 +518,19 @@ export async function deleteAssistantMessage(
     json: { expected_revision: expectedRevision },
     idempotencyKey: randomId(),
   }).catch(refusal);
-  const revision = nonNegativeInt(data.current_revision) ?? nonNegativeInt(data.revision) ?? expectedRevision;
-  const deletedMessageIds = Array.isArray(data.deleted_message_ids)
-    ? data.deleted_message_ids.flatMap((item) => {
-        const parsed = uuid(item) || str(item, 128).trim();
-        return parsed ? [parsed] : [];
-      })
-    : [messageId];
-  const removed = nonNegativeInt(data.removed) ?? deletedMessageIds.length;
-  const deletedTurnId = uuid(data.deleted_turn_id) || null;
+  const revision = nonNegativeInt(data.current_revision ?? data.revision);
+  const removed = nonNegativeInt(data.removed);
+  if (revision === null || removed === null || !Array.isArray(data.deleted_message_ids)) throw new ApiError('invalid');
+  const deletedMessageIds = data.deleted_message_ids.map(uuid);
+  const deletedTurnId = data.deleted_turn_id === null ? null : uuid(data.deleted_turn_id);
+  if (
+    deletedMessageIds.length !== removed ||
+    deletedMessageIds.some((id) => !id) ||
+    new Set(deletedMessageIds).size !== removed ||
+    (removed ? !deletedTurnId || !deletedMessageIds.includes(uuid(messageId)) : deletedTurnId !== null)
+  ) {
+    throw new ApiError('invalid');
+  }
   return { revision, removed, deletedMessageIds, deletedTurnId };
 }
 /** `DELETE /me/assistant/conversations/{id}/messages` — clears the history and cancels an active turn. */

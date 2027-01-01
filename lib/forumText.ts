@@ -2,10 +2,9 @@ import { bbcodeToPlainText, IMAGE_MARKER } from '@/lib/bbcode';
 import type { ForumPost } from '@/lib/types/forum';
 
 /**
- * The words of a post for the places that show a line of it: the list row's teaser, a share
- * link's description. The author's 简介 when they wrote one; otherwise the body's own words —
- * a commission's description, a tag-group share's description and what it shares — as the
- * original front end derived them.
+ * List teasers and share descriptions use the author's `简介` when present. Otherwise use the
+ * post body, including shared group counts for 标签组分享 or a link notice for a commission
+ * with a link but no description.
  */
 export function forumTeaser(
   post: Pick<
@@ -46,7 +45,7 @@ export function forumTeaser(
   );
 }
 
-/** How long a quoted reply may be — the original front end's cut, now between characters. */
+/** Truncate quoted replies at a character boundary. */
 export const QUOTE_LENGTH = 100;
 
 /**

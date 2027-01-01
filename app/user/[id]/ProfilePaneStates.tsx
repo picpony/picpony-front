@@ -42,7 +42,7 @@ export function useVisited(active: boolean): boolean {
   return visited || active;
 }
 
-/** A tab the owner hides from visitors — the original front end's sentence. */
+/** What visitors see when the profile owner hides a tab. */
 export function PaneHidden() {
   return <EmptyState size="pane" icon={<MdVisibilityOff size={ICON.display} />} title="该用户隐藏了该内容" />;
 }

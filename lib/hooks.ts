@@ -82,13 +82,15 @@ export function useStoredBoolean(key: string, fallback = false): boolean {
   return value === 'true' ? true : value === 'false' ? false : fallback;
 }
 
-/** Bearer, CSRF and the canonical Rust /me fields. Upstream credentials stay on the server. */
-export interface StoredUserInfo extends Partial<MeUser> {
+/** A device session may initially have only the grant tokens, before /me responds. */
+export interface StoredUserInfo extends Partial<Omit<MeUser, 'developer_access'>> {
   token: string;
   /** The session's CSRF token (`csrf_token` from sign-in), sent as `X-CSRF-Token` on every write. */
   csrfToken?: string;
   /** Derived convenience level (`Math.floor(experience / 100) + 1`), kept alongside `experience`. */
   level?: number;
+  email_pending?: string;
+  email_pending_verification?: string;
 }
 
 function readSessionText(): string | null {
@@ -100,21 +102,88 @@ function readSessionText(): string | null {
   }
 }
 
+/** Project both browser data and API responses onto the device session. Do not persist entire
+ * account objects: cloud settings and access grants belong to the in-memory /me resource. */
+function sessionSnapshot(raw: StoredUserInfo): StoredUserInfo {
+  const user: StoredUserInfo = { token: raw.token };
+  for (const key of [
+    'csrfToken',
+    'username',
+    'role',
+    'bio',
+    'gender',
+    'race',
+    'created_at',
+    'email_pending',
+    'email_pending_verification',
+  ] as const) {
+    if (typeof raw[key] === 'string') user[key] = raw[key];
+  }
+  for (const key of ['avatar', 'banner', 'birthday', 'email'] as const) {
+    if (typeof raw[key] === 'string' || raw[key] === null) user[key] = raw[key];
+  }
+  if (typeof raw.email_verified === 'boolean') user.email_verified = raw.email_verified;
+  if (typeof raw.id === 'number' && Number.isSafeInteger(raw.id) && raw.id > 0) user.id = raw.id;
+  for (const key of [
+    'level',
+    'experience',
+    'coins',
+    'profile_revision',
+    'settings_revision',
+    'upstream_credential_revision',
+    'upstream_binding_revision',
+  ] as const) {
+    if (Number.isSafeInteger(raw[key])) user[key] = raw[key];
+  }
+
+  const status = raw.upstream_credential_status;
+  if (status && ['unbound', 'no_activity', 'invalid', 'key_verified', 'verified'].includes(status)) {
+    user.upstream_credential_status = status;
+  }
+  const identity = raw.upstream_identity;
+  if (
+    status === 'verified' &&
+    identity &&
+    Number.isSafeInteger(identity.id) &&
+    identity.id > 0 &&
+    typeof identity.name === 'string'
+  ) {
+    user.upstream_identity = { id: identity.id, name: identity.name };
+  } else if (identity !== undefined) {
+    user.upstream_identity = null;
+  }
+  if (Array.isArray(raw.equipped_badges)) {
+    user.equipped_badges = raw.equipped_badges.flatMap((badge) => {
+      if (!badge || typeof badge !== 'object') return [];
+      const { id, name, color } = badge as Record<string, unknown>;
+      return Number.isSafeInteger(id) && typeof name === 'string' && typeof color === 'string'
+        ? [{ id, name, color }]
+        : [];
+    });
+  }
+
+  // Only the confirmed visibility snapshot is needed by the favourites invalidation listener.
+  if (raw.settings && typeof raw.settings === 'object') {
+    const { showFaves, publicFaveFolderIds } = raw.settings;
+    user.settings = {};
+    if (typeof showFaves === 'boolean') user.settings.showFaves = showFaves;
+    if (
+      publicFaveFolderIds === null ||
+      (Array.isArray(publicFaveFolderIds) && publicFaveFolderIds.every(Number.isSafeInteger))
+    ) {
+      user.settings.publicFaveFolderIds = publicFaveFolderIds;
+    }
+  }
+  return user;
+}
+
 function parseSession(stored: string | null): StoredUserInfo | null {
   if (!stored) return null;
   try {
     const user: unknown = JSON.parse(stored);
-    if (user !== null && typeof user === 'object' && 'derpiApiKey' in user) {
-      delete (user as { derpiApiKey?: unknown }).derpiApiKey;
-    }
-    return user !== null &&
-      typeof user === 'object' &&
-      !Array.isArray(user) &&
-      'token' in user &&
-      typeof user.token === 'string' &&
-      user.token.length > 0
-      ? (user as StoredUserInfo)
-      : null;
+    if (!user || typeof user !== 'object' || !('token' in user) || typeof user.token !== 'string' || !user.token.trim())
+      return null;
+    return sessionSnapshot(user as StoredUserInfo);
   } catch {
     return null;
   }
@@ -130,29 +199,18 @@ export function mergeSessionUser(stored: StoredUserInfo, incoming: MeUser): Stor
     stored.id === incoming.id &&
     (stored.upstream_credential_revision ?? 0) > (incoming.upstream_credential_revision ?? 0);
   const binding = stale ? stored : incoming;
-  return {
+  return sessionSnapshot({
     ...incoming,
     level: Math.floor(incoming.experience / 100) + 1,
     token: stored.token,
-    ...(stored.csrfToken ? { csrfToken: stored.csrfToken } : {}),
+    csrfToken: stored.csrfToken,
+    email_pending: stored.email_pending,
+    email_pending_verification: stored.email_pending_verification,
     upstream_identity: binding.upstream_identity,
     upstream_credential_status: binding.upstream_credential_status,
     upstream_credential_revision: binding.upstream_credential_revision,
     upstream_binding_revision: binding.upstream_binding_revision,
-  };
-}
-
-/** Migrate old sessions in place without signing out or waiting for a successful /me read. */
-export function removeLegacyDerpiKey() {
-  try {
-    localStorage.removeItem(LS_KEYS.derpiApiKey);
-    const raw = readSessionText();
-    if (!raw?.includes('"derpiApiKey"')) return;
-    const user = parseSession(raw);
-    if (user && readSessionText() === raw) localStorage.setItem(LS_KEYS.userInfo, JSON.stringify(user));
-  } catch {
-    // Blocked storage: parseSession still never returns the old secret.
-  }
+  });
 }
 
 function subscribeSession(listener: () => void) {
@@ -193,12 +251,11 @@ export const SESSION_STORAGE_BLOCKED = '浏览器禁用了本地存储，无法�
  * Throws a readable Chinese `Error` when storage is refused, rather than the engine's
  * `SecurityError`. */
 export function writeUserInfo(user: StoredUserInfo): void {
-  const serialised = JSON.stringify({ ...user, derpiApiKey: undefined });
-  if (!parseSession(serialised)) throw new Error('登录信息无效');
+  if (typeof user?.token !== 'string' || !user.token.trim()) throw new Error('登录信息无效');
+  const serialised = JSON.stringify(sessionSnapshot(user));
   if (clearedToken === user.token) clearedToken = null;
   try {
     localStorage.setItem(LS_KEYS.userInfo, serialised);
-    localStorage.removeItem(LS_KEYS.derpiApiKey);
   } catch (error) {
     throw new Error(SESSION_STORAGE_BLOCKED, { cause: error });
   }
@@ -209,7 +266,7 @@ export function writeUserInfo(user: StoredUserInfo): void {
 export function updateUserInfo(token: string, patch: Partial<StoredUserInfo>): boolean {
   const current = readUserInfo();
   if (!current || current.token !== token) return false;
-  const next: StoredUserInfo = { ...current, ...patch, token };
+  const next = sessionSnapshot({ ...current, ...patch, token });
   const serialised = JSON.stringify(next);
   if (serialised === readSessionText()) return true;
   writeUserInfo(next);
@@ -262,7 +319,6 @@ export function clearUserInfo(expectedToken: string, { revoke = true }: { revoke
   if (revoke) revokeSession(current);
   try {
     localStorage.removeItem(LS_KEYS.userInfo);
-    localStorage.removeItem(LS_KEYS.derpiApiKey);
   } catch {
     /* Blocked mid-session: nothing further can be stored or removed; tell the app anyway. */
   }

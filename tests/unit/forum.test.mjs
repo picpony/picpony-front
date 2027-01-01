@@ -475,7 +475,7 @@ test('P4-F4: a large PNG is redrawn as a PNG when that fits, and only flattened 
   const last = await images.encodeWithinLimit(photo.encoder, 'image/jpeg');
   assert.equal(last.type, 'image/jpeg', 'the last step is taken as it is; the caller reports the size');
   assert.equal(photo.calls[0], 'flatten', 'a photo never tries PNG');
-  assert.equal(photo.calls.at(-1), 'image/jpeg@0.3', "the original front end's quality floor");
+  assert.equal(photo.calls.at(-1), 'image/jpeg@0.3', 'JPEG quality stops at 0.3');
 });
 
 /* ----- words ---------------------------------------------------------------------------------- */

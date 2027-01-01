@@ -5,6 +5,8 @@
  * See docs/request-lines.md.
  */
 
+import { ApiError } from '@/lib/api/errors';
+import { publicGalleryUrl, validThirdPartyOrigin } from '@/lib/routePlan';
 import { acceptSchedule } from '@/lib/scheduleState';
 import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
 import { isMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
@@ -48,7 +50,6 @@ function readApiRelayPreference(): boolean {
 const policy = {
   api: 'auto' as ApiPolicy,
   thirdPartyUrl: '',
-  thirdPartyPassApiKey: false,
   forceMediaAcceleration: false,
   forcedMediaMethod: null as MediaMethod | null,
 };
@@ -70,45 +71,17 @@ export function subscribeRouteState(onChange: () => void) {
 
 // --- The policy, from the server --------------------------------------------
 
-/**
- * A third-party origin is only honoured if it is clean: `https:`, a hostname, and no
- * credentials, path, query or fragment of its own — the path and search come from the
- * Derpibooru URL being rewritten, so anything already there would be overwritten. An
- * unusable value degrades the policy to `auto` rather than being clamped into shape, which
- * is why a stray path is a rejection and not a silent `origin` read.
- */
-function validThirdPartyOrigin(raw: string): string {
-  try {
-    const u = new URL(raw);
-    if (
-      u.protocol === 'https:' &&
-      u.hostname &&
-      !u.username &&
-      !u.password &&
-      !u.search &&
-      !u.hash &&
-      (u.pathname === '' || u.pathname === '/')
-    ) {
-      return u.origin;
-    }
-  } catch {
-    /* not a URL */
-  }
-  return '';
-}
-
 /** A missing or unrecognised pin leaves the choice to the device, not the default Worker. */
 function validForcedMediaMethod(forced: boolean | undefined, method: unknown): MediaMethod | null {
   return forced === true && isMediaMethod(method) ? method : null;
 }
 
 function applyRoutePolicy(status: SiteStatusResponse) {
-  const thirdParty = validThirdPartyOrigin(status.global_api_third_party_url ?? '');
+  const thirdParty = validThirdPartyOrigin(status.global_api_third_party_url);
   const api = status.global_api_route_policy ?? 'auto';
   const usable = API_POLICIES.includes(api) && (api !== 'third_party' || thirdParty !== '');
   policy.api = usable ? (api as ApiPolicy) : 'auto';
   policy.thirdPartyUrl = thirdParty;
-  policy.thirdPartyPassApiKey = status.global_api_third_party_pass_api_key === true;
   policy.forceMediaAcceleration = status.global_force_media_acceleration === true;
   policy.forcedMediaMethod = validForcedMediaMethod(policy.forceMediaAcceleration, status.global_forced_media_method);
 
@@ -141,7 +114,6 @@ declare global {
       scheduler?: import('./routePlan').Schedule;
       api?: string;
       thirdPartyUrl?: string;
-      thirdPartyPassApiKey?: boolean;
       forceMediaAcceleration?: boolean;
       forcedMediaMethod?: MediaMethod | null;
       blockFilters?: BlockFilters;
@@ -173,7 +145,6 @@ function adoptInlinePolicy(): Promise<void> | null {
   applyRoutePolicy({
     global_api_route_policy: inline.api,
     global_api_third_party_url: inline.thirdPartyUrl,
-    global_api_third_party_pass_api_key: inline.thirdPartyPassApiKey,
     global_force_media_acceleration: inline.forceMediaAcceleration,
     global_forced_media_method: inline.forcedMediaMethod,
   });
@@ -198,19 +169,15 @@ export function applySavedRoutePolicy(patch: Partial<SiteStatusResponse>): void 
   const merged: SiteStatusResponse = {
     global_api_route_policy: policy.api,
     global_api_third_party_url: policy.thirdPartyUrl,
-    global_api_third_party_pass_api_key: policy.thirdPartyPassApiKey,
     global_force_media_acceleration: policy.forceMediaAcceleration,
     global_forced_media_method: policy.forcedMediaMethod,
   };
   for (const key of ['global_api_route_policy', 'global_api_third_party_url'] as const) {
     if (typeof patch[key] === 'string') merged[key] = patch[key];
   }
-  if (typeof patch.global_api_third_party_pass_api_key === 'boolean') {
-    merged.global_api_third_party_pass_api_key = patch.global_api_third_party_pass_api_key;
-  }
   if (typeof patch.global_force_media_acceleration === 'boolean') {
     merged.global_force_media_acceleration = patch.global_force_media_acceleration;
-    // A legacy boolean-only save clears the pin. An API-only save leaves it alone.
+    // Changing the override clears the pin unless the response includes a new one.
     merged.global_forced_media_method = null;
   }
   if (patch.global_forced_media_method !== undefined) {
@@ -220,16 +187,11 @@ export function applySavedRoutePolicy(patch: Partial<SiteStatusResponse>): void 
   ready = Promise.resolve();
 }
 
-/**
- * `GET /api/v1/routing-policy` → the internal policy record. The backend has already sanitised
- * it (`Website::safe`): `auto` is a real value (the client picks the line, as it does without a
- * policy). The legacy pass-through flag does not apply to server-held account credentials.
- */
+/** Public routing policy, with `auto` leaving the API line to the visitor. */
 export function routePolicyFromWire(data: WebsiteRoutingPolicy): SiteStatusResponse {
   return {
     global_api_route_policy: data.policy.api_policy,
     global_api_third_party_url: data.policy.third_party_url ?? '',
-    global_api_third_party_pass_api_key: data.policy.third_party_pass_api_key,
     global_force_media_acceleration: data.policy.force_media_acceleration === true,
     global_forced_media_method: validForcedMediaMethod(
       data.policy.force_media_acceleration,
@@ -362,6 +324,8 @@ export function canonicalDerpiUrl(url: string): string {
 
 /** Only the relay cache uses the canonical hostname. Direct requests keep the supplied origin. */
 export function buildApiLineUrl(url: string, line: ApiLine): string {
+  const from = publicGalleryUrl(url);
+  if (!from || from.protocol !== 'https:') throw new ApiError('invalid', { retryable: false });
   switch (line) {
     case 'picpony_api': {
       /* Our own path, not `cdn.picpony.top` — `app/api/relay/route.ts` explains why the browser
@@ -373,39 +337,11 @@ export function buildApiLineUrl(url: string, line: ApiLine): string {
       return out;
     }
     case 'third_party': {
-      try {
-        const from = new URL(url);
-        const to = new URL(policy.thirdPartyUrl);
-        to.pathname = from.pathname;
-        to.search = from.search;
-        to.hash = '';
-        if (!policy.thirdPartyPassApiKey) to.searchParams.delete('key');
-        return to.toString();
-      } catch {
-        throw new Error('第三方 API 地址无效');
-      }
+      if (!policy.thirdPartyUrl) throw new ApiError('invalid', { retryable: false });
+      return policy.thirdPartyUrl + from.pathname + from.search;
     }
     default:
       return url;
-  }
-}
-
-/** Non-read requests cannot use the read relay. Publication has its own /api/v1/me/derpi/images path. */
-export function applyApiLineToWrite(url: string): string {
-  /* A write is the key's whole point: a third-party line that is not trusted with keys would strip
-     it and turn every write into a certain 401 (review P2-O1). Such a write goes to Derpibooru
-     itself — the policy withholds the key from the third party, not from Derpibooru. */
-  const line = resolveApiLine();
-  if (line !== 'third_party' || (!policy.thirdPartyPassApiKey && carriesApiKey(url))) return url;
-  return buildApiLineUrl(url, 'third_party');
-}
-
-/** Whether a Derpibooru URL carries a user's API key (`key=` in its query). */
-export function carriesApiKey(url: string): boolean {
-  try {
-    return new URL(url).searchParams.has('key');
-  } catch {
-    return /[?&]key=/.test(url);
   }
 }
 

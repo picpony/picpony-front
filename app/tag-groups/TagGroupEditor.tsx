@@ -39,7 +39,7 @@ interface TagGroupEditorProps {
 /**
  * 新建 / 编辑标签组 — a name, the shared tag field (the block-group editor's own, so one combobox
  * behaves one way everywhere), the group's tags against their cap of 50, and the 待定标签库 when it
- * holds anything — the original front end's editor, field for field.
+ * holds anything.
  *
  * Validation is the fields' own: a missing name is the name field's error, an empty group and a
  * full one are said under the tag field. 保存 is `filled`. A dialog with changes asks before it

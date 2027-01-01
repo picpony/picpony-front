@@ -6,8 +6,7 @@ import Badge, { type BadgeSize } from '@/components/Badge';
 import { categoryLabel } from '@/lib/forumModel';
 import type { ForumCategory } from '@/lib/types/forum';
 
-/** The glyph each kind of post wears — the original front end's three (a speech bubble, a
- *  palette, bookmarks), as Material Symbols. */
+/** Material Symbols for discussions, commissions and shared groups. */
 export function CategoryIcon({ category, size }: { category: ForumCategory; size?: number }) {
   if (category === 'commission') return <MdPalette size={size} />;
   if (category === 'taggroups') return <MdBookmarks size={size} />;

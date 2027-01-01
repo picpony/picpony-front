@@ -89,11 +89,7 @@ interface WireGroup {
   tags: string[];
 }
 
-/**
- * A block group as a share stores it (`forum::BlockGroup`): the tags it hides and the tags it
- * spoilers. The backend projects shares stored in the first `{name, tags}` shape into this one
- * (`forum::normalize_post`), so both lists are always present.
- */
+/** Block-group shares always carry separate hidden and spoiler tag lists. */
 interface WireBlockGroup {
   name: string;
   hidden_tags: string[];
@@ -276,7 +272,7 @@ export function commentOf(raw: WireComment): ForumComment {
 // Bodies: a commission and a tag-group share
 // ---------------------------------------------------------------------------
 
-/** A link a commission may carry: http(s) only, as the original front end required. */
+/** Commission links must be HTTP(S). */
 export function isCommissionLink(value: string): boolean {
   return /^https?:\/\/\S+$/i.test(value.trim());
 }

@@ -1038,14 +1038,12 @@ test('URL, origin, IP and date validation fails before submitting any setting', 
     model.routePayload({
       policy: 'third_party',
       third_party_urls: '',
-      third_party_pass_api_key: false,
     }),
   );
   assert.throws(() =>
     model.routePayload({
       policy: 'third_party',
       third_party_urls: 'http://example.test',
-      third_party_pass_api_key: false,
     }),
   );
   assert.throws(() =>
@@ -1059,34 +1057,38 @@ test('URL, origin, IP and date validation fails before submitting any setting', 
 });
 test('the API route editor offers auto, and candidates are deduplicated in order', () => {
   assert.ok(model.apiRouteFields[0].options.some((o) => o.value === 'auto'));
-  assert.deepEqual(
-    plain(model.routePayload({ policy: 'auto', third_party_urls: '', third_party_pass_api_key: false })),
-    { policy: 'auto', third_party_urls: '', third_party_pass_api_key: false, force_media_acceleration: false },
-  );
+  assert.deepEqual(plain(model.routePayload({ policy: 'auto', third_party_urls: '' })), {
+    policy: 'auto',
+    third_party_urls: '',
+    force_media_acceleration: false,
+  });
   assert.equal(
     model.routePayload({
       policy: 'third_party',
       third_party_urls: 'https://two.test\nhttps://one.test https://two.test',
-      third_party_pass_api_key: true,
     }).third_party_urls,
     'https://two.test\nhttps://one.test',
   );
 });
-test('base route permission applies only to legacy third-party clients and confirmed canonical origins', () => {
+test('the base route accepts only canonical origins and public route settings', () => {
   const values = {
     policy: 'third_party',
     third_party_urls: 'https://EXAMPLE.test:443/ https://example.test',
-    third_party_pass_api_key: true,
   };
   assert.equal(model.routePayload(values).third_party_urls, 'https://example.test');
-  for (const policy of ['auto', 'direct', 'picpony_api']) {
+  for (const policy of ['auto', 'direct', 'picpony_api', 'third_party']) {
     const body = model.routePayload({ ...values, policy, api_key: 'not-a-field' });
-    assert.equal(body.third_party_pass_api_key, false);
-    assert.equal('api_key' in body, false);
+    assert.deepEqual(plain(body), {
+      policy,
+      third_party_urls: 'https://example.test',
+      force_media_acceleration: false,
+    });
   }
   for (const third_party_urls of [
     'https://host.test?',
     'https://host.test#',
+    'https://host.test/api/v1',
+    'https://host.test?key=private',
     'https://user@host.test',
     Array.from({ length: 11 }, (_, i) => `https://node${i}.test`).join('\n'),
   ])
@@ -1271,7 +1273,6 @@ test('site route save sends one local control snapshot and no unedited usage', a
   const f = fixture(() => ({
     global_api_route_policy: 'direct',
     global_api_third_party_urls: [],
-    global_api_third_party_pass_api_key: false,
     global_api_third_party_history: [],
     global_force_media_acceleration: true,
     media_control: media,
@@ -1293,7 +1294,7 @@ test('the media override is an independent boolean on every API line', () => {
   assert.equal(media.kind, 'boolean');
   assert.equal(media.label, '强制使用媒体加速线路');
   for (const policy of ['auto', 'direct', 'picpony_api', 'third_party']) {
-    const api = { policy, third_party_urls: 'https://one.test', third_party_pass_api_key: false };
+    const api = { policy, third_party_urls: 'https://one.test' };
     for (const force_media_acceleration of [true, false]) {
       const values = { ...api, force_media_acceleration };
       assert.deepEqual(plain(model.routePayload(values)), values);
@@ -1433,7 +1434,6 @@ const mutations = [
       {
         policy: 'third_party',
         third_party_urls: 'https://one.test\nhttps://two.test',
-        third_party_pass_api_key: true,
         force_media_acceleration: false,
       },
     ],
@@ -1442,16 +1442,15 @@ const mutations = [
     {
       policy: 'third_party',
       third_party_urls: ['https://one.test', 'https://two.test'],
-      third_party_pass_api_key: true,
       force_media_acceleration: false,
     },
   ],
   [
     'saveApiRoute',
-    [{ policy: 'auto', third_party_urls: '', third_party_pass_api_key: false, force_media_acceleration: true }],
+    [{ policy: 'auto', third_party_urls: '', force_media_acceleration: true }],
     'PUT',
     '/admin/api-route-policy',
-    { policy: 'auto', third_party_urls: [], third_party_pass_api_key: false, force_media_acceleration: true },
+    { policy: 'auto', third_party_urls: [], force_media_acceleration: true },
   ],
   [
     'saveRelayConfig',
@@ -1658,7 +1657,6 @@ test('the route panel reads the stored API line, with candidates, history and re
     global_api_route_policy: 'third_party',
     global_api_third_party_url: 'https://one.test',
     global_api_third_party_urls: ['https://one.test', 'https://two.test'],
-    global_api_third_party_pass_api_key: true,
     global_force_media_acceleration: true,
     relay_origin_previous_policy: 'auto',
     global_api_third_party_history: [
@@ -1679,7 +1677,6 @@ test('the route panel reads the stored API line, with candidates, history and re
   assert.deepEqual(plain(routes.api), {
     policy: 'third_party',
     third_party_urls: 'https://one.test\nhttps://two.test',
-    third_party_pass_api_key: true,
     force_media_acceleration: true,
   });
   assert.equal(routes.revision, 12);
@@ -1690,18 +1687,17 @@ test('the route panel reads the stored API line, with candidates, history and re
     { time: '', url: '', reason: '' },
   ]);
 });
-test('legacy route reads default to personal media preferences and saves return the stored override', async () => {
-  const legacy = {
+test('route reads default to personal media preferences and saves return the stored override', async () => {
+  const current = {
     global_api_route_policy: 'direct',
     global_api_third_party_url: '',
     global_api_third_party_urls: [],
-    global_api_third_party_pass_api_key: false,
     relay_origin_previous_policy: null,
     global_api_third_party_history: [],
     revision: 2,
   };
-  const saved = { ...legacy, global_force_media_acceleration: true, revision: 3 };
-  const f = fixture(({ method }) => (method === 'GET' ? legacy : saved));
+  const saved = { ...current, global_force_media_acceleration: true, revision: 3 };
+  const f = fixture(({ method }) => (method === 'GET' ? current : saved));
   const { api } = await f.api.readSiteRoutes('fixture-token');
   assert.equal(api.force_media_acceleration, false);
   const result = await f.api.saveApiRoute('fixture-token', { ...api, force_media_acceleration: true });
@@ -1729,6 +1725,8 @@ test('the semantic panel reads the stored mode and cloud model; the key only as 
     'GET /admin/semantic-search',
   ]);
   assert.deepEqual(plain(config.mode), { semantic_search_mode: 'qwen' });
+  await f.api.saveSemanticMode('fixture-token', { ...config.mode, semantic_search_mode: 'legacy' });
+  assert.deepEqual(plain(f.calls.at(-1).options.json), { semantic_search_mode: 'legacy' });
   assert.deepEqual(plain(config.cloud), {
     semantic_cloud_enabled: true,
     semantic_cloud_base_url: 'https://models.example.test/v1',
@@ -1911,6 +1909,11 @@ test('site-stat collection completes all totals and abandons stale account befor
     comments: 42,
   });
   assert.equal(f.fetches.length, 3);
+  for (const { options } of f.fetches) {
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.referrerPolicy, 'no-referrer');
+    assert.equal(options.redirect, 'error');
+  }
   assert.equal(new URL(f.fetches[0].url).searchParams.get('filter_id'), '56027');
   const stale = fixture(undefined, {
     fetchPayload: () => {
@@ -2032,7 +2035,6 @@ test('G2-009: a write nobody heard the answer to is outcome-unknown, held withou
       f.api.saveApiRoute('fixture-token', {
         policy: 'direct',
         third_party_urls: '',
-        third_party_pass_api_key: false,
       }),
       unknown,
     );
@@ -2046,7 +2048,6 @@ test('G2-009: a write nobody heard the answer to is outcome-unknown, held withou
     refused.api.saveApiRoute('fixture-token', {
       policy: 'direct',
       third_party_urls: '',
-      third_party_pass_api_key: false,
     }),
     (error) => {
       assert.doesNotMatch(error.message, /未能确认/);

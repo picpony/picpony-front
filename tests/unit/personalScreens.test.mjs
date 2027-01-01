@@ -25,7 +25,6 @@ const drafts = await import('@/lib/forumDraft.ts');
 const { mirrorBlockGroups } = await import('@/lib/blockGroupMirror.ts');
 const { LS_KEYS } = await import('@/lib/constants.ts');
 const { FlutedGlassTrail } = await import('@/lib/flutedGlassTrail.ts');
-const { POST } = await import('@/app/api/upload/submit/route.ts');
 
 beforeEach(() => {
   env.reset();
@@ -239,51 +238,12 @@ test('P4-O6: the block-group mirror writes both lists or neither', () => {
   }
 });
 
-test('the upload submit hop rebuilds the fixed-target JSON contract', async () => {
-  let sent;
-  env.setFetch(async (url, init) => {
-    sent = { url: String(url), init };
-    return Response.json({ image: { id: 123 } });
-  });
-  const mediaUrl = `https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`;
-  const req = new Request('https://app.invalid/api/upload/submit', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      key: 'fixtureKey123',
-      url: mediaUrl,
-      tag_input: 'safe, pony, cute',
-      xp_user: 'fixture',
-    }),
-  });
-  const res = await POST(req);
-  assert.equal(res.status, 200);
-  const target = new URL(new URL(sent.url).searchParams.get('url'));
-  assert.equal(target.origin, 'https://derpibooru.org');
-  assert.equal(target.pathname, '/api/v1/json/images');
-  assert.equal(target.searchParams.get('key'), 'fixtureKey123');
-  assert.deepEqual(JSON.parse(sent.init.body), {
-    image: { tag_input: 'safe, pony, cute' },
-    url: mediaUrl,
-  });
-  assert.equal(sent.init.redirect, 'manual');
-});
-
-test('invalid upload input sends nothing, and lost success is unconfirmed', async () => {
+test('a publication missing its image ID stays unconfirmed without resending', async () => {
   let count = 0;
   env.setFetch(async () => {
     count++;
     return Response.json({});
   });
-  const res = await POST(
-    new Request('https://app.invalid/api/upload/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
-    }),
-  );
-  assert.equal(res.status, 400);
-  assert.equal(count, 0);
   const result = await upload.submitDerpiImage({
     credential: { token: 'owner', revision: 1 },
     url: 'https://example.test/x.png',
@@ -471,37 +431,6 @@ test('浏览历史 is walked in the order the screen shows it: day group by day 
   );
   assert.deepEqual(readingOrder(page), [1, 4, 2, 5, 3]);
   assert.deepEqual(readingOrder([]), []);
-});
-
-test('upload submit bounds streamed UTF-8 bytes before contacting upstream', async () => {
-  let requests = 0;
-  env.setFetch(async () => {
-    requests++;
-    throw new Error('must not reach upstream');
-  });
-  let cancelled = false;
-  /* Past the 512KB cap (review P4-F2 raised it from 128KB to hold every valid form). */
-  const bytes = new TextEncoder().encode('马'.repeat(200_000));
-  const body = new ReadableStream({
-    start(controller) {
-      controller.enqueue(bytes);
-    },
-    cancel() {
-      cancelled = true;
-    },
-  });
-  const response = await POST(
-    new Request('https://app.invalid/api/upload/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-      duplex: 'half',
-    }),
-  );
-  assert.equal(response.status, 413);
-  assert.equal((await response.json()).error.code, 'BODY_TOO_LARGE');
-  assert.equal(requests, 0);
-  assert.equal(cancelled, true);
 });
 
 test('filter imports reject negated or compound expressions instead of reversing their meaning', () => {

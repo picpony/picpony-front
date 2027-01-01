@@ -10,7 +10,6 @@ import {
   type Pony,
   type Speech,
   type Purchase,
-  type LegacyPurchase,
   type BadgeDictionary,
   type MascotBody,
 } from '@/lib/adminCatalogTools/model';
@@ -84,41 +83,24 @@ export function deleteBadgeLink(token: string, id: number) {
 
 /** Rows per purchase page; the backend answers at most `limit` rows and the cursor of the next page. */
 export const PURCHASE_PAGE = 50;
-export interface PurchasePage<R> {
-  rows: R[];
+export interface PurchasePage {
+  rows: Purchase[];
   next: number | null;
 }
 /** One page of the records matching `keyword` (newest first): `before` is the previous page's `next`. */
-async function records<R>(
+export async function getShopPurchases(
   token: string,
-  path: string,
   keyword: string,
-  before: number | undefined,
+  before?: number,
   signal?: AbortSignal,
-): Promise<PurchasePage<R>> {
-  const data = await api<{ records: R[]; next_cursor: number | null }>('GET', path, {
+): Promise<PurchasePage> {
+  const data = await api<{ records: Purchase[]; next_cursor: number | null }>('GET', '/admin/shop/purchases', {
     token,
     signal,
     ...READ,
-    query: { keyword: keyword.trim() || undefined, before, limit: PURCHASE_PAGE },
+    query: { keyword: text(keyword, 100).trim() || undefined, before, limit: PURCHASE_PAGE },
   });
   return { rows: data.records, next: data.next_cursor };
-}
-export function getShopPurchases(
-  token: string,
-  keyword: string,
-  before?: number,
-  signal?: AbortSignal,
-): Promise<PurchasePage<Purchase>> {
-  return records<Purchase>(token, '/admin/shop/purchases', text(keyword, 100), before, signal);
-}
-export function getLegacyShopPurchases(
-  token: string,
-  keyword: string,
-  before?: number,
-  signal?: AbortSignal,
-): Promise<PurchasePage<LegacyPurchase>> {
-  return records<LegacyPurchase>(token, '/admin/shop/legacy-purchases', text(keyword, 100), before, signal);
 }
 /** Refunds the coins and restores the stock; answers `{ purchase_id, refunded, balance }`. */
 export function refundShopPurchase(token: string, id: number) {

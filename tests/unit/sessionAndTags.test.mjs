@@ -1,7 +1,7 @@
 /** Session storage guards, Derpibooru credential resolution, and tag translation negative cache. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createStorage, flush } from '../helpers/env.mjs';
+import { createStorage, flush, plain } from '../helpers/env.mjs';
 import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 function loadSession(storage, dispatchEvent) {
@@ -15,7 +15,7 @@ function loadSession(storage, dispatchEvent) {
       },
       react: {},
       './constants': {
-        LS_KEYS: { userInfo: 'user_info', derpiApiKey: 'derpi_api_key' },
+        LS_KEYS: { userInfo: 'user_info' },
         MEDIA: {},
       },
     },
@@ -27,7 +27,7 @@ function loadSession(storage, dispatchEvent) {
   });
 }
 
-test('session updates enforce token ownership, remove old Derpi secrets, and reject malformed storage', () => {
+test('the device session allows only known fields and preserves token ownership', () => {
   const { storage, values } = createStorage();
   let announcements = 0;
   const session = loadSession(storage, () => {
@@ -39,43 +39,54 @@ test('session updates enforce token ownership, remove old Derpi secrets, and rej
   assert.equal(session.clearUserInfo('A'), false);
   assert.equal(session.readUserInfo().token, 'B');
   assert.equal(announcements, 0);
-  values.set('derpi_api_key', 'legacy-secret');
-  values.set('user_info', JSON.stringify({ token: 'B', username: 'account B', derpiApiKey: 'legacy-secret' }));
-  assert.equal(session.readUserInfo().derpiApiKey, undefined);
-  session.removeLegacyDerpiKey();
-  assert.equal(storage.getItem('derpi_api_key'), null);
-  assert.deepEqual(JSON.parse(storage.getItem('user_info')), { token: 'B', username: 'account B' });
-  assert.equal(session.updateUserInfo('B', { username: 'new name' }), true);
-  assert.equal(session.updateUserInfo('B', { username: 'new name' }), true);
+  const sessionData = {
+    token: 'B',
+    username: 'account B',
+    id: '42',
+    api_key: 'secret',
+    arbitrary: 'secret',
+    upstream_identity: { id: 9, name: 'not verified' },
+  };
+  values.set('user_info', JSON.stringify(sessionData));
+  assert.deepEqual(plain(session.readUserInfo()), { token: 'B', username: 'account B', upstream_identity: null });
+  assert.equal(session.updateUserInfo('B', { username: 'new name', untrusted: 'secret' }), true);
+  assert.doesNotMatch(storage.getItem('user_info'), /secret/);
+  assert.equal(session.updateUserInfo('B', { username: 'new name', untrusted: 'secret' }), true);
   assert.equal(announcements, 1, 'unchanged values do not publish again');
 
-  // The key never becomes part of the signed-in session again.
+  session.updateUserInfo('B', { email_pending: 'name@example.test', email_pending_verification: 'challenge' });
   const merged = session.mergeSessionUser(
     { ...session.readUserInfo(), csrfToken: 'csrf-b' },
     {
       id: 7,
       username: 'updated profile',
       experience: 350,
-      upstream_identity: { id: 42, name: 'saved-owner' },
+      token: 'secret',
+      csrfToken: 'secret',
+      password: 'secret',
+      email_pending: 'secret',
+      upstream_identity: { id: 42, name: 'saved-owner', api_key: 'secret' },
       upstream_credential_status: 'verified',
+      settings: { showFaves: true, publicFaveFolderIds: [5], arbitrary: 'secret' },
+      equipped_badges: [{ id: 4, name: 'A', color: '#fff', extra: 'secret' }],
     },
   );
   assert.equal(merged.token, 'B');
   assert.equal(merged.csrfToken, 'csrf-b');
-  assert.equal(merged.derpiApiKey, undefined);
+  assert.equal(merged.email_pending, 'name@example.test');
+  assert.equal(merged.email_pending_verification, 'challenge');
   assert.equal(merged.level, 4);
-  assert.deepEqual(merged.upstream_identity, { id: 42, name: 'saved-owner' });
+  assert.deepEqual(plain(merged.upstream_identity), { id: 42, name: 'saved-owner' });
   assert.equal(merged.upstream_credential_status, 'verified');
+  assert.deepEqual(plain(merged.settings), { showFaves: true, publicFaveFolderIds: [5] });
+  assert.deepEqual(plain(merged.equipped_badges), [{ id: 4, name: 'A', color: '#fff' }]);
+  assert.doesNotMatch(JSON.stringify(merged), /secret/);
   session.updateUserInfo('B', merged);
-  assert.equal(storage.getItem('derpi_api_key'), null);
-  session.writeUserInfo({ ...merged, derpiApiKey: 'stale-tab' });
-  assert.equal(storage.getItem('user_info').includes('stale-tab'), false);
-  assert.equal(storage.getItem('derpi_api_key'), null);
-
-  values.set('derpi_api_key', 'new-key');
+  session.writeUserInfo({ ...merged, apiKey: 'secret', custom: { value: 'secret' } });
+  assert.deepEqual(JSON.parse(storage.getItem('user_info')), plain(merged));
   session.clearUserInfo('B');
   assert.equal(session.readToken(), null);
-  assert.equal(storage.getItem('derpi_api_key'), null);
+  assert.throws(() => session.writeUserInfo({ token: ' ' }), /登录信息无效/);
 
   for (const invalid of ['null', '[]', '42', '{"token":123}', '{"token":""}', 'invalid']) {
     values.set('user_info', invalid);
@@ -95,7 +106,6 @@ test('a late account read cannot restore a superseded binding or resurrect a cle
     upstream_credential_revision: 2,
   };
   const incoming = { ...stored, upstream_credential_revision: 3, experience: 0 };
-  assert.equal(session.mergeSessionUser(stored, incoming).derpiApiKey, undefined);
   for (const change of [
     { upstream_binding_revision: 3, upstream_identity: { id: 13, name: 'B' } },
     { upstream_credential_status: 'unbound', upstream_identity: null },
@@ -104,9 +114,8 @@ test('a late account read cannot restore a superseded binding or resurrect a cle
     session.writeUserInfo(stored);
     const fresh = session.mergeSessionUser(stored, { ...incoming, ...change });
     session.updateUserInfo('owner', fresh);
-    assert.equal(session.readUserInfo().derpiApiKey, undefined);
     const late = session.mergeSessionUser(session.readUserInfo(), stored);
-    assert.equal(late.derpiApiKey, undefined);
+    assert.equal(late.upstream_credential_status, change.upstream_credential_status ?? 'verified');
     assert.equal(late.upstream_credential_revision, 3);
     assert.equal(late.upstream_identity?.id, change.upstream_identity?.id);
   }
@@ -122,7 +131,7 @@ test('verified accounts work without a local key; unknown and unverified states 
   const user = { token: 'A', upstream_credential_revision: 2 };
   for (const status of ['invalid', 'unbound', 'no_activity', undefined]) {
     assert.equal(apiKeyVerified(status), false);
-    assert.equal(derpiCredential({ ...user, upstream_credential_status: status, derpiApiKey: 'old' }), null);
+    assert.equal(derpiCredential({ ...user, upstream_credential_status: status }), null);
   }
   for (const status of ['key_verified', 'verified']) {
     assert.equal(apiKeyVerified(status), true);

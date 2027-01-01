@@ -2,6 +2,7 @@ import { beforeGallery, relayFailure } from '@/lib/galleryGate.server';
 import type { NextRequest } from 'next/server';
 import { PICPONY_RELAY_UPSTREAM, SITE_ORIGIN } from '@/lib/constants';
 import { forwardableResponseHeaders } from '@/lib/proxyHeaders';
+import { publicGalleryUrl } from '@/lib/routePlan';
 import { clientAddress, createRateLimiter, rateLimited } from '@/lib/rateLimit.server';
 import { isNullBodyStatus, SANDBOX_HEADERS, sandboxJsonError } from '@/lib/routeResponse.server';
 
@@ -22,8 +23,7 @@ import { isNullBodyStatus, SANDBOX_HEADERS, sandboxJsonError } from '@/lib/route
  * wants none, and the data behind it is Derpibooru's public API — but the target is not
  * negotiable.
  *
- * `GET` and `HEAD` only: the relay is a read path (writes never travel a line at all —
- * `applyApiLineToWrite` in `lib/route.ts`).
+ * `GET` and `HEAD` only. Private operations use the signed-in API, never this relay.
  */
 
 /** The two names Derpibooru answers on, and nothing else. */
@@ -64,24 +64,18 @@ async function relay(request: NextRequest): Promise<Response> {
   const raw = request.nextUrl.searchParams.get('url');
   if (!raw) return badRequest('缺少 url 参数');
 
-  let target: URL;
-  try {
-    target = new URL(raw);
-  } catch {
-    return badRequest('url 参数不是合法地址');
-  }
+  const target = publicGalleryUrl(raw);
   /* Host, protocol, port, credentials **and path** all have to be right. The host check
      alone is not enough: nothing else restricts the path and upstream headers — including
      `content-type` — are copied through, so a bare `?url=https://derpibooru.org/` would
      serve third-party HTML *from this origin*, on an unauthenticated GET, in the origin
      that holds the session token. Credentials are rejected rather than stripped,
-     matching `validThirdPartyOrigin` in `lib/route.ts`. */
+     matching `validThirdPartyOrigin` in `lib/routePlan.ts`. */
   if (
+    !target ||
     target.protocol !== 'https:' ||
     !ALLOWED_HOSTS.has(target.hostname) ||
     target.port !== '' ||
-    target.username !== '' ||
-    target.password !== '' ||
     !target.pathname.startsWith(ALLOWED_PATH)
   ) {
     return badRequest('url 参数不在允许的范围内');

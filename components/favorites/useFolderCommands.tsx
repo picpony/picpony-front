@@ -22,7 +22,7 @@ import { settingsHref } from '@/app/settings/tabs';
 
 export type FolderCommand = 'default' | 'public' | 'share' | 'copy' | 'delete';
 
-/** Whether a folder shows on your profile: `null` is the original front end's "every folder". */
+/** A `null` public folder list includes every folder. */
 export function isFolderPublic(folderId: number, publicIds: readonly number[] | null): boolean {
   return publicIds === null || publicIds.includes(folderId);
 }

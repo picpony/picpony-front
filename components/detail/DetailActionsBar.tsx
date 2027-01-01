@@ -89,7 +89,7 @@ const LazyShareToContactBridge = dynamic(
 );
 
 // ---------------------------------------------------------------------------
-// Sharing — the original front end's contract, through B3's `lib/api/share.ts`
+// Image sharing via `lib/api/share.ts` (B3)
 // ---------------------------------------------------------------------------
 
 /** Short links made this page life, per picture: a second copy does not store a second row. */
@@ -190,10 +190,10 @@ type FavePress =
   | { ok: false; message: string };
 
 /**
- * One press on 收藏, in the original front end's order (`handleFaveClick`): a picture not yet
- * favourited that the auto-privacy rule claims goes to the privacy space instead; then, with
- * 一键收藏 off, the press opens the folder picker; otherwise it toggles — into the default
- * folder, or out of favourites altogether (`fave: false`, which cannot add; 撤销 puts it back).
+ * `收藏` handles the privacy space first: remove a picture held only there, or add a new
+ * favourite there if the auto-privacy rule applies. Otherwise, open the folder picker when
+ * `一键收藏` is off. With it on, add to the default folder or remove from all favourites
+ * (`fave: false` cannot add a picture; `撤销` restores it).
  *
  * It starts from the shared complete index (`faveIds`), even when the press beats the screen's
  * first read: a cold key must not be written as a one-item list. Every cache that knows the

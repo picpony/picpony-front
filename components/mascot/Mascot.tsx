@@ -38,7 +38,7 @@ const HOLD_HINT_MS = 350;
     have pressed yet still squashes the figure and springs back (`trackPress` plays a quick tap's
     press at once for the same reason). */
 const MIN_PRESS_MS = 120;
-/** The original's spacing between tips, so hovering back and forth is not a stream of chatter. */
+/** Space tips apart so hovering back and forth does not trigger constant chatter. */
 const TIP_GAP_MS = 3000;
 /** A pointer crossing a gap in the outline is still on the character: the lift waits this long
     before it settles (`Mascot.module.css` spells the same number), and an enter this soon after a
@@ -75,20 +75,9 @@ type Bubble = { kind: 'tip' | 'hold'; text: string };
 const dwellFor = (text: string) => Math.min(12_000, Math.max(4_500, 3_000 + text.length * 90));
 
 /**
- * The site mascot — the original's 绘云彩彩, rebuilt as one figure that belongs to this app.
- *
- * **What is kept from the original**, which is the identity decision 30 asks for: the character
- * standing at the bottom-right in its own silhouette shadow; lifting under a hovering pointer and
- * squashing under a press; hopping when it speaks a tip (on a tap, or a hover on a desktop); a long
- * press — or Space held — for a second and a half opening 彩彩 AI; collapsing into a small, quiet
- * peek in the corner and greeting you with 我回来啦！ when brought back; and a drag that starts on it
- * scrolling the page instead of being swallowed.
- *
- * **What is this app's**: the motion system (springs per object, the three tiers, the speed scale,
- * 入场动画 for its first appearance), the speech bubble as the popover material with a tail rather
- * than a site toast, a hit region that is the character's own outline instead of its artwork's
- * box, a countdown that shows the hold is working, rising above the route's bottom navigation, one
- * live region for screen readers, and leaving and returning with an animation instead of a cut.
+ * 绘云彩彩 rests above the bottom navigation. A tap or desktop hover requests a tip;
+ * holding the character or Space for a second and a half opens 彩彩 AI. A drag scrolls
+ * the page instead. Collapse leaves a small peek in the corner.
  *
  * **The character's outline comes directly with `GET /api/v1/mascots`** (precomputed in Rust when
  * uploaded). It is the hit region — a `clip-path`, which clips hit-testing with the paint, so the

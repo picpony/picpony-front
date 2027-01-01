@@ -3,7 +3,7 @@
  * compares `is_pinned === 1` or parses a badge list out of a JSON string itself.
  */
 
-/** 帖子讨论 / 画师委托 / 标签组分享 — the original front end's three kinds of post. */
+/** 帖子讨论 / 画师委托 / 标签组分享 */
 export type ForumCategory = 'discussion' | 'commission' | 'taggroups';
 
 /** A badge a user wears beside their name (`UserBadge` renders it). */

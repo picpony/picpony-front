@@ -5,9 +5,8 @@ import { ApiError } from './errors';
 import { api, readObject, seg } from './http';
 
 /**
- * 屏蔽组 — the account's named tag lists, each either hiding its pictures outright or covering
- * them (遮挡), switched on and off one group at a time — and the one way to make a group from
- * somewhere else: a Derpibooru filter (从 Derpibooru 导入, the original front end's import).
+ * 屏蔽组 — each account group can hide pictures or cover them (遮挡) by tag. Users can toggle
+ * groups individually or create one from a Derpibooru filter (`从 Derpibooru 导入`).
  * Rust: `src/pg/tag_groups.rs` (`block_*`).
  *
  * The reads are strict: a refusal is an `ApiError`, never an empty list (an empty one once
@@ -26,10 +25,10 @@ export interface BlockGroup {
   revision: number;
 }
 
-/** The original front end's limits: 50 groups, 50 tags in each list (the backend allows 1,000 in all). */
+/** The UI allows 50 groups and 50 tags per list; the backend allows 1,000 tags in total. */
 export const MAX_BLOCK_GROUPS = 50;
 export const MAX_TAGS_PER_LIST = 50;
-/** `屏蔽组名称`'s `maxlength` in the original form. */
+/** Maximum length of the `屏蔽组名称` field. */
 export const MAX_GROUP_NAME = 30;
 
 /** A tag list — lower-cased, unique — from what a Derpibooru filter holds (an array or a comma string). */

@@ -61,7 +61,7 @@ interface TagComboFieldProps {
  * closes the list and leaves the dialog open. An IME's composition never triggers a lookup.
  *
  * **The suggestions are the site's dictionary** (`tagSuggestions`, the search screen's source):
- * Chinese names find their English tags, which is how the original front end's editors worked.
+ * Chinese names match their English tags.
  * Typed Chinese with no row chosen is not a tag, so Enter then asks for a pick instead of adding
  * a name nothing is tagged with. Search shortcuts opt into Chinese free text.
  */

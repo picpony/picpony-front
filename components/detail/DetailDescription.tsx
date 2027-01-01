@@ -27,7 +27,7 @@ const fadeMask = (open: boolean) => `linear-gradient(to bottom, black ${open ? 1
  * press, so text could not be selected, a link inside could not be followed, and the entire
  * description became the button's name. Expanding is its own control now, offered only when
  * the collapsed card actually hides something (measured, not guessed from a character count),
- * and 翻译 shows the translation under it (the original front end's A/文 翻译).
+ * and 翻译 shows the translation under it.
  */
 export default function DetailDescription({ description }: { description?: string | null }) {
   const text = description?.trim() ?? '';
@@ -130,7 +130,7 @@ export default function DetailDescription({ description }: { description?: strin
               className="text-body-m text-on-surface wrap-anywhere overflow-hidden transition-[max-height,mask-image,-webkit-mask-image] spring-layout"
               style={bodyStyle}
             >
-              <RichTextRenderer content={derpiMarkdown(text)} />
+              <RichTextRenderer content={derpiMarkdown(text)} format="markdown" />
             </div>
             {(overflowing || open) && (
               <Button

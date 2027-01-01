@@ -18,9 +18,8 @@ import { SettingsPair } from './SettingsGroup';
 import { RowButton, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 
 /**
- * 收藏 — the favourites defaults, where the original front end offered them: on its settings page,
- * beside its privacy options (`默认收藏至【X】` and `显示隐私收藏夹`). Signed in only: all three follow
- * the account (C3, `account` scope) and reset on signing out.
+ * The three `收藏` settings are available only when signed in. They follow the account
+ * (C3, `account` scope) and reset on sign-out.
  *
  * - **一键收藏** (`defaultFaveToMain`): a press on 收藏 favourites into the default folder at once;
  *   off, each press asks which folders (收藏到…).
@@ -28,9 +27,9 @@ import { RowButton, SettingsRow, SettingsSection, SwitchRow } from './SettingsRo
  *   chosen, here or from a folder's own ⋮ (设为默认收藏夹).
  * - **显示隐私空间** (`showPrivacyFaves`): offers the 隐私空间 tab in 我的收藏.
  *
- * The privacy space's own switches — auto-privacy and how long it stays unlocked — live in the
- * space's settings, where the original front end had them too; whether folders show on the
- * profile is each folder's own (在个人主页公开), under 账户's 公开我的收藏.
+ * The privacy space has its own settings for auto-privacy and how long it stays unlocked.
+ * A folder's visibility on the profile depends on both `公开我的收藏` under `账户` and the
+ * folder's `在个人主页公开` setting.
  */
 export default function FavoritesSection() {
   const { token } = useSession();

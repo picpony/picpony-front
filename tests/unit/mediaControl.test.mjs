@@ -20,7 +20,6 @@ const identity = {
 const policy = {
   policy: 'auto',
   third_party_urls: [],
-  third_party_pass_api_key: false,
   force_media_acceleration: true,
 };
 

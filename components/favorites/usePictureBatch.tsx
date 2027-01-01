@@ -112,9 +112,9 @@ function countSentence(
  * - **移出收藏夹** (a folder) and **移出隐私空间** (the space) — one request a picture. Several
  *   confirm with the count first and show their progress, with 停止; a single one does not ask,
  *   and its toast offers 撤销 instead.
- * - **移入隐私空间** — the original front end's move (its record into the space, then out of
- *   favourites), confirmed with the count; refused, with a way there, while the space has no
- *   password.
+ * - **移入隐私空间** — confirm the count, then add each picture to the privacy space before
+ *   removing it from favourites. If no password is set, block the move and offer a way to
+ *   set one.
  * - **下载** — one picture as its original file; several as ZIP archives of at most a page each
  *   (`lib/favoritesDownload.ts`).
  * - **分享** — one picture, to a contact (`useShareToContact`).

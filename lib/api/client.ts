@@ -5,7 +5,8 @@ import { defaultSearchSort, searchSort } from '@/lib/searchState';
 import { currentBlockFilters, currentPublicBlacklist } from '@/lib/blockFilters';
 import { ApiError, toApiError } from './errors';
 import { deadlineSignal, waitForShared } from './http';
-import { applyApiLineToWrite, buildApiLineUrl, ensureRoutePolicy, resolveApiLine } from '@/lib/route';
+import { buildApiLineUrl, ensureRoutePolicy, resolveApiLine } from '@/lib/route';
+import { isAnonymousGalleryRead } from '@/lib/routePlan';
 
 /**
  * What the user asked to *see*. The API line preferences are not here — `lib/route.ts`
@@ -146,35 +147,30 @@ export async function prepareDerpiRead(signal?: AbortSignal) {
   return (url: string, contentFilter?: string) => fetchOnLine(url, { cache: 'no-store', signal }, contentFilter);
 }
 
+type GalleryReadOptions = Pick<RequestInit, 'cache' | 'signal'> & { method?: 'GET' | 'HEAD' };
+
 /** Wait for the site policy before selecting a destination. See docs/request-lines.md#failure-and-recovery. */
-export async function proxyFetch(url: string, options: RequestInit = {}, contentFilter?: string): Promise<Response> {
+export async function proxyFetch(
+  url: string,
+  options: GalleryReadOptions = {},
+  contentFilter?: string,
+): Promise<Response> {
   await waitForShared(ensureRoutePolicy, options.signal);
   return fetchOnLine(url, options, contentFilter);
 }
 
-async function fetchOnLine(url: string, options: RequestInit, contentFilter?: string): Promise<Response> {
+async function fetchOnLine(url: string, options: GalleryReadOptions, contentFilter?: string): Promise<Response> {
   const callerSignal = options.signal;
   callerSignal?.throwIfAborted();
 
-  const method = (options.method ?? 'GET').toUpperCase();
-  const read = method === 'GET' || method === 'HEAD';
+  if (!isAnonymousGalleryRead(options)) throw new ApiError('invalid', { retryable: false });
+  const read = { method: options.method, cache: options.cache, signal: callerSignal };
   const line = resolveApiLine();
-  await waitForShared(() => guardGallery(read && line === 'picpony_api'), callerSignal);
+  await waitForShared(() => guardGallery(line === 'picpony_api'), callerSignal);
   callerSignal?.throwIfAborted();
-  if (!read) {
-    // Writes bypass the read relay and are never replayed, even on a transport error.
-    try {
-      const response = await fetch(applyApiLineToWrite(url), options);
-      restricted(response);
-      return response;
-    } catch (error) {
-      if (callerSignal?.aborted) throw error;
-      throw toApiError(error);
-    }
-  }
 
   url = withDerpiContentFilter(url, contentFilter ?? getBrowsingSettings().contentFilter);
-  const request = scheduled(url, options);
+  const request = scheduled(url, read);
   if (request) return request;
   const target = buildApiLineUrl(url, line);
   const end = Date.now() + DERPI_TOTAL_BUDGET_MS;
@@ -185,7 +181,13 @@ async function fetchOnLine(url: string, options: RequestInit, contentFilter?: st
     try {
       if (attempt > 1) await waitForShared(guardGallery, deadline.signal);
       if (line === 'picpony_api') guardRelay();
-      const res = await fetch(target, { ...options, signal: deadline.signal });
+      const res = await fetch(target, {
+        ...read,
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'error',
+        signal: deadline.signal,
+      });
       /* The deadline stays armed for the body: a stalled body read is as stuck as a stalled
          connection, and the adapter's decoder turns our abort into a `timeout`. */
       if (res.ok) return res;

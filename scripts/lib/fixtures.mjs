@@ -248,7 +248,6 @@ const PICPONY = {
     policy: {
       api_policy: 'auto',
       third_party_url: null,
-      third_party_pass_api_key: false,
     },
     revision: 1,
   }),
@@ -276,7 +275,6 @@ const PICPONY = {
       policy: {
         api_policy: 'auto',
         third_party_url: null,
-        third_party_pass_api_key: false,
       },
       revision: 1,
     },

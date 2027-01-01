@@ -40,11 +40,9 @@ const PER_PAGE = SUBSCRIPTION_PER_PAGE;
  * (`MasonryGrid`, its pages a `createPagedSequence` source so 上一张 / 下一张 cross them), inside the
  * viewer's content settings like every other list.
  *
- * **Opening it marks its new pictures seen** (`mark_tag_subscription_seen`, as the original front
- * end did on opening one), and the count it had is kept for this visit, so the line above the
- * pictures still says how many arrived while the drawer and the list already read 0. Newest first
- * is what makes the new ones lead: the backend counts a tag's pictures, not which ones are new,
- * so the line says how many, and the order shows them.
+ * Opening marks new pictures seen (`mark_tag_subscription_seen`). Keep the initial count above
+ * the gallery for this visit even after the drawer and list show zero. The server reports a
+ * count rather than individual unread IDs, so the newest pictures appear first.
  *
  * It answers for any tag, subscribed or not — a notification's link can outlive its subscription
  * — and 订阅 / 已订阅 sits in the header either way.

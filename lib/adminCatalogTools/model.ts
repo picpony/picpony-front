@@ -68,16 +68,6 @@ export interface Purchase {
   created_at: string;
   refunded_at: string | null;
 }
-/** A row of `GET /admin/shop/legacy-purchases`: an imported coin-ledger debit (`amount` < 0). */
-export interface LegacyPurchase {
-  id: number;
-  user_id: number;
-  username: string;
-  reason: string;
-  amount: number;
-  balance_after: number;
-  created_at: string;
-}
 /** `tips` is the mascot's own lines as one text (`mascots.tips`), a line per tip, at most 500 characters. */
 export interface Mascot {
   id: number;
@@ -152,8 +142,8 @@ export interface Pony {
   enabled: boolean;
 }
 export function ponyPath(value: string): string {
-  const path = required(value, '角色路径', 1000);
-  if (path.includes('..') || /[\u0000-\u001f\\?#]/.test(path) || /^[a-z]+:/i.test(path))
+  const path = required(value, '角色路径', 64);
+  if (path.includes('..') || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(path))
     throw new ApiError('invalid', { message: '角色路径无效', retryable: false });
   return path;
 }
