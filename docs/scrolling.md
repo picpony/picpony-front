@@ -127,6 +127,8 @@ A fine pointer must move over a card and stay for 180 ms without scrolling befor
 
 Card and banner previews bypass both accelerators even when a small rendition aliases a full file. Detail playback has a separate budget: an accelerator failure tries the same file directly before a codec fallback.
 
+On open, the captured card frame can hand off immediately. For the [detail loading indicator](design/primitives.md#loading-and-failure), use the first frame of the poster rather than requesting the hover video again. Only a posterless video preview needs its own paused source.
+
 ## Flight sharpness
 
 The flight paints the card's decoded bitmap into a canvas. The underlying detail image is not the flight's resolution.
@@ -149,7 +151,7 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 | `bun run net:tabnav` | Tab → detail → Back |
 | `bun run perf:pageturn` | No blank in-view card or late hiding of painted cards |
 | `bun run perf:sharpness:assert` | Controlled-CDN flyer upgrade before landing |
-| `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline and Save-Data |
+| `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline, Save-Data, detail first frames, blocked autoplay, retry and rendition switches |
 | `node tests/browser/run.mjs --script=tests/browser/galleryThumbnails.py` | Home thumbnail request limits, 404 fallback, manual retry and reconnect |
 | `node tests/browser/run.mjs --script=tests/browser/partialImage.py` | A split JPEG visibly paints before the second half arrives, once per rendition |
 

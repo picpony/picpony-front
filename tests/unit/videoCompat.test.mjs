@@ -317,6 +317,9 @@ function renderDetailVideo(props) {
     get video() {
       return tree.props.children.find((node) => node?.props?.['data-image-detail-layer'] === 'final');
     },
+    get preview() {
+      return tree.props.children.find((node) => node?.props?.['data-image-detail-layer'] === 'preview');
+    },
     fail(code) {
       const { ref, onError } = this.video.props;
       const currentTarget = { error: { code }, pause() {} };
@@ -330,12 +333,25 @@ function renderDetailVideo(props) {
   };
 }
 
-test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attaches posterSrc', () => {
+test('DetailVideo reuses the poster instead of reloading the hover video; posterless previews start at zero', () => {
+  const props = { finalSrc: RAW_WEBM, previewSrc: `${RAW_THUMB_WEBM}#t=0.1`, previewKind: 'video' };
+  const poster = renderDetailVideo({ ...props, posterSrc: RAW_THUMB_GIF });
+  assert.equal(poster.preview.type, 'Image');
+  assert.equal(poster.preview.props.src, RAW_THUMB_GIF);
+  assert.equal(poster.video.props.poster, undefined, 'the native player must not animate the GIF');
+  const { preview } = renderDetailVideo(props);
+  assert.equal(preview.type, 'video');
+  assert.equal(preview.props.src, RAW_THUMB_WEBM);
+  assert.ok(!preview.props.autoPlay && !preview.props.loop);
+});
+
+test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and keeps the poster preview', () => {
   const player = renderDetailVideo({ finalSrc: RAW_WEBM, fallbackSrc: RAW_MP4, posterSrc: RAW_THUMB_GIF });
   assert.equal(player.video.props.src, RAW_WEBM);
-  assert.equal(player.video.props.poster, RAW_THUMB_GIF);
+  assert.equal(player.preview.props.src, RAW_THUMB_GIF);
   player.fail(4);
   assert.equal(player.video.props.src, RAW_MP4);
+  assert.equal(player.preview.props.src, RAW_THUMB_GIF);
   player.fail(4);
   const retryBox = player.tree.props.children
     .filter(Boolean)
@@ -492,8 +508,8 @@ test('component video & IME compatibility contracts are wired at all target call
   assert.match(picDetail, /!isImeEvent\(event\)/, 'P0-3 IME Escape guard');
   assert.match(
     picDetail,
-    /heroVideoPreviewSrc \?\? \(facts\.isVideo \? \(facts\.videoPosterSrc \?\? undefined\) : undefined\)/,
-    'PicDetail falls back to facts.videoPosterSrc when Hero snapshot has no previewSrc',
+    /posterSrc=\{facts\.videoPosterSrc \?\? undefined\}/,
+    'PicDetail supplies the poster even when the Hero snapshot is a video',
   );
   for (const path of ['components/detail/DetailLightbox.tsx', 'components/assistant/FolderSlideshow.tsx']) {
     assert.match(readRepoFile(path), /lightboxSlide[(]/, `${path} uses the shared media builder`);
