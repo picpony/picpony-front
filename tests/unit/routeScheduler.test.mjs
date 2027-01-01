@@ -21,6 +21,24 @@ const {
 } = await import('@/lib/routePlan');
 const { describe, checkPlan, configureKeys, keyTargets, hasKeyRoutes, editNode } = await import('@/lib/routeDashboard');
 
+test('trusted aliases bind exact origins and never survive a port change or explicit revocation', () => {
+  const p = initialPlan();
+  const origins = ['relay'];
+  const url = 'https://custom.example.org:8443';
+  p.nodes = configureKeys(p, true, origins);
+  p.nodes.push({ ...newNode('alias', 'custom', '别名', 1, url), trusted_origin: url, key_pass: true });
+  assert.equal(checkPlan(p, origins), '');
+  assert.equal(keyTargets(p, p.nodes[1], origins).length, 2);
+  assert.match(checkPlan(editNode(p, 'alias', { trusted_origin: url + '0' }), origins), /重新确认/);
+  for (const patch of [{ url: 'https://custom.example.org' }, { trusted_origin: '' }]) {
+    const revoked = editNode(p, 'alias', patch);
+    assert.equal(revoked.nodes[2].key_pass, false);
+    assert.equal(revoked.nodes[2].trusted_origin, '');
+    assert.equal(keyTargets(revoked, p.nodes[1], [...origins, url]).length, 1);
+    assert.match(checkPlan(revoked, origins), /接收线路/);
+  }
+});
+
 test('editing a receiver origin revokes forwarding even if the replacement is trusted', () => {
   const p = initialPlan();
   const old = 'https://a.example.org',

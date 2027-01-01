@@ -20,6 +20,7 @@ export type Count = {
 };
 export type Dashboard = Schedule & {
   key_origins?: string[];
+  can_trust_aliases?: boolean;
   counts: Count[];
   history: { plan: Plan; revision: number; actor: number; created: string }[];
   clients: number;
@@ -88,7 +89,8 @@ export function editNode(plan: Plan, id: string, patch: Partial<RouteNode>): Pla
   const nodes = plan.nodes.map((n) => {
     if (n.id !== id) return n;
     const next = { ...n, ...patch };
-    if (next.url !== n.url && n.key_pass) next.key_pass = false;
+    if (next.url !== n.url && n.trusted_origin !== undefined) next.trusted_origin = '';
+    if ((next.url !== n.url || next.trusted_origin === '') && n.key_pass) next.key_pass = false;
     if (next.key_pass) delete next.key_target;
     return next;
   });
@@ -96,7 +98,7 @@ export function editNode(plan: Plan, id: string, patch: Partial<RouteNode>): Pla
 }
 
 /** Match the scheduler’s public DNS roots, not the base line’s more permissive URL list. */
-function publicOrigin(value: string) {
+export function publicOrigin(value: string) {
   try {
     const { protocol, origin, hostname } = new URL(value);
     return (
@@ -114,6 +116,10 @@ function publicOrigin(value: string) {
 }
 
 export const keyOrigin = (n: RouteNode) => (n.kind === 'custom' ? n.url : n.kind);
+export function trustedNode(n: RouteNode, origins: string[]) {
+  if (n.trusted_origin === undefined) return origins.includes(keyOrigin(n));
+  return n.kind === 'custom' && !!n.url && n.trusted_origin === n.url && origins.includes('relay');
+}
 export const keyLabel = (n: RouteNode) =>
   n.kind === 'custom' ? n.url : n.kind === 'relay' ? 'PicPony 自营中转' : 'Derpibooru 直连中转';
 export const hasKeyRoutes = (p: Plan) => p.nodes.some((n) => n.key_pass !== undefined || n.key_target !== undefined);
@@ -133,9 +139,7 @@ export function configureKeys(p: Plan, enabled: boolean, origins: string[]): Rou
 }
 
 export function keyTargets(p: Plan, source: RouteNode, origins?: string[]) {
-  return p.nodes.filter(
-    (n) => n.id !== source.id && n.enabled && n.key_pass && (!origins || origins.includes(keyOrigin(n))),
-  );
+  return p.nodes.filter((n) => n.id !== source.id && n.enabled && n.key_pass && (!origins || trustedNode(n, origins)));
 }
 
 export function checkPlan(p: Plan, origins?: string[]) {
@@ -201,6 +205,12 @@ export function checkPlan(p: Plan, origins?: string[]) {
     if (n.kind !== 'custom' && (n.url !== '' || (n.kind !== 'direct' && n.kind !== 'relay')))
       return '内置线路不能指定地址';
     if (n.kind === 'custom' && !publicOrigin(n.url)) return '请填写不带账号、路径或参数的 HTTPS 公共域名';
+    if (
+      n.trusted_origin !== undefined &&
+      (n.kind !== 'custom' || (n.trusted_origin !== '' && n.trusted_origin !== n.url))
+    )
+      return n.name + '：地址已更改，请重新确认信任';
+    if (n.trusted_origin && origins && !trustedNode(n, origins)) return n.name + '：默认自营中转不可用';
     const key = n.url || n.kind;
     if (seen.has(key)) return '线路地址不能重复';
     seen.add(key);
@@ -210,7 +220,8 @@ export function checkPlan(p: Plan, origins?: string[]) {
     for (const n of p.nodes) {
       if (typeof n.key_pass !== 'boolean' || (n.key_pass && n.key_target !== undefined))
         return n.name + '：请检查 API Key 透传设置';
-      if (n.key_pass && origins && !origins.includes(keyOrigin(n))) return n.name + '：尚未配置可信中转';
+      if (n.key_pass && (n.trusted_origin === '' || (origins && !trustedNode(n, origins))))
+        return n.name + '：请先绑定可信中转或关闭透传';
       if (
         !n.key_pass &&
         (n.enabled || n.key_target !== undefined) &&

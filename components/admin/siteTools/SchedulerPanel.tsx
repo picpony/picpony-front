@@ -21,7 +21,8 @@ import {
   checkPlan,
   configureKeys,
   hasKeyRoutes,
-  keyOrigin,
+  publicOrigin,
+  trustedNode,
   keyLabel,
   keyTargets,
   describe,
@@ -247,7 +248,7 @@ function invalidateDashboards(token: string) {
 }
 
 type Draft = { revision: number; plan: Plan };
-type Snapshot = Schedule & Partial<Pick<Dashboard, 'history' | 'events' | 'key_origins'>>;
+type Snapshot = Schedule & Partial<Pick<Dashboard, 'history' | 'events' | 'key_origins' | 'can_trust_aliases'>>;
 
 async function writePlan(token: string, { revision, plan }: Draft) {
   try {
@@ -319,14 +320,23 @@ function Editor({
   function save() {
     if (locked || stale || !ready || invalid || (!draft && data.plan)) return;
     const snapshot = draft ?? { revision: data.revision, plan: p };
-    const receivers = p.nodes.filter((n) => n.key_pass && n.enabled).map(keyLabel);
+    const receivers = p.nodes
+      .filter((n) => n.key_pass && n.enabled)
+      .map((n) => keyLabel(n) + (n.trusted_origin ? ' → PicPony 自营中转' : ''));
+    const aliases = p.nodes.filter(
+      (n) =>
+        n.trusted_origin && !data.plan?.nodes.some((old) => old.id === n.id && old.trusted_origin === n.trusted_origin),
+    );
+    const trustNotice = aliases.length
+      ? '\n\n新增信任地址（仅作自营中转别名）：\n' + aliases.map((n) => n.url).join('\n')
+      : '';
     const account =
       customKeys && !p.shadow && p.mode !== 'legacy'
         ? '个人读取将通过以下线路的自营中转访问 derpibooru.org，请确认接收线路：\n' + receivers.join('\n')
         : '个人读取仍通过默认自营中转访问 derpibooru.org。';
     confirmThen(
       '确认保存调度策略',
-      `确定更新全站读取策略（v${snapshot.revision}）吗？\n\n${account}\n\n公开图库不携带 API Key。`,
+      `确定更新全站读取策略（v${snapshot.revision}）吗？${trustNotice}\n\n${account}\n\n公开图库不携带 API Key。`,
       () =>
         mutation.run(
           () => writePlan(token, snapshot),
@@ -448,7 +458,8 @@ function Editor({
               const name = n.name.trim() || '未命名线路';
               const kind = n.kind === 'custom' ? n.url || '待填写地址' : n.kind === 'direct' ? '原站直连' : '自营中转';
               const patch = (v: Partial<RouteNode>) => change(editNode(p, n.id, v));
-              const trusted = origins.includes(keyOrigin(n));
+              const trusted = trustedNode(n, origins);
+              const aliasControl = n.kind === 'custom' && data.can_trust_aliases;
               const targets = keyTargets(p, n, origins);
               const target = targets.find((t) => t.id === n.key_target);
               return (
@@ -496,7 +507,7 @@ function Editor({
                           </span>
                         </span>
                         <span className="mt-1 block truncate text-body-s text-on-surface-variant">
-                          {kind} ·{' '}
+                          {kind} · {aliasControl && trusted && '已信任 · '}
                           {n.enabled
                             ? (p.mode === 'weighted' ? '权重 ' + n.weight + ' · ' : '') + n.timeout / 1000 + ' 秒'
                             : '已停用'}
@@ -595,6 +606,41 @@ function Editor({
                           />
                         ))}
                       </div>
+                      {aliasControl && (
+                        <div className="min-w-0 space-y-2 rounded-md bg-surface-container p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-title-s">可信地址</span>
+                              <span
+                                className={
+                                  trusted
+                                    ? 'rounded-sm bg-secondary-container px-2 py-1 text-label-m text-on-secondary-container'
+                                    : 'text-label-m text-on-surface-variant'
+                                }
+                              >
+                                {trusted ? '已信任' : '未信任'}
+                              </span>
+                            </div>
+                            <Button
+                              variant="text"
+                              size="xs"
+                              disabled={!trusted && !publicOrigin(n.url)}
+                              onClick={() => patch({ trusted_origin: trusted ? '' : n.url })}
+                            >
+                              {trusted ? '撤销信任' : '信任此地址'}
+                            </Button>
+                          </div>
+                          <AdminNote>
+                            {!publicOrigin(n.url)
+                              ? '请填写 HTTPS 根地址，可包含端口。'
+                              : trusted
+                                ? n.trusted_origin
+                                  ? '个人读取使用 PicPony 自营中转。此地址只用于公开请求，不接收个人 Key。'
+                                  : '此地址已绑定专用自营中转。撤销信任将同时关闭透传。'
+                                : '信任后可将此地址作为自营中转别名。修改地址会撤销信任，跳转目标不会继承信任。'}
+                          </AdminNote>
+                        </div>
+                      )}
                       {customKeys && (
                         <div className="min-w-0 space-y-3 rounded-md bg-surface-container p-3">
                           <ToggleSwitch
@@ -622,7 +668,9 @@ function Editor({
                           )}
                           <AdminNote>
                             {!trusted
-                              ? '服务器尚未为此线路配置可信中转。个人 Key 不会发往公开地址。'
+                              ? aliasControl
+                                ? '请先信任此地址，或选择其他接收线路。'
+                                : '服务器尚未为此线路配置可信中转。个人 Key 不会发往公开地址。'
                               : n.key_pass
                                 ? '由本站后端通过此线路的可信中转读取个人数据。'
                                 : target

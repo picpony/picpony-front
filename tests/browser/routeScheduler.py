@@ -8,7 +8,8 @@ from runtime import launch_browser, output_dir, parse_runner_args
 def exercise(browser, base, fixtures, width):
     proxy = FixtureProxy(base, fixtures)
     state = dict(revision=0, plan=None, events=[], history=[], counts=[], clients=0, challenges=0, protected=[])
-    state['key_origins'] = ['relay', 'https://test.example.org']
+    state['key_origins'] = ['relay']
+    state['can_trust_aliases'] = True
     state['relay_health'] = dict(active=7, concurrency=30, waiting=0, blocked_for=0)
     state['counts'] = [dict(node='relay', operation='search', outcome=result, prev='', final=True,
                             hits=hits, elapsed=250, total_ms=hits*180)
@@ -160,8 +161,14 @@ def exercise(browser, base, fixtures, width):
         custom = button('备用线路 · 线路详情')
         expect(custom).to_have_attribute('aria-expanded', 'true')
         url = page.get_by_placeholder('https://gallery.example.org')
+        url.fill('https://test.example.org/other')
+        expect(button('信任此地址')).to_be_disabled()
+        url.fill('')
         url.press_sequentially('https://test.example.org')
         expect(button('保存调度策略')).to_be_disabled()
+        expect(key_toggle).to_be_disabled()
+        button('信任此地址').click()
+        expect(button('撤销信任')).to_be_visible()
         expect(key_toggle).to_be_enabled()
         expect(key_toggle).not_to_be_checked()
         key_toggle.click()
@@ -171,7 +178,17 @@ def exercise(browser, base, fixtures, width):
         expect(key_toggle).to_be_disabled()
         url.fill('https://test.example.org')
         expect(key_toggle).not_to_be_checked()
+        expect(key_toggle).to_be_disabled()
+        button('信任此地址').click()
         key_toggle.click()
+        button('撤销信任').click()
+        expect(key_toggle).not_to_be_checked()
+        expect(key_toggle).to_be_disabled()
+        button('信任此地址').click()
+        key_toggle.click()
+        button('撤销信任').scroll_into_view_if_needed()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.screenshot(path=out/f'trust-{width}.png')
         relay.click()
         key_toggle.click()
         receiver.click()
@@ -198,6 +215,7 @@ def exercise(browser, base, fixtures, width):
         confirm = dialog.get_by_role('button', name='确认', exact=True)
         button('保存调度策略').click()
         expect(dialog).to_contain_text('https://test.example.org')
+        expect(dialog).to_contain_text('新增信任地址')
         expect(dialog).to_contain_text('derpibooru.org')
         assert not writes
         confirm.click()
@@ -206,6 +224,7 @@ def exercise(browser, base, fixtures, width):
         assert state['plan']['nodes'][1]['disable_cooldown'] is True
         assert not state['plan']['nodes'][0].get('disable_cooldown')
         nodes = writes[0]['plan']['nodes']
+        assert nodes[2]['trusted_origin']=='https://test.example.org'
         assert nodes[2]['key_pass'] and all(n['key_target'] == nodes[2]['id'] for n in nodes[:2])
         assert state['plan']['nodes'][0]['rules']['relay_busy']==7
         assert 'relay_busy' not in state['plan']['nodes'][1]['rules']

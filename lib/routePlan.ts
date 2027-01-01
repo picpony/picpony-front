@@ -26,6 +26,7 @@ export type RouteNode = {
   weight: number;
   ops: Operation[];
   key_pass?: boolean;
+  trusted_origin?: string;
   key_target?: string;
   timeout: number;
   rules: Rules;
