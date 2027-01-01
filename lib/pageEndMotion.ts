@@ -17,6 +17,7 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
   let width = 0;
   let view = 0;
   let top = 0;
+  let heldAt: number | null = null;
   let travel = 0;
   let motion: Animation | null = null;
   let masks: Animation[] = [];
@@ -70,20 +71,28 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
   const pin = () => {
     end.style.translate = top > view ? `0 ${view - top}px` : '';
   };
-  const place = () => {
+  const place = (tabEdge = heldAt === null ? 0 : top) => {
     // Read layout pixels on both paths. At fractional phone scales the DOMRect and
     // ResizeObserver box differ by a subpixel, cancelling a fresh spring as a resize.
     const nextHeight = plane.offsetHeight;
     const nextWidth = plane.offsetWidth;
     const resized = width !== nextWidth || view !== scroller.clientHeight;
     const previous = top;
-    const next = nextHeight - scroller.scrollTop;
-    if (!resized && next === top && nextHeight === height) return;
+    const offset = scroller.scrollTop;
+    const next = nextHeight - offset;
+    const hold = !resized && tabEdge > 0 && tabEdge > next;
+    if (!resized && !hold && heldAt === null && next === top && nextHeight === height) return;
     width = nextWidth;
     height = nextHeight;
     view = scroller.clientHeight;
-    top = next;
-    if (
+    // A cold tab owns its natural scroll range. Until its rows arrive, keep
+    // a shorter placeholder from pulling the visible edge up and back down.
+    heldAt = hold ? offset : null;
+    top = hold ? tabEdge : next;
+    if (hold) {
+      stop();
+      end.style.translate = `0 ${top - next}px`;
+    } else if (
       resized ||
       motionTier(category) !== 'standard' ||
       heroOwnsScreen() ||
@@ -111,16 +120,25 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
     if (layer?.childElementCount) crop();
   };
 
+  const releaseTabEdge = () => {
+    if (heldAt !== null) place(0);
+  };
   const onScroll = () => {
+    // A layout change can adjust scrollTop before ResizeObserver runs. Never pair
+    // that new offset with the old height: place() needs the last painted edge.
+    if (plane.offsetHeight !== height || scroller.scrollTop === heldAt) return;
+    if (heldAt !== null) return releaseTabEdge();
     const previous = top;
     top = height - scroller.scrollTop;
     if (motion && previous >= view && top >= view) pin();
     else if (motion && (previous >= view || top >= view)) stop();
     if (layer?.childElementCount) crop();
   };
-  const size = new ResizeObserver(place);
+  const size = new ResizeObserver(() => place());
   size.observe(plane, { box: 'border-box' });
+  size.observe(scroller);
   scroller.addEventListener('scroll', onScroll, { passive: true });
+  end.addEventListener('focusin', releaseTabEdge);
 
   return {
     get height() {
@@ -132,15 +150,16 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
       const limit = scroller.clientHeight;
       return limit === view ? paintedEdge(top) : Math.min(limit, top);
     },
-    commit(cause?: 'page' | 'tabs') {
+    commit(cause?: 'page' | 'tabs', pendingTabEdge = 0) {
       if (cause) category = cause;
       // Turn the pose at the commit, before the next hit test or route snapshot. The
       // observer alone runs later than frame callbacks and handles subsequent reflow.
-      if (!height || heroOwnsScreen() || scroller.hasAttribute('data-sidebar-resizing')) return;
-      place();
+      if (!height || heroOwnsScreen() || scroller.hasAttribute('data-sidebar-resizing')) return releaseTabEdge();
+      place(pendingTabEdge);
     },
     disconnect() {
       scroller.removeEventListener('scroll', onScroll);
+      end.removeEventListener('focusin', releaseTabEdge);
       size.disconnect();
       route.disconnect();
       stop();

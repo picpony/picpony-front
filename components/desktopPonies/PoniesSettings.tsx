@@ -300,7 +300,7 @@ function PonySelection({
               onRemove={(name) => toggle(name, true)}
             />
           </SettingsRow>
-          <div className={cn(ROW_STACK_CLASS, styles.chooser)} data-pagination-anchor="">
+          <div className={cn(ROW_STACK_CLASS, styles.chooser)}>
             <div className="flex items-center gap-3">
               <SearchInput
                 ref={search}
@@ -334,34 +334,12 @@ function PonySelection({
                     <span className="tabular-nums">{`${(currentPage - 1) * PONY_PAGE_SIZE + 1}–${Math.min(currentPage * PONY_PAGE_SIZE, matches.length)} / ${matches.length}`}</span>
                   )}
                 </p>
-                <div className={styles.grid} role="group" aria-label="桌面小马角色">
-                  {pageChoices.map((pony) => {
-                    const selected = chosen.includes(pony.name);
-                    const display = ponyNameParts(pony.name);
-                    return (
-                      <Card
-                        key={pony.name}
-                        interactive
-                        variant="filled"
-                        padding="sm"
-                        className={styles.choice}
-                        aria-pressed={selected}
-                        aria-label={pony.name}
-                        onClick={() => toggle(pony.name, selected)}
-                      >
-                        <span className={styles.mark} aria-hidden="true">
-                          <CheckGlyph className="size-4" />
-                        </span>
-                        <PonyPreview key={pony.path} pony={pony} />
-                        <span className={cn(styles.name, selected ? 'text-label-l-emphasized' : 'text-label-l')}>
-                          {display.name}
-                        </span>
-                        <span className={cn(styles.variant, 'text-body-s', !selected && 'text-on-surface-variant')}>
-                          {display.variant || ' '}
-                        </span>
-                      </Card>
-                    );
-                  })}
+                <div className={pages > 1 ? styles.page : undefined}>
+                  <div className={styles.grid} role="group" aria-label="桌面小马角色">
+                    {pageChoices.map((pony) => (
+                      <ChoiceCard key={pony.name} pony={pony} selected={chosen.includes(pony.name)} onToggle={toggle} />
+                    ))}
+                  </div>
                 </div>
               </>
             ) : (
@@ -389,6 +367,7 @@ function PonySelection({
                 currentPage={currentPage}
                 totalPages={pages}
                 onPageChange={setPage}
+                scrollToTop={false}
                 siblings={1}
                 className="mt-0"
               />
@@ -397,6 +376,48 @@ function PonySelection({
         </>
       )}
     </SettingsSection>
+  );
+}
+
+function ChoiceCard({
+  pony,
+  selected,
+  onToggle,
+}: {
+  pony: PonyChoice;
+  selected: boolean;
+  onToggle: (name: string, selected: boolean) => void;
+}) {
+  const { name, variant } = ponyNameParts(pony.name);
+  const { anchorRef, anchorProps, tooltip } = useTooltip(pony.name);
+  return (
+    <>
+      <Card
+        ref={anchorRef}
+        {...anchorProps}
+        interactive
+        variant="filled"
+        padding="sm"
+        className={styles.choice}
+        aria-pressed={selected}
+        aria-label={pony.name}
+        onClick={() => onToggle(pony.name, selected)}
+      >
+        <span className={styles.mark} aria-hidden="true">
+          <CheckGlyph className="size-4" />
+        </span>
+        <PonyPreview key={pony.path} pony={pony} />
+        <span
+          className={cn('line-clamp-2 w-full wrap-anywhere', selected ? 'text-label-l-emphasized' : 'text-label-l')}
+        >
+          {name}
+        </span>
+        <span className={cn('min-h-5 w-full truncate text-body-s', !selected && 'text-on-surface-variant')}>
+          {variant || ' '}
+        </span>
+      </Card>
+      {tooltip}
+    </>
   );
 }
 

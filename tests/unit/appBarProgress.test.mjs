@@ -26,7 +26,8 @@ test('the footer observer distinguishes the foreground page from a hidden route 
   const page = {
     contains: (node) => !!node,
     querySelectorAll(selector) {
-      assert.equal(selector, '[data-page-loading], [data-route-fallback]');
+      assert.ok(selector.includes('[data-page-loading]') && selector.includes('[data-route-fallback]'));
+      assert.ok(selector.includes('[data-tab-pane-entering]') && selector.includes(':empty'));
       return markers;
     },
   };

@@ -14,6 +14,7 @@ import {
   type SkyPhaseId,
 } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
+import { cancelScroll } from '@/lib/scrollTo';
 import { applyInstantTabScroll, rememberTabScroll } from '@/lib/tabScroll';
 import type { DrawerSwipeOptions } from '@/lib/motion/drawer';
 
@@ -189,7 +190,10 @@ export function startTabTransition(from: string, to: string, direction: 1 | -1):
   const panel = document.querySelector<HTMLElement>('[data-tab-panel]');
   if (!panel) return;
   const scroller = getAppScroller();
-  if (scroller) rememberTabScroll(panel, from, scroller.scrollTop);
+  if (scroller) {
+    cancelScroll(scroller);
+    rememberTabScroll(panel, from, scroller.scrollTop);
+  }
 }
 
 /** The press on a tab primes its switch, for its release to start (`primeTabTransition` in

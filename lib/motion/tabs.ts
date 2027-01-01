@@ -3,7 +3,7 @@
 import { Component, type RefObject } from 'react';
 import { motionTier } from '@/lib/appearance';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
-import { scrollAppToTop } from '@/lib/scrollTo';
+import { cancelScroll, scrollAppToTop } from '@/lib/scrollTo';
 import { tabIntent } from '@/lib/tabIntent';
 import { isConcealedPane } from '@/lib/tabPaneVisibility';
 import { recallTabScroll, rememberTabScroll, tabMayRestore, tabShouldSmoothScrollTop } from '@/lib/tabScroll';
@@ -486,6 +486,9 @@ function prepareTabRun(
    * *every* way of changing tab: sidebar links, the back button and the `/forum` redirect
    * arrive through the reactive path and never record the tab they are leaving. */
   const commit = () => {
+    // The home pill and drawer live outside the scroller. A page glide must
+    // yield when the switch plays, not on a press that might be cancelled.
+    if (scroller && mayRestore) cancelScroll(scroller);
     if (!smoothTop) rememberTabScroll(panel, from, origin);
     if (scroller && offsetY !== 0) {
       // Scroll anchoring would "correct" a deliberate jump; same guard as runScroll.

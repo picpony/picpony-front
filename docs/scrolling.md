@@ -71,6 +71,7 @@ One explicit page turn creates one native history entry, including jumps and tur
 - The home feed and its picture sequence share the displayed page’s total and the `DERPI_MAX_PAGE` limit, even when the last page is full.
 - A waiting pager blocks repeat activation without disabling the focused button. Retained rows must be inert for both keyboard and pointer for the duration of the paging dim.
 - Retain rows during a page read with scoped `keepPrevious`; see [Data requests](data-requests.md#resource-snapshots).
+- Home gallery turns and jumps start the read immediately. Hold the displayed rows of the same list during the glide. Release them on arrival, cancellation or a page-level tab switch. Measure the anchor after the banner changes. If an empty recommendation removes its slot mid-glide, shift both ends by that displacement. Retry a clamped short-page landing only while the reader remains at its limit.
 
 Programmatic scrolling follows the square root of travel over the shared 360–1100 ms range, using the tab-strip response. Do not add a fixed-duration argument to `runScroll`. The off tier still positions immediately.
 
@@ -89,7 +90,7 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 - Move the scroller only when the panel is effectively the page.
 - Bounded `[data-tab-window-smooth-top]` consoles such as `/admin` do not snap or restore per-tab offsets; top-level section switches glide smoothly to `0` through `scrollAppToTop` (instant under the off tier and `applyInstantTabScroll`), while nested sub-tabs inside a pane keep the current offset.
 - If shared chrome above the panel exceeds `TAB_SHARED_CHROME_PX` (64 dp), keep the offset except for the settled-height clamp.
-- When switching between `全部` and `本站讨论`, preserve the tab row’s screen position, not the numeric offset. Compensate the featured slot before paint. If a cold read removes the slot, correct its displacement only while the reader remains at the original anchor. At scroll zero, close only the remaining visible gap. Do not compensate pagination, history restoration or image reveals.
+- When switching between `全部` and `本站讨论`, preserve the tab row’s screen position, not the numeric offset. Compensate the featured slot before paint. If a cold read removes the slot, correct its displacement only while the reader remains at the original anchor. At scroll zero, close only the remaining visible gap. Do not apply the tab correction during [paging](#paging), history restoration or image reveals.
 - A panel-page tab with no remembered offset uses zero; it must not inherit the previous tab's bottom.
 - Record the outgoing offset before React commits, including reactive switches reached through navigation.
 - The off tier uses the same positioning rules. `applyInstantTabScroll` is only the pre-engine fallback.

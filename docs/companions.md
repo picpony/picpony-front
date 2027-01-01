@@ -71,6 +71,8 @@ Do not resize the iframe on each drawer-animation frame. Ponies move with the co
 
 Speech bubbles follow their sprite after rect reads, remain 8 px within the window, and retain their side while it fits. The `theme` message supplies container, text, corner, explicit font longhands (`fontStyle`, `fontWeight`, `fontSize`, `lineHeight`, `fontFamily` — never `getComputedStyle(...).font` shorthand, which Firefox returns empty on hidden probes) and filter-shadow values because application CSS does not reach the frame.
 
+The chooser pages in place. Reserve a full grid for multi-page results at each column count, including the last page. Keep a short last grid in view without scrolling the settings screen. Single-page results use their natural row count. The shared tooltip reveals the full name on hover, keyboard focus or a touch hold without changing the selection.
+
 Settings debounce a sequence of selection edits and keep the local draft until the resource publishes the saved selection. `PresenceList` owns lineup arrivals, removals and placement in the `list` category; each filled lineup slot is an interactive button that removes that pony directly. Cells stay fixed while a departing pony fades beneath its replacement; restored selections reuse their existing entry.
 
 ## Verification

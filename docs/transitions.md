@@ -112,11 +112,12 @@ Clip the run vertically with `overflow-y: clip`, leaving horizontal movement to 
 
 `pageEndMotion.ts` follows the visible edge immediately. Use the `layout` spring in the owning category (`tabs` or `page`) for standard motion. Start and end at the viewport edge for out-of-view positions. A new destination interrupts from the painted position; loading more content below the fold must not replay the exit. Equal positions, reduced motion and off require no travel. The route snapshot window and its contents counter-translate on the same clock, so old content cannot paint across the edge. The image overlay remains a full-window exit.
 
-Read the plane’s layout size the same way at commit and in the resize observer. At fractional device scales, mixing viewport rectangles and observer sizes can misidentify a subpixel difference as a viewport resize and cancel the footer at its first frame.
+Read the plane’s layout size the same way at commit and in the resize observer. A scroll event can precede the resize that caused it. Never combine the adjusted scroll offset with the old plane height.
 
 `pageLoadingHold.ts` and scroll restoration share the pending markers `data-page-loading` and `data-route-fallback`. Ignore concealed panes and a destination that is only primed. Avoid page-wide `:has()` selectors.
 
 - On a route change, give pending content a minimum height up to the outgoing painted footer edge, capped at the scroller viewport. A short fallback must not crop the held snapshot or inherit a long list’s scroll range. Keep this floor across successive loading states.
+- A cold tab keeps that edge from the empty entering pane through the first read. If the placeholder has room to scroll down, hold the edge in paint until the user scrolls, focuses the footer or the read settles. Otherwise reserve space in flow from the current offset so the footer remains reachable.
 - Only a refresh of the same list can reserve its full measured height.
 - Release the floor when content settles or the route or tab changes, not on wheel or touch. On resize, refit a full viewport floor and release fixed measurements.
 

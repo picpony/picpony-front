@@ -37,6 +37,7 @@ import { createPagedSequence, type SequencePage } from '@/lib/imageSequence';
 import { scrollCardIntoView, waitForCard } from '@/lib/masonry';
 import { runWhenIdle } from '@/lib/utils';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
+import { scrollAppToElement, shiftScroll } from '@/lib/scrollTo';
 import { useMounted } from '@/lib/overlay';
 import { useDeferredLoading } from '@/lib/hooks';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
@@ -274,10 +275,42 @@ function PagedImages<T>({
      (the rows the user just asked not to see), and the grid then took the new list for a page
      turn and mounted it a chunk at a time. */
   const latest = useMemo(() => ({ data: read.data, page: dataPage, key: listKey }), [read.data, dataPage, listKey]);
-  const deferred = useDeferredValue(latest);
+  // Read the requested page immediately. Swapping grids during the glide can clamp
+  // its offset and forces MasonryGrid to synchronously chase a moving viewport.
+  const [held, setHeld] = useState<typeof latest | null>(null);
+  if (held && held.key !== listKey) setHeld(null);
+  const deferred = useDeferredValue(held ?? latest);
   const shown = deferred.key === latest.key ? deferred : latest;
   const data = shown.data;
   const shownPage = shown.page;
+
+  // A short page may run out of scroll range before reaching the anchor.
+  // Retry on the destination commit only if the reader is still at that limit.
+  const shortTurn = useRef<{ page: number; key: string; offset: number } | null>(null);
+  const turn = (next: number) => {
+    onPageChange(next);
+    const scroller = getAppScroller();
+    shortTurn.current =
+      anchor && scroller && anchor.offsetHeight < scroller.clientHeight
+        ? { page: next, key: listKey, offset: scroller.scrollHeight - scroller.clientHeight }
+        : null;
+  };
+  useLayoutEffect(() => {
+    const pending = shortTurn.current;
+    if (!pending) return;
+    if (pending.key !== listKey || pending.page !== page || read.error) {
+      shortTurn.current = null;
+      return;
+    }
+    if (page !== shownPage) return;
+    shortTurn.current = null;
+    if (!anchor || anchor.closest('[inert]') || heroOwnsScreen()) return;
+    const scroller = getAppScroller();
+    if (scroller && Math.abs(scroller.scrollTop - pending.offset) <= 1) {
+      scrollAppToElement(anchor, { scroller, smooth: false });
+    }
+  }, [anchor, listKey, page, read.error, shownPage]);
+
   /* A landed page still rendering in the background. Keyed on the page, not on the object: a
      refresh of the page on screen is a new object with the same rows, and must not flash the dim. */
   const settling = shownPage !== dataPage;
@@ -346,7 +379,7 @@ function PagedImages<T>({
   const isEmpty = images.length === 0 && !read.isPrevious;
   if (isEmpty && page === 1 && (pageCount ?? 1) <= 1 && !hasMore?.(data)) return <>{empty(data)}</>;
 
-  const busy = read.isLoading || settling;
+  const busy = held !== null || read.isLoading || settling;
   return (
     /* Scroll target for <Pagination>: a page turn lands here, at the first row of
        results, rather than back above the featured banner. */
@@ -382,7 +415,11 @@ function PagedImages<T>({
         currentPage={page}
         hasMore={hasMore?.(data)}
         totalPages={pageCount}
-        onPageChange={onPageChange}
+        onPageChange={turn}
+        holdDuringScroll={() => {
+          setHeld(shown);
+          return () => setHeld(null);
+        }}
         /* Warmed when a pointer or the keyboard rests on a page control, so the commonest
            navigation in a gallery stops being the one with no head start. Never
            speculatively — see `Pagination`. */
@@ -749,17 +786,35 @@ function GalleryPane({
   featured: FeaturedSeed | null;
   enabled: boolean;
 }) {
-  const { view, pages, turnPage, desired, syncedUrl, markUrlSynced, setView, setFeedPage, setDiscussedPage } =
-    useGalleryNav();
+  const {
+    view,
+    pages,
+    turnPage: navigatePage,
+    desired,
+    syncedUrl,
+    markUrlSynced,
+    setView,
+    setFeedPage,
+    setDiscussedPage,
+  } = useGalleryNav();
   /* Bumped by a list's retry so the 近日推荐 banner re-requests alongside it — see
      `FeaturedBanner`'s `reloadKey` prop. */
   const [bannerReloadKey, setBannerReloadKey] = useState(0);
   const reloadBanner = useCallback(() => setBannerReloadKey((key) => key + 1), []);
 
-  // Only an explicit view switch owns this anchor. Paging, Back and viewer reveals position themselves.
+  // Keep the grid still when an explicit turn adds or removes the banner. The
+  // pager then measures its glide from that pose. Back and viewer reveals own theirs.
   const showBanner = hasFeatured(view, pages[view]);
   const row = useRef<HTMLDivElement>(null);
-  const beforeSwitch = useRef<number | null>(null);
+  const beforeSwitch = useRef<{ top: number; cause: 'page' | 'tab' } | null>(null);
+  const rememberRow = (showNext: boolean, cause: 'page' | 'tab') => {
+    const tabs = row.current;
+    beforeSwitch.current = showNext !== showBanner && tabs ? { top: tabs.getBoundingClientRect().top, cause } : null;
+  };
+  const turnPage = (next: number) => {
+    rememberRow(hasFeatured(view, next), 'page');
+    navigatePage(next);
+  };
   const [bannerTarget, setBannerTarget] = useState<boolean | null>(null);
   const listMotion = useMotionTier('list');
   const tabMotion = useMotionTier('tabs');
@@ -769,7 +824,7 @@ function GalleryPane({
   const selectView = (next: GalleryView) => {
     if (next === view) return;
     const showNext = hasFeatured(next, pages[next]);
-    beforeSwitch.current = showNext !== showBanner && row.current ? row.current.getBoundingClientRect().top : null;
+    rememberRow(showNext, 'tab');
     setBannerTarget(motionEnabled && showNext !== showBanner ? showNext : null);
     setView(next);
   };
@@ -783,7 +838,7 @@ function GalleryPane({
     if (!scroller) return;
 
     // Offset the actual displacement, including the slot’s margin and any native anchoring.
-    const target = scroller.scrollTop + tabs.getBoundingClientRect().top - before;
+    const target = scroller.scrollTop + tabs.getBoundingClientRect().top - before.top;
     scroller.scrollTop = Math.max(0, target);
 
     if (showBanner) {
@@ -795,9 +850,11 @@ function GalleryPane({
       const observer = new MutationObserver(() => {
         if (placeholder.isConnected) return;
         observer.disconnect();
-        if (heroOwnsScreen() || !tabs.closest('[data-tab-pane-active]') || Math.abs(scroller.scrollTop - offset) > 1)
-          return;
-        scroller.scrollTop += tabs.getBoundingClientRect().top - before;
+        if (heroOwnsScreen() || tabs.closest('[inert]')) return;
+        const moved = tabs.getBoundingClientRect().top - before.top;
+        // Subtract the glide’s own travel: only the removed slot shifts its path.
+        if (before.cause === 'page') shiftScroll(scroller, scroller.scrollTop + moved - target);
+        else if (Math.abs(scroller.scrollTop - offset) <= 1) scroller.scrollTop += moved;
       });
       observer.observe(placeholder.parentElement, { childList: true });
       return () => observer.disconnect();
@@ -805,7 +862,7 @@ function GalleryPane({
 
     // At the top there is no negative scroll range. Ease away just the visible remainder
     // of the outgoing card instead of jumping the row up or leaving a hole above it.
-    if (target >= -1 || !motionEnabled || fadeOnly) return;
+    if (before.cause === 'page' || target >= -1 || !motionEnabled || fadeOnly) return;
     const settle = tabs.parentElement?.animate(
       [{ transform: `translateY(${-target}px)` }, { transform: 'translateY(0)' }],
       springTiming('layout', 'list'),
