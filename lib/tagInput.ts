@@ -18,11 +18,26 @@ export function normalizeTag(text: string): string {
     .toLowerCase();
 }
 
-/** Every tag in a typed or pasted run, in order, without repeats. */
-export function splitTags(text: string): string[] {
+const ARTIST_PREFIX = /^(?:artist\s*[:：]\s*)+/i;
+
+/** An explicit namespace (such as oc:) always wins over a namesake in the glossary. */
+export function isArtistTag(tag: string, category?: string): boolean {
+  return ARTIST_PREFIX.test(tag.trimStart()) || (category === 'artist' && !/[:：]/.test(tag));
+}
+
+/** Accept either a bare credit or a pasted tag, but never create an empty artist. */
+export function artistTag(value: string): string {
+  const name = normalizeTag(value).replace(ARTIST_PREFIX, '');
+  return name ? `artist:${name}` : '';
+}
+
+/** A pick replaces the last fragment, not the last unique name in a pasted run. */
+export function splitTags(text: string, { beforeLast = false } = {}): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const part of text.split(/[,，、\n]/)) {
+  const parts = text.split(/[,，、\n]/);
+  if (beforeLast) parts.pop();
+  for (const part of parts) {
     const tag = normalizeTag(part);
     if (!tag || seen.has(tag)) continue;
     seen.add(tag);

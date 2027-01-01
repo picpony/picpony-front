@@ -656,6 +656,10 @@ export default function Popover({
     const keyboard = subscribeKeyboardViewport(follow);
     const observer = new ResizeObserver(follow);
     observer.observe(anchor);
+    // A sibling can move the field without resizing it. Pixel-positioned lists in particular
+    // cannot rely on the browser to follow an animated change in a compound field.
+    const layout = anchor.closest('[data-list-layout]');
+    if (layout) observer.observe(layout);
     if (variant === 'field' && contentRef.current) observer.observe(contentRef.current);
     return () => {
       stop();

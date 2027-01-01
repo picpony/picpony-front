@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { MdBrokenImage, MdCheck, MdClose, MdCloudUpload, MdKey, MdOpenInNew, MdSettings } from 'react-icons/md';
 import Button from '@/components/Button';
@@ -10,14 +10,15 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import DropZone from '@/components/DropZone';
 import EmptyState from '@/components/EmptyState';
 import IconButton from '@/components/IconButton';
-import { Input, Textarea } from '@/components/Input';
+import { Field, Input, Textarea } from '@/components/Input';
 import PageHeader from '@/components/PageHeader';
 import ProgressBar from '@/components/ProgressBar';
 import Radio from '@/components/Radio';
 import SignInRequired from '@/components/SignInRequired';
 import { MediaLoadingPlaceholder, PageLoadingIndicator } from '@/components/LoadingIndicator';
 import TagComboField, { type TagComboFieldHandle, usePickedTagCategories } from '@/components/groups/TagComboField';
-import TagWell from '@/components/groups/TagWell';
+import TagWell, { TagChipRow } from '@/components/groups/TagWell';
+import { useTagLabels } from '@/components/subscriptions/useTagNames';
 import { settingsHref } from '@/app/settings/tabs';
 import {
   MIN_UPLOAD_TAGS,
@@ -33,7 +34,11 @@ import { getAppScroller } from '@/lib/appScroller';
 import { apiKeyPrompt, derpiCredential } from '@/lib/derpiCredential';
 import { readToken, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
-import { scrollAppToTop } from '@/lib/scrollTo';
+import { readKeyboardViewport } from '@/lib/keyboardInset';
+import { scrollAppToElement, scrollAppToTop } from '@/lib/scrollTo';
+import { tagCategory } from '@/lib/tagCategories';
+import { artistTag, isArtistTag } from '@/lib/tagInput';
+import { peekTagGlossary } from '@/lib/tagTranslations';
 import { UPLOAD_MAX_TAG_INPUT, uploadDescriptionProblem, uploadSourceUrl, uploadTagInput } from '@/lib/uploadLimits';
 import { cn } from '@/lib/utils';
 import SizeSwap from './SizeSwap';
@@ -42,6 +47,7 @@ import {
   attachUploadScreen,
   cancelUpload,
   clearOutcome,
+  readUploadDraft,
   resetUpload,
   startUpload,
   updateDraft,
@@ -174,6 +180,83 @@ function measureMedia(file: File, url: string): Promise<MediaSize | null> {
 
 function UploadSkeleton() {
   return <PageLoadingIndicator size="page" holdFooter delay={160} label="正在加载发布页…" />;
+}
+
+/** One draft, two views. Keep original keys for automatic-tag undo, but resolve bare artist
+ * matches the same way for display, removal, validation and the snapshot being confirmed. */
+function useUploadTags({ tags, autoTags }: UploadDraft, picked: Record<string, string>, enabled: boolean) {
+  const missing = enabled ? tags.filter((tag) => !Object.hasOwn(picked, tag) && !tagCategory(null, tag).hue) : [];
+  const { categoryOf } = useTagLabels(missing);
+  const categories = { ...picked };
+  for (const tag of missing) {
+    const category = categoryOf(tag);
+    if (category) categories[tag] = category;
+  }
+  const canonical = (tag: string) => (isArtistTag(tag, categories[tag]) ? artistTag(tag) : tag);
+  // Both fields can commit before the next render. Include previously cached matches for
+  // those new names without waiting for a request or guessing from a prefixed namesake.
+  const fromInput = (names: string[]) => {
+    const cached = peekTagGlossary(names).categories;
+    return names.map((name) => {
+      const category = categories[name] ?? cached[name] ?? categoryOf(name);
+      return isArtistTag(name, category) ? artistTag(name) : name;
+    });
+  };
+
+  // A model can return the bare name of an artist the user already removed. The match
+  // may only become known after the glossary batch, so compare identities here too.
+  const ignored = new Set<string>();
+  let result = autoTags;
+  if (autoTags?.phase === 'applied') {
+    const manual = new Set([...autoTags.manualTags].map(canonical));
+    const additions = new Set<string>();
+    for (const tag of autoTags.tags) {
+      const key = canonical(tag);
+      if (manual.has(key)) ignored.add(tag);
+      else additions.add(key);
+    }
+    result =
+      additions.size || autoTags.rating
+        ? { ...autoTags, tags: [...additions] }
+        : { phase: 'unchanged', firstFrameOnly: autoTags.firstFrameOnly };
+  }
+  const resolve = (items: readonly string[]) => [...new Set(items.filter((tag) => !ignored.has(tag)).map(canonical))];
+  const artists: string[] = [];
+  const buckets: string[][] = [];
+  const resolved = resolve(tags);
+  for (const tag of resolved) {
+    if (isArtistTag(tag)) {
+      artists.push(tag);
+      continue;
+    }
+    const { order } = tagCategory(categories[tag], tag);
+    (buckets[order] ??= []).push(tag);
+  }
+  return { artists, regular: buckets.flat(), categories, resolved, canonical, fromInput, resolve, result };
+}
+
+/** An automatic credit can push an active tag lookup under the keyboard. Compensate only
+ * for growth at the viewport edge, on the row’s own height clock, before the list detaches. */
+function watchArtistField(surface: HTMLDivElement | null) {
+  if (!surface) return;
+  const form = surface.closest('form');
+  let height = surface.offsetHeight;
+  const observer = new ResizeObserver(([entry]) => {
+    const growth = entry.contentRect.height - height;
+    height = entry.contentRect.height;
+    const input = document.activeElement;
+    if (growth <= 0 || !(input instanceof HTMLInputElement) || !form?.contains(input) || surface.contains(input))
+      return;
+    const scroller = getAppScroller();
+    if (!scroller) return;
+    const view = scroller.getBoundingClientRect();
+    const bottom = Math.min(view.bottom, window.innerHeight - readKeyboardViewport().inset);
+    const box = input.getBoundingClientRect();
+    if (box.bottom <= bottom || box.top - growth >= bottom) return;
+    scrollAppToElement(input, { scroller, offset: bottom - view.top - box.height - 4, smooth: false });
+  });
+  observer.observe(surface);
+  return () => observer.disconnect();
 }
 
 /**
@@ -375,6 +458,7 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
   const [seenOutcome, setSeenOutcome] = useState<UploadOutcome | null>(null);
   const zoneRef = useRef<HTMLDivElement>(null);
   const ratingRef = useRef<HTMLFieldSetElement>(null);
+  const artistField = useRef<TagComboFieldHandle>(null);
   const tagField = useRef<TagComboFieldHandle>(null);
   const picked = usePickedTagCategories();
   const sourceRef = useRef<HTMLInputElement>(null);
@@ -518,14 +602,13 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
   if (noticeOutcome && noticeOutcome !== notice?.outcome)
     setNotice({ outcome: noticeOutcome, seq: (notice?.seq ?? 0) + 1 });
 
-  const chosen = useMemo(
-    () => new Set(formDraft.rating ? [...formDraft.tags, formDraft.rating] : formDraft.tags),
-    [formDraft.tags, formDraft.rating],
-  );
+  const selection = useUploadTags(formDraft, picked.categories, !!credential);
+  const chosen = new Set(selection.resolved);
+  if (formDraft.rating) chosen.add(formDraft.rating);
 
-  const edit = (patch: Partial<Omit<UploadDraft, 'autoTags'>>, fields: (keyof Errors)[]) => {
+  const edit = (patch: Partial<Omit<UploadDraft, 'autoTags'>>, fields: (keyof Errors)[], removedTag?: string) => {
     if (!token) return;
-    updateDraft(token, patch);
+    updateDraft(token, patch, removedTag);
     clearOutcome(token);
     if (fields.some((field) => errors[field])) {
       setErrors((previous) => {
@@ -545,21 +628,32 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
     edit({ file }, ['file']);
   };
 
-  /** Tags typed or picked: a rating goes to the rating choice, the rest to the list. */
-  const addTags = (incoming: string[]) => {
+  /** Both fields write to the same draft. Split the chips by identity, never by input origin. */
+  const addTags = (incoming: string[], artists = false) => {
     let rating: RatingTag | undefined;
-    const list = [...draft.tags];
-    for (const tag of incoming) {
+    const list = new Set(readUploadDraft(token).tags);
+    for (const tag of artists ? incoming.map(artistTag) : selection.fromInput(incoming)) {
       if (isUploadRating(tag)) rating = tag;
-      else if (!list.includes(tag)) list.push(tag);
+      else if (tag) list.add(tag);
     }
-    if (rating) edit({ rating, tags: list }, ['tags', 'rating']);
-    else edit({ tags: list }, ['tags']);
+    if (rating) edit({ rating, tags: [...list] }, ['tags', 'rating']);
+    else edit({ tags: [...list] }, ['tags']);
   };
+
+  const removeTag = (tag: string) =>
+    edit({ tags: draft.tags.filter((item) => selection.canonical(item) !== tag) }, ['tags'], tag);
 
   const submit = async () => {
     if (!token || !credential || credential.token !== token || busy || landing || tagging) return;
-    const found = validate(draft);
+    for (const field of [artistField, tagField]) {
+      if (field.current?.commit() === false) {
+        field.current.focus();
+        return;
+      }
+    }
+    const current = readUploadDraft(token);
+    const submission = { ...current, tags: selection.resolve(current.tags) };
+    const found = validate(submission);
     setErrors(found);
     if (found.file) {
       zoneRef.current?.querySelector('button')?.focus();
@@ -593,7 +687,7 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
     )
       return;
     if (readToken() !== token) return;
-    const tagInput = uploadTagInput(draft.rating, draft.tags);
+    const tagInput = uploadTagInput(submission.rating, submission.tags);
     void startUpload({
       credential,
       tagInput,
@@ -702,7 +796,7 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
           <UploadAutoTags
             token={token}
             file={preview?.file === formDraft.file ? formDraft.file : null}
-            result={formDraft.autoTags}
+            result={selection.result}
             disabled={showBusy}
           />
         </div>
@@ -744,23 +838,52 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
           </fieldset>
 
           <div className="space-y-4">
-            <TagComboField
-              ref={tagField}
-              onPickCategory={picked.remember}
-              label="添加标签"
-              placeholder="搜索或输入标签，回车添加"
-              chosen={chosen}
-              onAdd={addTags}
-              disabled={showBusy}
-              error={errors.tags}
-              helper={`至少 ${MIN_UPLOAD_TAGS} 个标签（含分级）；支持中文名称搜索，多个标签用逗号分隔`}
-            />
+            <div data-list-layout="" className="space-y-4">
+              <Field helper="选填，直接输入名字，多人用逗号分隔">
+                <div ref={watchArtistField} className="rounded-sm bg-surface-container-highest">
+                  <TagComboField
+                    ref={artistField}
+                    scope="artists"
+                    onPickCategory={picked.remember}
+                    allowChinese
+                    label="艺术家"
+                    placeholder="搜索或输入艺术家，回车添加"
+                    chosen={chosen}
+                    onAdd={(names) => addTags(names, true)}
+                    disabled={showBusy}
+                  />
+                  <TagChipRow
+                    animated
+                    label="已添加的艺术家"
+                    tags={selection.artists}
+                    categories={selection.categories}
+                    displayName={(tag) => tag.slice('artist:'.length)}
+                    onRemove={removeTag}
+                    fallbackFocus={() => artistField.current?.focus()}
+                    disabled={showBusy}
+                  />
+                </div>
+              </Field>
+              <TagComboField
+                ref={tagField}
+                scope="upload"
+                onPickCategory={picked.remember}
+                label="添加标签"
+                placeholder="搜索或输入标签，回车添加"
+                chosen={chosen}
+                onAdd={(tags) => addTags(tags)}
+                disabled={showBusy}
+                error={errors.tags}
+                helper={`至少 ${MIN_UPLOAD_TAGS} 个（分级、艺术家也计入），用逗号分隔`}
+              />
+            </div>
             <TagWell
+              animated
               level={2}
               title="已添加的标签"
-              tags={formDraft.tags}
-              categories={picked.categories}
-              onRemove={(tag) => edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags'])}
+              tags={selection.regular}
+              categories={selection.categories}
+              onRemove={removeTag}
               fallbackFocus={() => tagField.current?.focus()}
               empty="暂无标签"
               disabled={showBusy}

@@ -4,6 +4,7 @@ import { useId, type ReactNode } from 'react';
 import Chip from '@/components/Chip';
 import EmptyState from '@/components/EmptyState';
 import FollowHeight from '@/components/FollowHeight';
+import PresenceList from '@/components/PresenceList';
 import SectionHeading from '@/components/SectionHeading';
 import { tagChipColors } from '@/lib/tagCategories';
 import { useChipRemovalFocus } from '@/lib/useChipRemovalFocus';
@@ -25,9 +26,109 @@ interface TagWellProps {
   /** The list's own complaint (nothing in it yet, over its cap) — under the well, as a field's. */
   error?: ReactNode;
   disabled?: boolean;
+  /** Animate insertions, removals and category-driven placement within the well. */
+  animated?: boolean;
   /** The heading's level: 3 inside a dialog (under its title), 2 directly under a page's `<h1>`. */
   level?: 2 | 3;
   className?: string;
+}
+
+type TagChipRowProps = Pick<
+  TagWellProps,
+  'tags' | 'categories' | 'onRemove' | 'fallbackFocus' | 'disabled' | 'animated'
+> & {
+  /** Inside a field, collapse the row when empty instead of showing a standalone well. */
+  empty?: string;
+  label?: string;
+  describedBy?: string;
+  displayName?: (tag: string) => string;
+};
+
+export function TagChipRow({
+  tags,
+  categories,
+  onRemove,
+  fallbackFocus,
+  disabled,
+  animated,
+  empty,
+  label,
+  describedBy,
+  displayName,
+}: TagChipRowProps) {
+  const removalFocus = useChipRemovalFocus(fallbackFocus);
+  const row = (items: readonly string[], ref?: (node: HTMLElement | null) => void) => (
+    <div
+      ref={ref}
+      {...(animated ? {} : removalFocus)}
+      role={tags.length ? 'list' : undefined}
+      aria-label={tags.length ? label : undefined}
+      aria-describedby={describedBy}
+      className={cn(
+        'relative flex flex-wrap content-start items-center gap-2',
+        empty
+          ? 'min-h-14 rounded-md bg-surface-container-highest p-3 forced-boundary'
+          : tags.length > 0 && 'px-3 pb-3 pt-1',
+      )}
+    >
+      {!tags.length && empty && <EmptyState size="inline" className="py-0" title={empty} />}
+      {items.map((tag) => (
+        <span
+          role="listitem"
+          key={tag}
+          data-presence-key={animated ? tag : undefined}
+          className="flex max-w-full"
+          onMouseDown={animated ? (event) => event.preventDefault() : undefined}
+          onClickCapture={
+            animated
+              ? (event) => {
+                  // Pointer dismissal of an already focused cross must not request a keyboard handoff.
+                  const active = document.activeElement;
+                  if (event.detail && active instanceof HTMLElement && event.currentTarget.contains(active))
+                    active.blur();
+                }
+              : undefined
+          }
+        >
+          <Chip
+            variant="input"
+            colors={tagChipColors(tag, categories[tag])}
+            onRemove={() => onRemove(tag)}
+            removeLabel={`移除 ${tag}`}
+            disabled={disabled}
+            title={tag}
+          >
+            {displayName ? displayName(tag) : tag}
+          </Chip>
+        </span>
+      ))}
+    </div>
+  );
+  return (
+    <FollowHeight watch={tags.join('\n')}>
+      {animated ? (
+        <PresenceList
+          local
+          variant="grid"
+          items={tags}
+          getKey={(tag) => tag}
+          fallbackFocus={() => {
+            fallbackFocus();
+            return null;
+          }}
+        >
+          {(entries, ref) =>
+            row(
+              entries.map(({ item }) => item),
+              ref,
+            )
+          }
+        </PresenceList>
+      ) : (
+        row(tags)
+      )}
+    </FollowHeight>
+  );
 }
 
 /**
@@ -54,12 +155,12 @@ export default function TagWell({
   empty,
   error,
   disabled = false,
+  animated = false,
   level = 3,
   className = '',
 }: TagWellProps) {
   const headingId = useId();
   const errorId = useId();
-  const removalFocus = useChipRemovalFocus(fallbackFocus);
   const over = max !== undefined && tags.length > max;
   return (
     <section aria-labelledby={headingId} className={className}>
@@ -77,32 +178,16 @@ export default function TagWell({
       >
         {title}
       </SectionHeading>
-      <FollowHeight watch={tags.length}>
-        <div
-          {...removalFocus}
-          role={tags.length > 0 ? 'list' : undefined}
-          aria-describedby={error ? errorId : undefined}
-          className="flex min-h-14 flex-wrap content-start items-center gap-2 rounded-md bg-surface-container-highest p-3 forced-boundary"
-        >
-          {tags.length === 0 ? (
-            <EmptyState size="inline" className="py-0" title={empty} />
-          ) : (
-            tags.map((tag) => (
-              <span role="listitem" key={tag} className="flex max-w-full">
-                <Chip
-                  variant="input"
-                  colors={tagChipColors(tag, categories[tag])}
-                  onRemove={() => onRemove(tag)}
-                  disabled={disabled}
-                  title={tag}
-                >
-                  {tag}
-                </Chip>
-              </span>
-            ))
-          )}
-        </div>
-      </FollowHeight>
+      <TagChipRow
+        tags={tags}
+        categories={categories}
+        onRemove={onRemove}
+        fallbackFocus={fallbackFocus}
+        disabled={disabled}
+        animated={animated}
+        empty={empty}
+        describedBy={error ? errorId : undefined}
+      />
       {error && (
         <p id={errorId} role="alert" className="mt-1 text-body-s text-error">
           {error}

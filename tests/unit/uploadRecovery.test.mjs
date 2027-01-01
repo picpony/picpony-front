@@ -14,6 +14,8 @@ const env = installBrowserEnv({
 const upload = await import('@/lib/api/upload.ts');
 const credentials = await import('@/lib/derpiCredential.ts');
 const limits = await import('@/lib/uploadLimits.ts');
+const tagInput = await import('@/lib/tagInput.ts');
+const tagCategories = await import('@/lib/tagCategories.ts');
 
 beforeEach(() => {
   env.reset();
@@ -408,6 +410,7 @@ test('staging sends one multipart file with Bearer and preserves cancellation an
 function screenFixture(t) {
   const f = storeFixture();
   const hooks = createReactHarness();
+  const categories = new Map();
   t.after(() => hooks.dispose());
   const confirmations = [];
   const confirm = () => {
@@ -422,18 +425,22 @@ function screenFixture(t) {
       ...hooks.dependencies,
       'next/navigation': { useRouter: () => ({}) },
       '@/components/ConfirmDialog': { useConfirm: () => ({ confirm }) },
-      '@/components/groups/TagComboField': { usePickedTagCategories: () => ({}) },
+      '@/components/groups/TagComboField': { usePickedTagCategories: () => ({ categories: {} }) },
+      '@/components/subscriptions/useTagNames': { useTagLabels: () => ({ categoryOf: (tag) => categories.get(tag) }) },
+      '@/lib/tagCategories': tagCategories,
+      '@/lib/tagTranslations': { peekTagGlossary: () => ({ categories: Object.fromEntries(categories) }) },
       '@/app/settings/tabs': { settingsHref: (tab) => `/settings?tab=${tab}` },
       '@/lib/derpiCredential': credentials,
       '@/lib/api/upload': upload,
       '@/lib/hooks': f.hooks,
+      '@/lib/tagInput': tagInput,
       '@/lib/uploadLimits': limits,
       './uploadStore': f.store,
     },
   });
   const render = () =>
     hooks.render(() => UploadScreen({ ready: true, token: f.hooks.readToken(), user: f.hooks.readUserInfo() }));
-  return { ...f, render, confirmations };
+  return { ...f, render, confirmations, categories };
 }
 
 test('verified accounts can publish; only known binding failures prompt, unknown status or revision waits', (t) => {
@@ -488,6 +495,79 @@ test('confirmation cannot silently switch session or credential revision', async
   await flush();
   assert.equal(f.stages.length, 0);
   assert.equal(f.read().draft.file.name, 'b.png');
+});
+
+test('artist credits are shown once under their field, without taking namesakes out of the tag well', (t) => {
+  const f = screenFixture(t);
+  const read = () => {
+    const tree = f.render();
+    return {
+      artists: findElement(tree, (node) => node.props?.label === '已添加的艺术家').props,
+      regular: findElement(tree, (node) => node.props?.title === '已添加的标签').props,
+      input: findElement(tree, (node) => node.props?.label === '添加标签').props,
+    };
+  };
+  read().input.onAdd(['artist:sky', 'sky', 'oc:sky', 'artist： 星光', 'dawn', 'cloud']);
+  assert.deepEqual(plain(read().artists.tags), ['artist:sky', 'artist:星光']);
+  f.categories.set('sky', 'artist');
+  f.categories.set('dawn', 'artist');
+  const { artists, regular } = read();
+  assert.deepEqual(plain(artists.tags), ['artist:sky', 'artist:星光', 'artist:dawn']);
+  assert.deepEqual(plain(regular.tags), ['oc:sky', 'cloud']);
+  assert.equal(artists.displayName('artist:sky'), 'sky');
+  artists.onRemove('artist:sky');
+  assert.deepEqual(plain(f.read().draft.tags), ['oc:sky', 'artist:星光', 'dawn', 'cloud']);
+  assert.deepEqual(plain(read().artists.tags), ['artist:星光', 'artist:dawn']);
+});
+
+test('a cached artist typed just before submit cannot inflate the minimum or bypass the length limit', (t) => {
+  const f = screenFixture(t);
+  f.draft();
+  f.categories.set('sunprint', 'artist');
+  for (const other of ['artist:sunprint', 'x'.repeat(9982)]) {
+    f.store.updateDraft(f.hooks.readToken(), { tags: [other] });
+    const tree = f.render();
+    const field = findElement(tree, (node) => node.props?.label === '添加标签').props;
+    let focused = false;
+    field.ref.current = {
+      commit: () => field.onAdd(['sunprint']),
+      focus: () => {
+        focused = true;
+      },
+    };
+    findElement(tree, (node) => node.type === 'form').props.onSubmit({ preventDefault() {} });
+    assert.equal(focused, true);
+    assert.equal(f.confirmations.length, 0);
+    assert.ok(!f.read().draft.tags.includes('sunprint'));
+  }
+});
+
+test('replacing a repeated final fragment with a suggestion keeps every preceding tag', () => {
+  assert.deepEqual(tagInput.splitTags('pony, artist:night, pony', { beforeLast: true }), ['pony', 'artist:night']);
+});
+
+test('optional artist names become distinct tags, including when both fields commit at submit', async (t) => {
+  const f = screenFixture(t);
+  f.draft();
+  f.store.updateDraft(f.hooks.readToken(), { tags: [], rating: null });
+  const tree = f.render();
+  const artists = findElement(tree, (node) => node.props?.label === '艺术家').props;
+  const tags = findElement(tree, (node) => node.props?.label === '添加标签').props;
+  assert.ok(!artists.required);
+  artists.ref.current = {
+    commit: () => artists.onAdd(tagInput.splitTags(' Dawn Sky，Artist: Dawn Sky, artist:, Safe')),
+  };
+  tags.ref.current = { commit: () => tags.onAdd(['safe', 'artist:dawn sky', 'pony']) };
+  findElement(tree, (node) => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(plain(f.read().draft.tags), ['artist:dawn sky', 'artist:safe', 'pony']);
+  f.confirmations[0].resolve(true);
+  await flush();
+  f.stages[0].resolve('https://example.test/staged');
+  await flush();
+  assert.equal(f.submissions[0].input.tagInput, 'safe, artist:dawn sky, artist:safe, pony');
+  f.submissions[0].resolve({ kind: 'uploaded', imageId: 123 });
+  await flush();
+  assert.deepEqual(plain(f.read().draft.tags), []);
 });
 
 test('invalid upload fields stop before confirmation or staging', (t) => {
