@@ -7451,15 +7451,12 @@ html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive=
 
 @media (min-width: 48rem) {
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
-    .app-sidebar[data-sidebar-mode='icons']
-    .sidebar-row[aria-current]::after,
-  html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
-    .app-sidebar[data-sidebar-mode='icons']
-    .sidebar-divider::before,
-  html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
-    .app-sidebar[data-sidebar-mode='icons']
-    .sidebar-divider::after {
-    display: none;
+    .app-sidebar:not([data-sidebar-mode='expanded']) {
+    & .sidebar-row[aria-current]::after,
+    & .sidebar-divider::before,
+    & .sidebar-divider::after {
+      display: none;
+    }
   }
 }
 

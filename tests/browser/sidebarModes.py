@@ -12,6 +12,7 @@ from fixtures import ADMIN_USER, FixtureProxy, create_context
 from runtime import launch_browser, output_dir, parse_runner_args
 
 CONTROL = 'button[aria-controls="app-sidebar"]'
+EXPANDED_ACCENTS = [True] * 5  # Two divider seals with their cutouts, plus the current row's pin.
 POSE = """() => {
   const side = document.querySelector('#app-sidebar'), box = side.getBoundingClientRect();
   const host = document.querySelector('[data-image-detail-host]').getBoundingClientRect();
@@ -30,6 +31,18 @@ POSE = """() => {
   const label = side.querySelector('.sidebar-row .sidebar-label');
   const search = side.querySelector('.sidebar-row[href="/search"]');
   const upload = side.querySelector('.sidebar-row[href="/upload"]');
+  const festiveAccents = [];
+  if (['christmas', 'newyear'].includes(document.documentElement.dataset.palette)) {
+    const showsPseudo = (el, pseudo) => {
+      const style = getComputedStyle(el, pseudo);
+      return style.content !== 'none' && style.display !== 'none';
+    };
+    for (const divider of side.querySelectorAll('.sidebar-divider')) {
+      festiveAccents.push(showsPseudo(divider, '::before'), showsPseudo(divider, '::after'));
+    }
+    const current = side.querySelector('.sidebar-row[aria-current]');
+    if (current) festiveAccents.push(showsPseudo(current, '::after'));
+  }
   return {width: box.width, right: box.right, page: host.left,
     contentWidth: page.getBoundingClientRect().width, heldWidth: page.style.minWidth,
     layoutWidth: visual.getBoundingClientRect().width,
@@ -43,7 +56,7 @@ POSE = """() => {
       width: score.width, height: score.height,
       insetLeft: score.left - card.left, insetBottom: card.bottom - score.bottom,
     } : null,
-    mode: side.dataset.sidebarMode, inert: side.inert,
+    mode: side.dataset.sidebarMode, inert: side.inert, festiveAccents,
     seamRadii: upload ? [parseFloat(getComputedStyle(search).borderBottomLeftRadius),
                          parseFloat(getComputedStyle(upload).borderTopLeftRadius)] : [],
     label: Number(getComputedStyle(label).opacity)};
@@ -209,14 +222,19 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
         ), st['stopMeta']
 
         # Switch to 论坛: collapses inertly and restores exact 2dp seam between 首页 and 论坛.
-        page.locator('#app-sidebar a[href="/?tab=forum"]').click()
+        # The tab commits after the first frame; SETTLED alone can pass before the collapse starts.
+        forum = page.locator('#app-sidebar a[href="/?tab=forum"]')
+        forum.click()
+        expect(forum).to_have_attribute('aria-current', 'page')
         page.wait_for_function(SETTLED)
         st_forum = page.evaluate(FILTER_STATE)
         assert st_forum['open'] == 'false' and st_forum['inert'] and st_forum['height'] == 0, st_forum
         assert abs(st_forum['gapHomeToForum'] - 2) <= 1, st_forum
 
         # Switch back to 首页: re-expands smoothly.
-        page.locator('#app-sidebar a[href="/"]').click()
+        home = page.locator('#app-sidebar a[href="/"]')
+        home.click()
+        expect(home).to_have_attribute('aria-current', 'page')
         page.wait_for_function(SETTLED)
         st_back = page.evaluate(FILTER_STATE)
         assert st_back['open'] == 'true' and not st_back['inert'] and st_back['height'] > 60, st_back
@@ -431,6 +449,10 @@ def cycle(page, target, animated=True):
     page.locator(CONTROL).click()
     after = assert_mode(page, target)
     frames = page.evaluate('() => { window.sidebarCapture = false; return window.sidebarFrames; }')
+    if target == 'hidden':
+        # The icon rail is still on screen while sliding out. Its decorations must stay hidden.
+        for frame in [before, *frames, after]:
+            assert not any(frame['festiveAccents']), frame
     assert all(abs(f['page'] - f['right'] - 12) < 1 for f in frames), frames
     direction = 1 if after['page'] > before['page'] else -1
     positions = [f['page'] for f in frames]
@@ -560,11 +582,11 @@ def main():
 
     with sync_playwright() as playwright:
         with launch_browser(playwright) as browser:
-            for tier, speed in (
-                ('standard', 'default'),
-                ('standard', 'slow'),
-                ('reduced', 'default'),
-                ('off', 'default'),
+            for tier, speed, palette in (
+                ('standard', 'default', 'newyear'),
+                ('standard', 'slow', 'christmas'),
+                ('reduced', 'default', 'newyear'),
+                ('off', 'default', 'christmas'),
             ):
                 context = context_for(browser, base, handler, tier, speed)
                 try:
@@ -593,9 +615,11 @@ def main():
                     ), 'Unread badge is clipped by the row indicator'
                     page.screenshot(path=str(output / f'{tier}-{speed}-icons.png'))
                     page.reload(wait_until='networkidle')
+                    page.evaluate('palette => document.documentElement.dataset.palette = palette', palette)
                     assert_mode(page, 'icons')
                     cycle(page, 'hidden', tier != 'off')
                     cycle(page, 'expanded', tier != 'off')
+                    assert page.evaluate(POSE)['festiveAccents'] == EXPANDED_ACCENTS, palette
                     assert_section_seams(page, joined=False)
                     page.evaluate(
                         """async () => {
@@ -616,7 +640,9 @@ def main():
                     page.locator(CONTROL).click()
                     expect(page.locator('#app-sidebar')).to_have_attribute('aria-modal', 'true')
                     page.wait_for_function(SETTLED)
-                    assert page.evaluate(POSE)['label'] == 1
+                    phone = page.evaluate(POSE)
+                    assert phone['label'] == 1
+                    assert phone['festiveAccents'] == EXPANDED_ACCENTS, (palette, phone)
                     assert_section_seams(page, joined=False)
                     page.keyboard.press('Escape')
                     expect(page.locator('#app-sidebar')).to_have_attribute('aria-hidden', 'true')
