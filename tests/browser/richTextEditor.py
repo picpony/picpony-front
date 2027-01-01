@@ -374,11 +374,48 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         context.close()
 
 
+def check_upload_without_cover(page, editor, gallery, png):
+    asset = 'a' * 64
+    path = f'/api/v1/media/{asset}'
+    upload = {'asset': asset, 'url': path}
+    page.route('**/api/v1/me/uploads/forum-images', lambda route: route.fulfill(status=201, json=upload))
+    page.route('**' + path, lambda route: route.fulfill(content_type='image/png', body=png))
+
+    posts = gallery.base + '/api/v1/forum/posts'
+    detail = json.loads(gallery.proxy.lookup(posts + '/42')['body'])
+
+    def publish(route):
+        detail['post'].update(route.request.post_data_json)
+        route.fulfill(status=201, json={'id': 42, 'revision': 0})
+
+    page.route(posts, publish)
+    page.route(posts + '/42', lambda route: route.fulfill(json=detail))
+
+    page.get_by_role('textbox', name='标题', exact=True).fill('不设置封面的图文帖')
+    text = editor.locator('[role=textbox]')
+    text.fill('图片说明')
+    text.press('End')
+    editor.locator('input[type=file]').set_input_files({'name': 'post.png', 'mimeType': 'image/png', 'buffer': png})
+    expect(text.locator('img[src^="blob:"]')).to_be_visible()
+    page.get_by_role('switch', name='无封面时使用正文首张图片').uncheck()
+    with page.expect_request(posts) as request:
+        page.locator('main form').get_by_role('button', name='发布帖子').click()
+    post = request.value.post_data_json
+    assert post['cover_image'] is None, post
+    body = post['content']['html']
+    assert '图片说明' in body and f'[img]{path}[/img]' in body and 'blob:' not in body, post
+    image = page.locator('[data-forum-card="42"] .bbcode-content img')
+    expect(image).to_have_attribute('src', path)
+    expect(image).to_be_visible()
+    expect(image).to_have_js_property('naturalWidth', 120)
+
+
 def picture_commands(browser, base, fixtures_url, results, failures):
+    gallery = GalleryFixtures(base, fixtures_url)
     context = create_context(
         browser,
         base,
-        route_handler=GalleryFixtures(base, fixtures_url),
+        route_handler=gallery,
         width=1440,
         height=900,
         motion='off',
@@ -430,6 +467,7 @@ def picture_commands(browser, base, fixtures_url, results, failures):
         expect(actions).to_be_visible()
         actions.get_by_role('menuitem', name='删除图片', exact=True).click()
         expect(image).to_have_count(0)
+        check_upload_without_cover(page, editor, gallery, buffer.getvalue())
         assert not errors, errors
         results.append({'profile': 'image-commands', 'passed': True})
         print('PASS image-commands', flush=True)

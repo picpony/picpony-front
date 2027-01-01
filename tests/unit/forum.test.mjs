@@ -21,6 +21,7 @@ const env = installBrowserEnv({
 const model = await import('@/lib/forumModel.ts');
 const forum = await import('@/lib/api/forum.ts');
 const { ApiError } = await import('@/lib/api/errors.ts');
+const bbcode = await import('@/lib/bbcode.ts');
 const text = await import('@/lib/forumText.ts');
 const drafts = await import('@/lib/forumDraft.ts');
 const images = await import('@/lib/forumImages.ts');
@@ -600,6 +601,32 @@ test('the reply quote retains its last target through collapse and accepts a rep
   hooks.dispose();
 });
 
+test('automatic covers use only the first image still in the post body', () => {
+  const { draftOf, coverOf } = loadTsModule('components/forum/PostComposer.tsx', {
+    expose: '{ draftOf, coverOf }',
+    fallbackProxy: true,
+    overrides: {
+      '@/lib/api/idempotency': idempotency,
+      '@/lib/bbcode': bbcode,
+      '@/lib/forumDraft': drafts,
+      '@/lib/forumImages': images,
+    },
+  }).testComponent;
+  const first = `/api/v1/media/${'a'.repeat(64)}`;
+  const second = `/api/v1/media/${'b'.repeat(64)}`;
+  const draft = { ...drafts.EMPTY_DRAFT, content: `[img]${first}[/img][img]${second}[/img]` };
+  assert.equal(coverOf(draft), first);
+  assert.equal(coverOf({ ...draft, firstImageAsCover: false }), null);
+  assert.equal(coverOf({ ...draft, firstImageAsCover: false, cover: second }), second);
+  assert.equal(coverOf({ ...draft, content: '仅剩文字', images: [first] }), null, 'ignore legacy upload history');
+  assert.equal(coverOf({ ...draft, category: 'taggroups', cover: first }), null);
+
+  const post = model.postOf(wirePost({ cover_image: null, content: { type: 'discussion', html: draft.content } }));
+  const { draft: edit } = draftOf(post);
+  assert.equal(coverOf({ ...edit, title: '只改标题' }), null, 'editing must not add a cover');
+  assert.equal(coverOf({ ...edit, firstImageAsCover: true }), first);
+});
+
 test('the post form checks every field, blocks on an upload, sends once and keeps the draft until it lands', async () => {
   const hooks = createReactHarness();
   const created = [];
@@ -647,7 +674,7 @@ test('the post form checks every field, blocks on an upload, sends once and keep
       },
       '@/lib/api/errors': { apiErrorMessage: (error, fallback) => error?.message || fallback },
       '@/lib/api/idempotency': idempotency,
-      '@/lib/bbcode': { firstImageOf: (value) => /\[img\](.*?)\[\/img\]/.exec(value)?.[1] ?? null },
+      '@/lib/bbcode': bbcode,
       '@/lib/forumDraft': {
         EMPTY_DRAFT: drafts.EMPTY_DRAFT,
         readDraft: () => null,
@@ -688,7 +715,6 @@ test('the post form checks every field, blocks on an upload, sends once and keep
   byLabel(tree, '标题').props.onChange({ target: { value: '一个足够长的标题' } });
   tree = hooks.render(() => PostComposer(props));
   byType(tree, 'DynamicComponent').props.onChange(`[img]https://app.invalid/api/v1/media/${'c'.repeat(64)}[/img]正文`);
-  byType(tree, 'DynamicComponent').props.onUploaded(`/api/v1/media/${'c'.repeat(64)}`);
   byType(tree, 'CoverField').props.onBusyChange(true);
   tree = hooks.render(() => PostComposer(props));
   assert.equal(byLabel(tree, '标题').props.error, undefined, 'typing clears the field’s message');

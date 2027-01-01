@@ -78,6 +78,29 @@ test('an image comment cannot send a partial draft, and late upload cleanup stay
   hooks.dispose();
 });
 
+test('BBCode conversion receives stored paths rather than the editor’s temporary previews', (t) => {
+  const media = loadTsModule('lib/mediaPreview.ts', { fallbackProxy: true });
+  const path = `/api/v1/media/${'a'.repeat(64)}`;
+  const preview = media.rememberMediaPreview(path, new Blob());
+  t.after(() => URL.revokeObjectURL(preview));
+  const { testComponent: editorValue } = loadTsModule('components/RichTextEditor.tsx', {
+    expose: 'editorValue',
+    fallbackProxy: true,
+    overrides: {
+      ...createReactHarness().dependencies,
+      '@/lib/mediaPreview': media,
+      '@/lib/bbcode': {
+        htmlToBBCode(html) {
+          assert.equal(html, `<img src="${path}">`);
+          return `[img]${path}[/img]`;
+        },
+      },
+    },
+  });
+  const editor = { getHTML: () => `<img src="${preview}">` };
+  assert.equal(editorValue(editor, null), `[img]${path}[/img]`);
+});
+
 test('rich text holds upload busy through the last image insertion and releases it on disposal', async () => {
   const hooks = createReactHarness();
   const previews = new Map();
@@ -127,7 +150,6 @@ test('rich text holds upload busy through the last image insertion and releases 
       value: '',
       onChange() {},
       onUploadingChange: (busy) => events.push(busy),
-      onUploaded: (path) => events.push(path),
     }),
   );
   await hooks.effects();
@@ -139,10 +161,10 @@ test('rich text holds upload busy through the last image insertion and releases 
   assert.deepEqual(events, [true], 'neither upload has reached the document');
   previews.get('b')('blob:b');
   await flush();
-  assert.deepEqual(events, [true, 'blob:b', 'b']);
+  assert.deepEqual(events, [true, 'blob:b']);
   previews.get('a')('blob:a');
   await flush();
-  assert.deepEqual(events, [true, 'blob:b', 'b', 'blob:a', 'a', false]);
+  assert.deepEqual(events, [true, 'blob:b', 'blob:a', false]);
 
   events.length = 0;
   pick('old-session');

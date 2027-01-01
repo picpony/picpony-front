@@ -87,8 +87,6 @@ interface RichTextEditorProps {
   /** The id of the line that describes the field — its error, usually. */
   describedBy?: string;
   handleRef?: Ref<RichTextEditorHandle>;
-  /** Each uploaded picture's stored `/api/v1/media/<asset>` path. */
-  onUploaded?: (path: string) => void;
   /** Whether a picture is uploading, for a caller that must not submit half a message. */
   onUploadingChange?: (uploading: boolean) => void;
 }
@@ -365,9 +363,10 @@ const GLYPHS: Record<string, ReactNode> = {
 
 type MarkdownConverter = typeof import('@/lib/markdown');
 
-/** The editor's content in its format, every picture's Blob URL preview back to its stored path. */
 function editorValue(editor: Editor, markdown: MarkdownConverter | null): string {
-  return storedMediaText(markdown ? markdown.docToMarkdown(editor.getJSON()) : htmlToBBCode(editor.getHTML()));
+  if (markdown) return storedMediaText(markdown.docToMarkdown(editor.getJSON()));
+  // Restore uploaded images before the BBCode converter rejects blob: sources.
+  return htmlToBBCode(storedMediaText(editor.getHTML()));
 }
 
 /** The toolbar uses a popover and the text link uses a dialog. Both edit the same selection. */
@@ -803,7 +802,6 @@ export default function RichTextEditor({
   invalid = false,
   describedBy,
   handleRef,
-  onUploaded,
   onUploadingChange,
   format = 'bbcode',
 }: RichTextEditorProps) {
@@ -860,7 +858,6 @@ export default function RichTextEditor({
     getToken,
     invalid,
     describedBy,
-    onUploaded,
     onUploadingChange,
     converter,
   });
@@ -876,7 +873,6 @@ export default function RichTextEditor({
       getToken,
       invalid,
       describedBy,
-      onUploaded,
       onUploadingChange,
       converter,
     };
@@ -910,7 +906,6 @@ export default function RichTextEditor({
       if (!current()) return;
       const src = preview ?? rememberMediaPreview(outcome.path, file);
       editor.chain().focus().setImage({ src, alt: '' }).run();
-      latest.current.onUploaded?.(outcome.path);
     };
     await insert().finally(() => {
       if (uploads.delete(controller) && uploads.size === 0) latest.current.onUploadingChange?.(false);
