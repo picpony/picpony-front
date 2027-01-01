@@ -94,7 +94,7 @@ function harness({ tier = 'standard', clampTo = null } = {}) {
       this.height = height;
       this.isConnected = true;
       this.children = [];
-      this.computed = { translate: 'none', opacity: '1', marginTop: '2px', transform: 'none' };
+      this.computed = { translate: 'none', opacity: '1', transform: 'none' };
       this.animations = [];
       this.style = {};
       /* `.m3-row` and nothing else is what the panel asks of a class list (its row's corners). */
@@ -107,7 +107,7 @@ function harness({ tier = 'standard', clampTo = null } = {}) {
     getBoundingClientRect() {
       /* A follower moves up by the panel's footprint while the panel is collapsed for a read — or
          by less, when the free space of a short page holds it (`pinned`). */
-      const collapsed = this !== panel && panelCollapsed() && this.follows ? -(this.pinned ?? 589) : 0;
+      const collapsed = this !== panel && panelCollapsed() && this.follows ? -(this.pinned ?? panel.offsetHeight) : 0;
       const top = this.top - scroller.scrollTop + (this.drawnY ?? 0) + collapsed;
       return { top, bottom: top + this.height, height: this.height };
     }
@@ -281,9 +281,9 @@ test('M1-032 opening: a two-box translate clip, the content behind it, what foll
   assert.equal(rise.timing.fill, 'backwards');
   assert.deepEqual(plain(fadeIn.keyframes), [{ opacity: 0 }, { opacity: 1 }]);
   assert.equal(fadeIn.timing.easing, 'linear(defaultEffects)', 'opacity on the effects twin, which cannot overshoot');
-  /* An open nothing pressed derives the push: everything after moved down by the footprint. */
+  /* Only the editor height is new: the next record keeps its existing seam. */
   assert.equal(h.motion.started.length, 1);
-  assert.deepEqual(plain(h.motion.started[0].keyframes), [{ transform: 'translateY(-589px)' }, { transform: 'none' }]);
+  assert.deepEqual(plain(h.motion.started[0].keyframes), [{ transform: 'translateY(-587px)' }, { transform: 'none' }]);
   assert.equal(h.motion.started[0].timing.easing, 'linear(layout)', "what follows moves on the clip's own spring");
 });
 
@@ -294,13 +294,12 @@ test('M1-032 a follower the press saw higher glides from there, counted against 
   h.panel.previousElementSibling = row;
   h.motion.followers = [next];
   h.exports.captureInlineEditorLayout({ closest: () => row, getAttribute: () => h.panel.id });
-  /* The commit inserts the panel: the row after it now lays out 589px lower, and is still drawn
-     40px off by a move an earlier gesture left running. */
-  next.top = 1943 + 589;
+  /* The next row shifts by the editor height but is still drawn 40px off by an earlier move. */
+  next.top += h.panel.offsetHeight;
   next.drawnY = 40;
   h.render({}).commit();
   assert.equal(h.motion.started.length, 1);
-  assert.deepEqual(plain(h.motion.started[0].keyframes), [{ transform: 'translateY(-589px)' }, { transform: 'none' }]);
+  assert.deepEqual(plain(h.motion.started[0].keyframes), [{ transform: 'translateY(-587px)' }, { transform: 'none' }]);
 });
 
 test('M1-030 a StrictMode remount adopts the running opening instead of landing it', () => {
@@ -385,7 +384,7 @@ test('M1-032 closing: from the drawn pose, on the layout spring held to the end;
   const closing = h.motion.started.at(-2);
   assert.deepEqual(plain(closing.keyframes), [
     { transform: 'translateY(-200px)' },
-    { transform: 'translateY(-589px)' },
+    { transform: 'translateY(-587px)' },
   ]);
   assert.equal(closing.timing.fill, 'forwards');
   assert.notEqual(closing, opening);
@@ -488,7 +487,7 @@ test('a close at the end of the page carries what precedes the panel down by the
   );
   assert.deepEqual(
     moves.next,
-    [{ transform: 'translateY(0px)' }, { transform: 'translateY(-289px)' }],
+    [{ transform: 'translateY(0px)' }, { transform: 'translateY(-287px)' }],
     'the row after it rises by the footprint less the shift',
   );
   assert.deepEqual(
@@ -498,12 +497,12 @@ test('a close at the end of the page carries what precedes the panel down by the
   );
 });
 
-test("under the last row, the row's bottom corners move with the panel instead of snapping in its commits", async () => {
+test("the row's bottom corners flatten against the editor and return on close", async () => {
   const h = harness();
   const row = new h.Element('row', 1881);
   row.classes = ['m3-row'];
-  /* After the opening commit the panel is the run's last: its corners are the run's end, the row's the seam. */
-  row.computed = { ...row.computed, borderBottomLeftRadius: '4px' };
+  /* The editor takes the last row's outer corners. */
+  row.computed = { ...row.computed, borderBottomLeftRadius: '0px' };
   h.panel.computed = { ...h.panel.computed, borderBottomLeftRadius: '16px' };
   h.panel.previousElementSibling = row;
   const cleanup = h.render({}).commit();
@@ -512,7 +511,7 @@ test("under the last row, the row's bottom corners move with the panel instead o
     plain(squaring.keyframes),
     [
       { borderBottomLeftRadius: '16px', borderBottomRightRadius: '16px' },
-      { borderBottomLeftRadius: '4px', borderBottomRightRadius: '4px' },
+      { borderBottomLeftRadius: '0px', borderBottomRightRadius: '0px' },
     ],
     "the corners leave the run's end as the panel starts to grow under them",
   );
@@ -551,15 +550,18 @@ test("under the last row, the row's bottom corners move with the panel instead o
     'let go only after the panel is gone, so no frame shows the seam',
   );
 
-  /* Under a middle row nothing changes corners, so nothing runs on the row. */
+  /* A middle row hands its smaller corners to the editor on the same clock. */
   const m = harness();
   const middle = new m.Element('middle', 1881);
   middle.classes = ['m3-row'];
-  middle.computed = { ...middle.computed, borderBottomLeftRadius: '4px' };
+  middle.computed = { ...middle.computed, borderBottomLeftRadius: '0px' };
   m.panel.computed = { ...m.panel.computed, borderBottomLeftRadius: '4px' };
   m.panel.previousElementSibling = middle;
   m.render({}).commit();
-  assert.equal(middle.animations.length, 0);
+  assert.deepEqual(plain(middle.animations[0].keyframes), [
+    { borderBottomLeftRadius: '4px', borderBottomRightRadius: '4px' },
+    { borderBottomLeftRadius: '0px', borderBottomRightRadius: '0px' },
+  ]);
 });
 
 test('inline editors mark FLIP ownership on open/close and anchor against a modal scroll body when inside one', async () => {

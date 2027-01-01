@@ -80,9 +80,31 @@ def exercise(browser, base, upstream, width, motion):
     page.on("pageerror", lambda err: errors.append(str(err)))
     page.set_default_timeout(10000)
     table = page.locator("[data-tab-pane=glossary] .m3-table-container")
-    panel = table.get_by_role("region")
+    panel = table.get_by_role("region", name="编辑标签")
     first = page.get_by_role("button", name="编辑标签 tag-1", exact=True)
     discard = page.get_by_role("alertdialog", name="确认放弃修改")
+
+    def assert_joined(*, last=False):
+        result = panel.evaluate("""async clip => {
+          const row = clip.previousElementSibling, body = clip.firstElementChild, next = clip.nextElementSibling;
+          await Promise.all([...row.getAnimations(), ...clip.getAnimations()].map(a => a.finished));
+          const head = getComputedStyle(row), surface = getComputedStyle(body);
+          const box = body.getBoundingClientRect();
+          return {
+            gap: box.top - row.getBoundingClientRect().bottom,
+            joint: [head.borderBottomLeftRadius, head.borderBottomRightRadius,
+                    surface.borderTopLeftRadius, surface.borderTopRightRadius],
+            bottom: [surface.borderBottomLeftRadius, surface.borderBottomRightRadius],
+            nextGap: next && next.getBoundingClientRect().top - box.bottom,
+            inset: [surface.paddingLeft, surface.paddingRight],
+            stripe: surface.borderLeftWidth,
+            distinct: head.backgroundColor !== surface.backgroundColor &&
+                      surface.backgroundColor !== "rgba(0, 0, 0, 0)",
+          };
+        }""")
+        assert result == {"gap": 0, "joint": ["0px"] * 4, "bottom": ["16px" if last else "4px"] * 2,
+                          "nextGap": None if last else 2, "inset": ["16px"] * 2,
+                          "stripe": "0px", "distinct": True}, result
 
     def assert_landed(count=100):
         # A visually closed panel is not enough: a finished fill can still cover the toolbar.
@@ -93,7 +115,9 @@ def exercise(browser, base, upstream, width, motion):
           const positions = rows.map(row => row.getBoundingClientRect());
           const broken = rows.flatMap((row,i) => {
             const gap = i ? positions[i].top - positions[i - 1].bottom : 2;
-            return (Math.abs(gap - 2) > 1 || getComputedStyle(row).transform !== "none") ? [i] : [];
+            const style = getComputedStyle(row), radius = i === rows.length - 1 ? "16px" : "4px";
+            return (Math.abs(gap - 2) > 1 || style.transform !== "none" ||
+                    style.borderBottomLeftRadius !== radius || style.borderBottomRightRadius !== radius) ? [i] : [];
           });
           return {count: rows.length, broken, overflow: table.scrollWidth - table.clientWidth};
         }""")
@@ -107,6 +131,7 @@ def exercise(browser, base, upstream, width, motion):
         field = page.locator("#glossary-1-cn")
         expect(field).to_be_visible()
         panel.locator("[contenteditable=true]").wait_for()
+        assert_joined()
         first.click()
         assert_landed()
         first.click()
@@ -175,6 +200,7 @@ def exercise(browser, base, upstream, width, motion):
 
         last = page.get_by_role("button", name="编辑标签 tag-100", exact=True)
         last.click()
+        assert_joined(last=True)
         panel.get_by_role("button", name="取消", exact=True).click()
         assert_landed()
         expect(last).to_be_focused()

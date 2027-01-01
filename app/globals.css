@@ -5593,6 +5593,19 @@ a[href] [data-tooltip-anchor] {
   }
 }
 
+/* The editor stays a sibling for table layout and motion, but only its free edge
+   separates this record from the next one. */
+.m3-row[data-table-expanded] {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.m3-row[data-table-expanded] + .m3-row {
+  margin-top: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
 /* `DataTable`'s header row exists only in its wide layout; below that width (or where
    subgrid is absent and the `table` container is never established) it is not displayed
    but is still the run's first row as far as the sibling rules can tell, so the first data
