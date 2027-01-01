@@ -2932,7 +2932,8 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
 }
 
 .page-column > div,
-.overlay-column > div {
+.overlay-column > div,
+[data-container-transform] > div {
   @variant compact {
     --section-gap: 1rem;
     --region-gap: 1.5rem;

@@ -898,6 +898,18 @@ def main():
                   got == ([ds] * 4 if motion == 'standard' else []) and len(shown) == 2
                   and '100%' in shown[0] and '100%' not in shown[1], [got, shown])
 
+            if tier == 'standard/default':
+                page.locator('main [data-forum-row="1"]').tap()
+                layout = """card => {
+                  const body = card.querySelector('.bbcode-content').getBoundingClientRect();
+                  return [body.width, Math.round(body.top - card.getBoundingClientRect().top)];
+                }"""
+                copy = page.locator('[data-forum-transform] [role=article]')
+                before = copy.evaluate(layout)
+                copy.wait_for(state='detached')
+                after = page.locator('main [data-forum-card]').evaluate(layout)
+                check(tier, 'phone thread keeps its body width and offset at handoff', before == after, [before, after])
+
             # The gallery tab row is the anchor. Adding a card above it changes scrollTop,
             # not the position of the target just tapped. Only the first feed page has one.
             main = page.locator('main.app-scroller')
