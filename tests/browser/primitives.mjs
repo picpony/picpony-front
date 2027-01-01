@@ -21,7 +21,8 @@ const virtual = {
   'next/link': `const React=require('react');module.exports=({children,scroll,prefetch,onNavigate,...props})=>React.createElement('a',{...props,'data-scroll':String(scroll)},children);`,
   /* ColorSwatch's dialog (components/Input.tsx) loads on demand and carries the HCT tools; no fixture here opens it. */
   './ColorPicker': `module.exports=()=>null;`,
-  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:1,default:1,slow:1};exports.motionTier=()=>window.tier??'off';exports.motionScale=()=>exports.motionTier()==='off'?0:1;exports.scaledMs=x=>x;exports.glyphMotion=()=>false;`,
+  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:1,default:1,slow:1};exports.motionTier=()=>window.tier??'off';exports.motionScale=()=>exports.motionTier()==='off'?0:1;exports.scaledMs=x=>x;exports.glyphMotion=()=>false;
+    exports.useMotionTier=exports.motionTier;exports.useMotionScale=exports.motionScale;`,
   '@/lib/motionLazy': `exports.TabPanesMotion=()=>null;`,
   '@/lib/hooks': `exports.useMediaQuery=()=>false;`,
   '@/lib/historyLayers': `const React=require('react');exports.useHistoryLayer=()=>React.useRef(null);`,

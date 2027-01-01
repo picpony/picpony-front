@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type FocusEvent, type PointerEvent } from 'react';
+import { useRef, useState, type FocusEvent, type PointerEvent, type RefObject } from 'react';
+import { TRAVEL_PX } from '@/lib/motionTokens';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import {
   MdCheck,
@@ -15,6 +16,8 @@ import { StepGlyph, type StepGlyphHandle } from '@/components/icons/StepGlyph';
 import Button from './Button';
 import IconButton from './IconButton';
 import Input from './Input';
+import SwapContent from './SwapContent';
+import { useTooltip } from './Tooltip';
 import { MdClose } from '@/components/icons/shell';
 import { scrollAppToTop, scrollAppToElement } from '@/lib/scrollTo';
 import { clamp, cn } from '@/lib/utils';
@@ -65,13 +68,27 @@ interface PaginationProps {
 /** Matches an unconditional caller-supplied top margin (`mt-*` or `my-*`). */
 const HAS_TOP_MARGIN = /(?:^|\s)(?:mt|my)-/;
 
-function focusPage(input: HTMLInputElement | null) {
-  input?.focus({ preventScroll: true });
-  input?.select();
+function PageJumpHint({ anchor, last }: { anchor: RefObject<HTMLButtonElement | null>; last: number }) {
+  return useTooltip(`跳转到指定页，共 ${last} 页`, anchor).tooltip;
 }
 
-function PageJump({ current, last, close }: { current: number; last: number; close: (page?: number) => void }) {
-  const [draft, setDraft] = useState(String(current));
+function focusPage(input: HTMLInputElement | null) {
+  if (!input || input.closest('[inert]')) return;
+  input.focus({ preventScroll: true });
+  input.select();
+}
+
+function PageJump({
+  draft,
+  last,
+  onChange,
+  close,
+}: {
+  draft: string;
+  last: number;
+  onChange: (value: string) => void;
+  close: (page?: number) => void;
+}) {
   const page = Number(draft);
   const valid = /^\d+$/.test(draft) && Number.isSafeInteger(page) && page >= 1 && page <= last;
   const invalid = draft !== '' && !valid;
@@ -79,7 +96,7 @@ function PageJump({ current, last, close }: { current: number; last: number; clo
     <div
       role="group"
       aria-label="跳转页码"
-      className="flex min-h-[max(2.5rem,var(--touch-floor))] w-full max-w-64 items-center justify-center gap-2"
+      className="mx-auto flex min-h-[max(2.5rem,var(--touch-floor))] w-full max-w-64 items-center justify-center gap-2"
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.key !== 'Escape') return;
         event.preventDefault();
@@ -87,7 +104,7 @@ function PageJump({ current, last, close }: { current: number; last: number; clo
         close();
       }}
     >
-      <IconButton aria-label="取消跳转" icon={<MdClose />} onClick={() => close()} />
+      <IconButton dismiss aria-label="取消跳转" icon={<MdClose />} onClick={() => close()} />
       <Input
         ref={focusPage}
         size="sm"
@@ -100,8 +117,9 @@ function PageJump({ current, last, close }: { current: number; last: number; clo
         className="text-center tabular-nums"
         trailing={
           <span
+            aria-hidden="true"
             className={cn(
-              'whitespace-nowrap pr-2 text-label-m tabular-nums',
+              'whitespace-nowrap pr-2 text-label-m tabular-nums transition-ui',
               invalid ? 'text-error' : 'text-on-surface-variant',
             )}
           >
@@ -109,7 +127,7 @@ function PageJump({ current, last, close }: { current: number; last: number; clo
           </span>
         }
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
           event.preventDefault();
@@ -135,21 +153,25 @@ export default function Pagination({
   className = '',
 }: PaginationProps) {
   const rootRef = useRef<HTMLElement>(null);
-  const [editingPage, setEditingPage] = useState<number | null>(null);
+  const currentButton = useRef<HTMLButtonElement>(null);
+  // SwapContent remounts the departing row. Keep its last typed value in the snapshot.
+  const [jump, setJump] = useState<{ from: number; draft: string } | null>(null);
   const pendingFocusPage = useRef<number | undefined>(undefined);
   const canJump = totalPages !== undefined && Number.isSafeInteger(totalPages) && totalPages > 1;
   // History and filter changes must not reopen the field or steal focus on the new page.
-  if (editingPage !== null && (!canJump || editingPage !== currentPage)) setEditingPage(null);
+  if (jump && (!canJump || jump.from !== currentPage)) setJump(null);
+  const editing = jump !== null && canJump;
   const closeJump = (page: number) => {
     pendingFocusPage.current = page;
-    setEditingPage(null);
+    setJump(null);
   };
-  useEffect(() => {
-    if (editingPage !== null || pendingFocusPage.current !== currentPage) return;
+  // Restore focus before PageJumpHint binds: the return is not a new request for a tooltip.
+  const bindCurrent = (button: HTMLButtonElement | null) => {
+    currentButton.current = button;
+    if (!button || pendingFocusPage.current !== currentPage) return;
     pendingFocusPage.current = undefined;
-    if (document.activeElement !== document.body) return;
-    rootRef.current?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus({ preventScroll: true });
-  }, [currentPage, editingPage]);
+    if (document.activeElement === document.body) button.focus({ preventScroll: true });
+  };
   /** The four edge controls' glyphs: each control shoves its own glyph on the press that asked for
      its page. */
   const firstGlyph = useRef<StepGlyphHandle>(null);
@@ -205,7 +227,7 @@ export default function Pagination({
 
   const turn = (page: number) => {
     // Keep the draft and its focus target mounted until a discard guard actually proceeds.
-    if (editingPage !== null) closeJump(page);
+    if (editing) closeJump(page);
     onPageChange(page);
     if (!scrollToTop) return;
     /* Which *container* to scroll, before deciding where in it. A pager inside a
@@ -252,7 +274,7 @@ export default function Pagination({
     );
 
   const controls = (
-    <>
+    <div className="flex items-center justify-center gap-1">
       {known && (
         <button
           type="button"
@@ -311,13 +333,16 @@ export default function Pagination({
           return (
             <button
               key={page}
+              ref={active ? bindCurrent : undefined}
               type="button"
-              onClick={() => (active && canJump && !disabled ? setEditingPage(page) : go(page))}
+              onClick={() => {
+                if (active && canJump && !disabled) setJump({ from: page, draft: String(page) });
+                else go(page);
+              }}
               value={page}
               {...pageIntent}
               aria-disabled={disabled || undefined}
               aria-label={`第 ${page} 页`}
-              title={active && canJump ? `跳转到指定页，共 ${last} 页` : undefined}
               aria-current={active ? 'page' : undefined}
               data-pagination-active={active ? '' : undefined}
               data-ripple
@@ -407,7 +432,7 @@ export default function Pagination({
           />
         </button>
       )}
-    </>
+    </div>
   );
 
   return (
@@ -423,22 +448,26 @@ export default function Pagination({
            same guard as `Skeleton`'s radius: `cn` is a plain join, so both would
            be emitted and the stylesheet's order — not the caller — would pick. */
         !HAS_TOP_MARGIN.test(className) && 'mt-region',
-        '@container/pagination flex items-center justify-center gap-1',
+        '@container/pagination',
         className,
       )}
     >
-      {editingPage !== null && canJump ? (
-        <PageJump
-          current={currentPage}
-          last={totalPages}
-          close={(page = currentPage) => {
-            if (page === currentPage) closeJump(currentPage);
-            else go(page);
-          }}
-        />
-      ) : (
-        controls
-      )}
+      <SwapContent contentKey={editing ? 'jump' : 'pages'} distance={editing ? TRAVEL_PX.small : -TRAVEL_PX.small}>
+        {editing ? (
+          <PageJump
+            draft={jump.draft}
+            last={totalPages}
+            onChange={(draft) => setJump({ from: currentPage, draft })}
+            close={(page = currentPage) => {
+              if (page === currentPage) closeJump(currentPage);
+              else go(page);
+            }}
+          />
+        ) : (
+          controls
+        )}
+      </SwapContent>
+      {canJump && !editing && !disabled && <PageJumpHint key={currentPage} anchor={currentButton} last={totalPages} />}
     </nav>
   );
 }

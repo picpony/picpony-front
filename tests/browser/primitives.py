@@ -217,6 +217,50 @@ def run(origin, avatar_url):
             expect(following).to_be_focused()
             ok('page-jump-rejected-guard-keeps-focus')
 
+            # The outgoing copy must show the actual draft, but cannot take focus or
+            # become the next draft if the pager is reopened before it has faded out.
+            page.evaluate("window.tier='standard'")
+            current.hover()
+            expect(current).to_have_accessible_description('跳转到指定页，共 999 页')
+            current.click()
+            page.mouse.move(0, 0)
+            expect(field).to_be_focused()
+            expect(pager.locator('[inert]')).to_have_count(0)
+            field.fill('42')
+            result = pager.evaluate(
+                """async pager => {
+                  pager.querySelector('[aria-label="取消跳转"]').click();
+                  await Promise.resolve();
+                  const button = pager.querySelector('[aria-current=page]');
+                  const old = pager.querySelector('[inert][aria-hidden=true] input');
+                  const exit = old.closest('[inert]').getAnimations()[0];
+                  exit.pause();
+                  exit.currentTime = exit.effect.getTiming().duration / 4;
+                  const opacity = +getComputedStyle(old.closest('[inert]')).opacity;
+                  const restored = document.activeElement === button;
+                  button.click();
+                  await Promise.resolve();
+                  const input = pager.querySelector('input');
+                  const fade = pager.getAnimations({subtree:true}).find(a =>
+                    a.effect.target.contains(input) && a.effect.getKeyframes()[0].opacity != null);
+                  return {restored, draft:old.value === "42", fresh:input.value === "2",
+                    selected:document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === 1,
+                    inert:!!pager.querySelector('[inert][aria-hidden=true] [aria-current=page]'),
+                    reversed:fade.effect.getTiming().delay === 0 && opacity > 0 && opacity < 1 &&
+                      Math.abs(+fade.effect.getKeyframes()[0].opacity - opacity) < 0.001};
+                }"""
+            )
+            assert all(result.values()), result
+            page.evaluate("window.tier='off'")
+            field.press('Escape')
+            expect(current).to_be_focused()
+            expect(pager.locator('input')).to_have_count(0)
+            assert current.get_attribute('aria-describedby') is None
+            page.keyboard.press('Tab')
+            page.keyboard.press('Shift+Tab')
+            expect(current).to_have_accessible_description('跳转到指定页，共 999 页')
+            ok('page-jump-inert-draft-and-interrupted-return')
+
             # 11. switch: the label names it, the supporting line describes it
             sw = page.get_by_role('switch', name='开关', exact=True)
             expect(sw).to_have_accessible_description('说明文字')
