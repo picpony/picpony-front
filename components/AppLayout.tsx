@@ -20,9 +20,8 @@ import { MenuGlyph } from '@/components/icons/MenuGlyph';
 import { SchemeGlyph } from '@/components/icons/SchemeGlyph';
 import { SearchGlyph } from '@/components/icons/SearchGlyph';
 
-import dynamic from 'next/dynamic';
 import { ICON } from '@/lib/icons';
-const AnnouncementModal = dynamic(() => import('./AnnouncementModal'), { ssr: false });
+import AnnouncementModal from './AnnouncementModal';
 import Logo from './Logo';
 import Avatar from './Avatar';
 import { CountBadge } from './Badge';

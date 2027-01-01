@@ -63,6 +63,8 @@ Keys are pure and identical on server and client. `lib/feedKeys.ts` supplies sha
 
 ### Picture tags
 
+The featured banner reserves each badge during SSR and hydration. After mounting, display the cached or fetched translation. Show the original tag when translation is disabled, unavailable or past the label wait limit.
+
 Keep the translation and category from the same `/dictionary/translations` batch and cache entry. A missing translation does not imply a missing category. The language preference controls labels, not classification. Keep `artist:` and `oc:` prefixes in the key.
 
 Seed before requesting missing keys. Preserve the original acquisition time: an old direct-page answer must not replace a newer client answer or undo invalidation. Confirm cold negative seeds in the browser. An exact lookup may contradict a cached miss, but its display name must not replace a batch result with different alias rules. Network failures are not negative cache entries.

@@ -112,7 +112,12 @@ sync_release() {
     --exclude '.next/cache' \
     --exclude '.env' \
     --exclude '.env.*' \
-    "$1/" "$APP_DIR/"
+    "$1/" "$APP_DIR/" || return 1
+  # Open tabs can still request chunks from the previous build. Copy from the immutable
+  # release, not the merged app directory, so older generations expire on the next sync.
+  if [ "$1" = "$RELEASE_DIR" ] && [ -n "$prev" ] && [ -d "$prev/.next/static" ]; then
+    rsync -a --no-owner --no-group --ignore-existing "$prev/.next/static/" "$APP_DIR/.next/static/"
+  fi
 }
 
 log 'stopping the project'

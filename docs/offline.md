@@ -17,6 +17,8 @@ Non-GET requests return without `respondWith`, leaving writes to the browser's n
 | `/api/*`, `/s/*`, `/companions/ponies-frame`, RSC payloads | Do not intercept (bypassed ahead of navigation handling) |
 | `derpicdn.net` and the [media Worker](request-lines.md#media-delivery) | Do not intercept |
 
+For Next.js scripts and stylesheets, check `Content-Type` before serving or storing a cache entry. Discard mismatches. On a miss, fetch once with `cache: 'no-store'` to bypass existing HTTP cache entries and prevent the browser from storing a `200` HTML fallback.
+
 The exclusions preserve request identity:
 
 - Documents contain the current feed seed, request-line policy and appearance cookies.

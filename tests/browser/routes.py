@@ -498,6 +498,14 @@ def admin_actions(context, base):
 def inspect_route(page, base, output, name, route_path, results, failures):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
+    warm_banner = route_path == '/' and name == 'desktop-guest'
+    if warm_banner:
+        # The SSR seed has raw tags even when a returning visitor has a cached translation.
+        page.add_init_script("""
+            localStorage.setItem('picpony_tag_translations_v2', JSON.stringify({
+              stamp: null, entries: {pony: {c: '小马', category: 'species', t: Date.now()}}
+            }));
+        """)
     subscription_gallery = route_path.startswith('/subscriptions/')
     response = page.goto(base + route_path, wait_until='domcontentloaded' if subscription_gallery else 'networkidle')
     if route_path.startswith('/messages?tab='):
@@ -528,6 +536,12 @@ def inspect_route(page, base, output, name, route_path, results, failures):
 
     if route_path in ['/', '/search?q=pony'] or subscription_gallery:
         page.locator('main a[href^="/pic/"]').first.wait_for(state='visible')
+        if warm_banner:
+            # No English label should paint before React takes over.
+            initial = page.evaluate("""html => new DOMParser().parseFromString(html, 'text/html')
+                .querySelector('[data-sidebar-banner-content]')?.textContent""", response.text())
+            assert initial is not None and 'pony' not in initial, initial
+            expect(page.locator('[data-sidebar-banner-content]')).to_contain_text('小马')
     elif route_path == '/?tab=forum':
         page.locator('main a[href^="/forum/"]').first.wait_for(state='visible')
     elif route_path == '/forum/1':

@@ -132,6 +132,28 @@ function background(event, work) {
   }
 }
 
+function staticMime(path) {
+  if (path.endsWith('.css')) return /^text\/css(?:\s*;|$)/i;
+  if (/\.m?js$/.test(path)) return /^(?:text|application)\/(?:x-)?(?:java|ecma)script(?:\s*;|$)/i;
+  return null;
+}
+
+async function staticAsset(event, path) {
+  const { request } = event;
+  const mime = staticMime(path);
+  const valid = (response) => response.ok && (!mime || mime.test(response.headers.get('Content-Type')));
+  const cache = await caches.open(STATIC_CACHE).catch(() => null);
+  const cached = await cache?.match(request).catch(() => undefined);
+  if (cached && valid(cached)) return cached;
+  if (cached) await cache.delete(request).catch(() => false);
+
+  // The HTTP cache can store a 200 HTML fallback before we inspect its MIME type. Keep one
+  // validated cache for scripts and styles instead of copying an unchecked HTTP entry into it.
+  const response = await fetch(request, mime ? { cache: 'no-store' } : undefined);
+  if (cache && valid(response)) background(event, cache.put(request, response.clone()));
+  return response;
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -173,32 +195,8 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (path.startsWith('/_next/static/') || url.pathname === OFFLINE_ART) {
-    /* Cache-first with a network fallback. The fallback covers a chunk this generation's cache has
-       simply not seen yet - a client on an old document, or one never requested before - while the
-       origin still has the file. It does **not** survive a redeploy of that chunk: a
-       content-hashed URL that no longer exists 404s, `response.ok` is false, and `import()` throws
-       either way. What protects a mid-session deploy is the absence of `skipWaiting()`, not this
-       branch. Only the offline illustration uses a stable URL; activation removes the old
-       generation's copy. */
-    event.respondWith(
-      caches
-        .match(request)
-        .catch(() => undefined)
-        .then(
-          (cached) =>
-            cached ??
-            fetch(request).then((response) => {
-              if (response.ok) {
-                const copy = response.clone();
-                background(
-                  event,
-                  caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy)),
-                );
-              }
-              return response;
-            }),
-        ),
-    );
+    // The server also retains the previous build’s static files for open tabs.
+    event.respondWith(staticAsset(event, path));
     return;
   }
 

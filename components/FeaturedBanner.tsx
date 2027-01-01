@@ -8,6 +8,7 @@ import { MdPerson, MdVisibilityOff, MdBrokenImage } from '@/components/icons/she
 import { MdThumbUp, MdComment } from '@/components/icons/common';
 import FadeInImage from '@/components/FadeInImage';
 import Badge from '@/components/Badge';
+import Skeleton from '@/components/Skeleton';
 import ErrorRetry from '@/components/ErrorRetry';
 import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
 import { useHeroLink } from '@/lib/useHero';
@@ -134,7 +135,8 @@ export default function FeaturedBanner({
   const [loadedPosterUrl, setLoadedPosterUrl] = useState<string | null>(null);
   const [mp4FallbackFor, setMp4FallbackFor] = useState<string | null>(null);
   const bannerTags = useMemo(() => (featured?.tags ?? []).slice(0, 6), [featured?.tags]);
-  const tagName = useTagNames(bannerTags);
+  // The server knows neither the language preference nor this device’s cached labels.
+  const tagName = useTagNames(mounted ? bannerTags : []);
   const covered = spoilers.length > 0 && revealed !== featured?.id;
   const tier = useMotionTier('image');
   /* Decorative playback only at the standard tier and without Data Saver (R4-045). Not in the
@@ -407,15 +409,17 @@ export default function FeaturedBanner({
               )}
               {bannerTags.length > 0 && (
                 <div className="mb-3 flex max-w-2xl items-center gap-1.5 compact:mb-2">
-                  {bannerTags.map((tag, tagIndex) => (
-                    <Badge
-                      key={tag}
-                      tone="media"
-                      className={cn('max-w-36 text-shadow-none', tagIndex >= 3 && 'compact:hidden')}
-                    >
-                      {tagName(tag) || tag}
-                    </Badge>
-                  ))}
+                  {bannerTags.map((tag, tagIndex) => {
+                    const label = tagName(tag);
+                    const visibility = tagIndex >= 3 && 'compact:hidden';
+                    return label === undefined ? (
+                      <Skeleton key={tag} className={cn('h-5 w-12 rounded-xs bg-media-plate', visibility)} />
+                    ) : (
+                      <Badge key={tag} tone="media" className={cn('max-w-36 text-shadow-none', visibility)}>
+                        {label ?? tag}
+                      </Badge>
+                    );
+                  })}
                   {(featured.tags?.length ?? 0) > 3 && (
                     <span className="text-body-s text-on-media-variant shrink-0 px-2 py-0.5 tabular-nums hidden compact:inline">
                       +{(featured.tags?.length ?? 0) - 3}

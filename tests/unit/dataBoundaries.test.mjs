@@ -948,6 +948,7 @@ test('the offline illustration works without a network and its absence cannot br
   const handlers = new Map();
   let missing = true;
   const cache = {
+    match: async (request) => cached.get(new URL(request.url ?? request, location).pathname),
     async add(path) {
       if (missing && path === art) throw new Error('missing artwork');
       cached.set(path, new Response(readRepoFile('public' + path)));
@@ -959,7 +960,7 @@ test('the offline illustration works without a network and its absence cannot br
     self: { location, addEventListener: (name, handler) => handlers.set(name, handler) },
     caches: {
       open: async () => cache,
-      match: async (request) => cached.get(new URL(request.url ?? request, location).pathname),
+      match: cache.match,
     },
     fetch: async () => {
       throw new Error('offline');
@@ -982,17 +983,38 @@ test('the offline illustration works without a network and its absence cannot br
   assert.match(await illustration.text(), /^<svg/);
 });
 
-test('blocked CacheStorage cannot break a successful static chunk request', async () => {
+function staticWorker(caches, fetch) {
   const handlers = new Map();
-  let fetches = 0;
-  const runtime = {
+  vm.runInNewContext(readRepoFile('public/sw.js'), {
     URL,
     Response,
     self: {
       location: new URL('https://app.invalid/sw.js?v=test'),
       addEventListener: (name, handler) => handlers.set(name, handler),
     },
-    caches: {
+    caches,
+    fetch,
+  });
+  return async (request) => {
+    let answer;
+    const background = [];
+    handlers.get('fetch')({
+      request,
+      respondWith: (promise) => {
+        answer = promise;
+      },
+      waitUntil: (promise) => background.push(promise),
+    });
+    const response = await answer;
+    await Promise.all(background);
+    return response;
+  };
+}
+
+test('blocked CacheStorage cannot break a successful static chunk request', async () => {
+  let fetches = 0;
+  const dispatch = staticWorker(
+    {
       match: async () => {
         throw new DOMException('blocked', 'SecurityError');
       },
@@ -1000,24 +1022,48 @@ test('blocked CacheStorage cannot break a successful static chunk request', asyn
         throw new DOMException('blocked', 'SecurityError');
       },
     },
-    fetch: async () => {
+    async () => {
       fetches += 1;
-      return new Response('chunk');
+      return new Response('chunk', { headers: { 'Content-Type': 'text/javascript' } });
     },
-  };
-  vm.runInNewContext(readRepoFile('public/sw.js'), runtime);
-  let answer;
-  const background = [];
-  handlers.get('fetch')({
-    request: new Request('https://app.invalid/_next/static/chunks/test.js'),
-    respondWith: (promise) => {
-      answer = promise;
-    },
-    waitUntil: (promise) => background.push(promise),
-  });
-  assert.equal(await (await answer).text(), 'chunk');
-  await Promise.all(background);
+  );
+  const response = await dispatch(new Request('https://app.invalid/_next/static/chunks/test.js'));
+  assert.equal(await response.text(), 'chunk');
   assert.equal(fetches, 1);
+});
+
+test('service worker rejects wrong Next script and style MIME types on both cache reads and writes', async () => {
+  for (const [extension, wrong, valid] of [
+    ['js', 'text/html; charset=utf-8', 'application/javascript; charset=utf-8'],
+    ['mjs', 'text/plain', 'text/javascript'],
+    ['css', 'text/javascript', 'Text/CSS; charset=utf-8'],
+  ]) {
+    const request = new Request(`https://app.invalid/_next/static/chunks/test.${extension}?v=1`);
+    const asset = (type) => new Response(type, { headers: { 'Content-Type': type } });
+    let cached = asset('text/html');
+    const cache = {
+      match: async () => cached?.clone(),
+      delete: async () => {
+        cached = undefined;
+      },
+      put: async (_request, response) => {
+        cached = response;
+      },
+    };
+    const calls = [];
+    const dispatch = staticWorker({ open: async () => cache, match: cache.match }, async (input, init) => {
+      assert.equal(input.url, request.url);
+      calls.push(init?.cache);
+      return asset(calls.length === 1 ? wrong : valid);
+    });
+
+    await dispatch(request);
+    assert.equal(cached, undefined, 'evict the bad hit without caching the bad network response');
+    assert.deepEqual(calls, ['no-store']);
+    assert.equal(await (await dispatch(request)).text(), valid);
+    assert.equal(await (await dispatch(request)).text(), valid);
+    assert.deepEqual(calls, ['no-store', 'no-store'], 'a valid hit needs no network request');
+  }
 });
 
 test('server memo coalesces in-flight calls at TTL zero and retries failed results', async () => {

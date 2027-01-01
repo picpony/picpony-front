@@ -66,6 +66,8 @@ Windows browser tests use Edge by default with the Python packages in [tests/bro
 
 ## Deployment
 
+The [release sync](../scripts/build/deployServer.sh) keeps the current and immediately preceding builds’ `/_next/static/` assets available to open tabs. Current files win. Server code and public files come only from the selected release.
+
 The current deployment model is one Node process. `lib/serverMemo.ts`, `lib/rateLimit.server.ts` and cache invalidation do not coordinate across instances. [Media quota](request-lines.md#streaming-relay-and-budget) uses a private SQLite counter outside the release directory. Multiple processes on the same host must use the same state directory.
 
 Before deploying replicas, add shared caching, invalidation and rate limiting, then verify that a write accepted by one instance is visible to the others. Packaging commands and platform restrictions are in the [project README](../README.md#部署).
