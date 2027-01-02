@@ -1464,6 +1464,8 @@ test('P5-O5 / P5-O6 / P6-O13: the policies match the app, and nothing points out
   }
 });
 
+const heightGlobals = { queueMicrotask, getComputedStyle: (node) => node.computedStyle };
+
 test('FollowHeight skips dead pre-commit height writes, batches sibling animations in one microtask, and guards Hero flights', async () => {
   const runtimeState = { phase: 'detail-idle' };
   let heroRunning = false;
@@ -1488,7 +1490,7 @@ test('FollowHeight skips dead pre-commit height writes, batches sibling animatio
       '@/lib/heightMotion': heightMotion,
       '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
     },
-    { queueMicrotask },
+    heightGlobals,
   );
 
   const ops = [];
@@ -1510,9 +1512,9 @@ test('FollowHeight skips dead pre-commit height writes, batches sibling animatio
       setAttribute() {},
       removeAttribute() {},
       querySelector: (sel) => (hasPresence && sel === '[data-presence-key]' ? {} : null),
-      getBoundingClientRect() {
+      get computedStyle() {
         ops.push(`read:${name}`);
-        return { height: this._height };
+        return { height: `${this._height}px` };
       },
       animate(keyframes) {
         ops.push(`animate:${name}:${keyframes[0].height}->${keyframes[1].height}`);
@@ -1803,7 +1805,7 @@ test('FollowHeight ref-counts data-follow-height-running on its enclosing scroll
       '@/lib/heightMotion': heightMotion,
       '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
     },
-    { queueMicrotask },
+    heightGlobals,
   );
 
   const scrollerAttrs = new Map();
@@ -1821,8 +1823,8 @@ test('FollowHeight ref-counts data-follow-height-running on its enclosing scroll
     removeAttribute() {},
     closest: () => scroller,
     querySelector: () => null,
-    getBoundingClientRect() {
-      return { height: this._height };
+    get computedStyle() {
+      return { height: `${this._height}px` };
     },
     animate() {
       let done;
@@ -2044,7 +2046,7 @@ test('FollowHeight skips sub-1px deltas and animates >= 1px expansions', async (
       '@/lib/heightMotion': heightMotion,
       '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
     },
-    { queueMicrotask },
+    heightGlobals,
   );
 
   const ops = [];
@@ -2056,9 +2058,9 @@ test('FollowHeight skips sub-1px deltas and animates >= 1px expansions', async (
     removeAttribute() {},
     closest: () => null,
     querySelector: () => null,
-    getBoundingClientRect() {
+    get computedStyle() {
       ops.push('read');
-      return { height: this._height };
+      return { height: `${this._height}px` };
     },
     animate(keyframes) {
       ops.push(`animate:${keyframes[0].height}->${keyframes[1].height}`);

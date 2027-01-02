@@ -153,6 +153,14 @@ function hasOwnedLayoutMotion(root: HTMLElement): boolean {
   return false;
 }
 
+/** CSS height and ResizeObserver use layout pixels. A rect includes the opening dialog’s
+ *  scale, so using it as a keyframe scales twice and jumps when the box returns to auto.
+ *  Keep fractional heights too: offsetHeight rounds to a whole pixel. */
+function layoutHeight(node: HTMLElement): number {
+  const height = getComputedStyle(node).height;
+  return height.endsWith('px') ? parseFloat(height) : node.offsetHeight;
+}
+
 /**
  * The minimum content height the parent container already reserves — both CSS `min-height`
  * (`min-h-150` / `min-h-96`) and any sibling floor marker (`[data-follow-height-floor]`, such as
@@ -170,7 +178,7 @@ function parentFloorHeight(node: HTMLElement): number {
   if (row && typeof row.querySelectorAll === 'function') {
     for (const marker of row.querySelectorAll<HTMLElement>(':scope > * > [data-follow-height-floor]')) {
       if (typeof parent.contains === 'function' && parent.contains(marker)) continue;
-      floor = Math.max(floor, marker.getBoundingClientRect().height);
+      floor = Math.max(floor, layoutHeight(marker));
     }
   }
   if (floor <= 0) return 0;
@@ -265,7 +273,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     if (!unsettled(inner)) return true;
     const node = this.node;
     const floor = node ? parentFloorHeight(node) : 0;
-    const to = currentTo ?? inner.getBoundingClientRect().height;
+    const to = currentTo ?? layoutHeight(inner);
     return Math.max(to, floor) > this.heldHeight + 0.5;
   }
 
@@ -301,7 +309,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     ) {
       return;
     }
-    const from = this.run ? node.getBoundingClientRect().height : this.settled;
+    const from = this.run ? layoutHeight(node) : this.settled;
     this.settled = to;
     if (from === null) return this.stop();
     let start = Math.max(from, floor);
@@ -330,13 +338,13 @@ export default class FollowHeight extends Component<FollowHeightProps> {
   private observe() {
     const inner = this.inner;
     if (!inner || typeof ResizeObserver === 'undefined') return;
-    this.settled = inner.getBoundingClientRect().height;
+    this.settled = layoutHeight(inner);
     if (this.props.track === 'rows' && this.node) this.restHeight(this.node);
     if (typeof inner.addEventListener === 'function') {
       const onTabSettle = () => {
         const node = this.node;
         if (!node || !this.inner) return;
-        this.syncHeight(node, this.inner, this.inner.getBoundingClientRect().height);
+        this.syncHeight(node, this.inner, layoutHeight(this.inner));
       };
       inner.addEventListener('picpony:tab-settle', onTabSettle);
       this.stopTabSettle = () => inner.removeEventListener('picpony:tab-settle', onTabSettle);
@@ -417,9 +425,9 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     this.endHold();
     if (!wasHolding || !node || !inner) return;
     const floor = parentFloorHeight(node);
-    const held = Math.max(node.getBoundingClientRect().height, floor);
+    const held = Math.max(layoutHeight(node), floor);
     node.style.height = '';
-    const to = inner.getBoundingClientRect().height;
+    const to = layoutHeight(inner);
     this.settled = to;
     const end = Math.max(to, floor);
     let from = held;
@@ -460,7 +468,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
        this box in its own `componentDidUpdate` (e.g. a bottom-anchored sheet). Skipping the
        otherwise dead inline write keeps sibling `<FollowHeight>` updates as pure reads. */
     const pendingFrom = this.pendingAnimation?.from;
-    const from = pendingFrom ?? node.getBoundingClientRect().height;
+    const from = pendingFrom ?? layoutHeight(node);
     const wasRunning = this.run !== null;
     const needsCommitPin =
       this.props.track === 'rows' ||
@@ -476,7 +484,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     const node = this.node;
     if (!snapshot || !node) return;
     if (snapshot.pinned) node.style.height = '';
-    const to = node.getBoundingClientRect().height;
+    const to = layoutHeight(node);
     if (this.props.track === 'rows') {
       this.settled = to;
       node.style.height = `${to}px`;

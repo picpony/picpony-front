@@ -682,6 +682,7 @@ test('FollowHeight track never clips growing loading panes and holds primed pres
       ResizeObserver: FakeResizeObserver,
       MutationObserver: FakeMutationObserver,
       getComputedStyle: (el) => ({
+        height: `${el.offsetHeight}px`,
         minHeight: `${el._minHeight ?? 0}px`,
         paddingTop: `${(el._pad ?? 0) / 2}px`,
         paddingBottom: `${(el._pad ?? 0) / 2}px`,
@@ -779,7 +780,7 @@ test('FollowHeight track never clips growing loading panes and holds primed pres
   /* 5. Sibling sticky rail floor (`data-follow-height-floor`) prevents mid-card slicing between
      tabs shorter than the rail, `fill: 'both'` prevents end-of-run snap-back, and growing past
      the viewport bottom lifts the starting height to at least the visible viewport reach. */
-  const railFloor = { getBoundingClientRect: () => ({ height: 860 }) };
+  const railFloor = { offsetHeight: 860 };
   const rowParent = {
     _minHeight: 600,
     _pad: 48,

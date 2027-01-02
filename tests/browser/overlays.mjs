@@ -43,6 +43,7 @@ import React, {useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import Modal from '@/components/Modal';
+import FollowHeight from '@/components/FollowHeight';
 import Select from '@/components/Select';
 import Menu from '@/components/Menu';
 import CaptchaModal from '@/components/CaptchaModal';
@@ -80,6 +81,8 @@ function App(){
   const [captcha,setCaptcha]=useState(false),[value,setValue]=useState('a'),[rerenders,setRerenders]=useState(0);
   const [drawer,setDrawer]=useState(false),[detail,setDetail]=useState(false),[allowEscape,setAllowEscape]=useState(true);
   const [loose,setLoose]=useState(false),[login,setLogin]=useState(false);
+  const [contentHeight,setContentHeight]=useState(0);
+  window.showSizedModal=height=>flushSync(()=>setContentHeight(height));
   const menuAnchor=useRef(null), drawerRef=useRef(null),detailRef=useRef(null),backRef=useRef(null),looseRef=useRef(null);
   useOverlayLayer(drawer,drawerRef,{onClose:()=>setDrawer(false)});
   useOverlayLayer(detail,detailRef,{onClose:()=>setDetail(false),additionalRefs:[backRef]});
@@ -101,6 +104,9 @@ function App(){
     </main>
     {loose&&<section ref={looseRef} tabIndex={-1} role="dialog" aria-label="Loose"><button>Loose first</button><button onClick={()=>setLoose(false)}>Loose close</button></section>}
     <Modal isOpen={login} onClose={()=>setLogin(false)} title="Login" hideCloseButton><button>Login action</button></Modal>
+    <Modal isOpen={contentHeight>0} onClose={()=>setContentHeight(0)} title="Sized" hideCloseButton>
+      <FollowHeight><div id="sized-content" style={{height:contentHeight}}/></FollowHeight>
+    </Modal>
     {drawer&&<aside ref={drawerRef} tabIndex={-1} role="dialog" aria-label="Drawer"><button>Drawer first</button><button onClick={()=>setDrawer(false)}>Drawer close</button></aside>}
     {detail&&<><section ref={detailRef} tabIndex={-1} role="dialog" aria-label="Detail"><button>Detail first</button></section><button ref={backRef} onClick={()=>setDetail(false)}>Detail back</button></>}
     <Modal isOpen={outer} onClose={()=>setOuter(false)} onExited={()=>window.outerExits++} title="Outer" hideCloseButton>

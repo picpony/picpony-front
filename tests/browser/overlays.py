@@ -14,6 +14,32 @@ def run(origin):
             page.on('pageerror', lambda error: errors.append(str(error) + '\n' + (error.stack or '')))
             page.goto(origin, wait_until='networkidle')
 
+            # A fast lookup replaces the placeholder while the dialog is still scaled.
+            sizes = page.evaluate(
+                """async () => {
+                  window.overlayTier=window.listTier='standard';
+                  window.showSizedModal(100.25);
+                  const content=document.querySelector('#sized-content'), box=content.parentElement;
+                  const panel=box.closest('[role=dialog]');
+                  const scaled=content.getBoundingClientRect().height;
+                  window.showSizedModal(320.75);
+                  await Promise.resolve(); // FollowHeight batches sibling height reads.
+                  const [run]=box.getAnimations();
+                  const start=parseFloat(getComputedStyle(box).height);
+                  for(const a of panel.getAnimations()) a.finish();
+                  run.finish();
+                  const last=panel.getBoundingClientRect().height;
+                  await run.finished;
+                  const rest=panel.getBoundingClientRect().height;
+                  window.overlayTier=window.listTier='off';
+                  return {scaled,start,last,rest};
+                }"""
+            )
+            assert sizes['scaled'] < 100 and sizes['start'] == 100.25, sizes
+            assert abs(sizes['last'] - sizes['rest']) < 0.1, sizes
+            page.keyboard.press('Escape')
+            expect(page.get_by_role('dialog', name='Sized')).not_to_be_visible()
+
             page.get_by_role('button', name='Open modal', exact=True).click()
             outer = page.get_by_role('dialog', name='Outer', exact=True)
             expect(outer).to_be_focused()
@@ -386,7 +412,7 @@ def run(origin):
 
             assert not errors, errors
             print(
-                'PASS: modal Tab boundaries, portal focus, topmost Escape, simultaneous nesting and paint order, '
+                'PASS: modal height handoff, Tab boundaries, portal focus, topmost Escape, simultaneous nesting and paint order, '
                 'same-task portal open/reopen, upward placement, reversal, real editor Tab, menu Tab exits, '
                 'callback updates, disabled Escape, nested restoration, '
                 'drawer/detail isolation, uncontained layer beside live chrome, captcha failure/retry/cancel, '
