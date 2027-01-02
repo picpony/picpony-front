@@ -174,7 +174,7 @@ export const modeFields: FieldSpec[] = [
     options: [
       { value: 'off', label: '关闭智能解析' },
       { value: 'legacy', label: '本机召回模型' },
-      { value: 'qwen', label: 'Qwen 智能解析' },
+      { value: 'qwen', label: '智能解析' },
     ],
   },
 ];

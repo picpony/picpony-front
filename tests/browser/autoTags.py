@@ -283,6 +283,7 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         assert writes[-1] == dict(revision=2, auto_tag_model_id="model-1"), writes
 
         tab("智能搜索模型")
+        expect(page.get_by_text("启用智能解析后，搜索词可能会发送给所选供应商。", exact=False)).to_be_visible()
         cloud = page.get_by_role("combobox", name="智能搜索云端模型")
         cloud.click()
         page.get_by_role("option", name="星云工作室 · 图像识别 · test-model-0-1").click()
@@ -309,7 +310,7 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         assert snapshot["harness"]["auto_tag_ready"]
 
         page.goto(base + "/admin?tab=semantic", wait_until="networkidle")
-        expect(page.get_by_role("combobox", name="解析模型")).to_have_text("Qwen 智能解析")
+        expect(page.get_by_role("combobox", name="解析模型")).to_have_text("智能解析")
         expect(page.get_by_role("heading", name="搜索反馈")).to_be_visible()
         expect(page.get_by_label("模型密钥", exact=True)).to_have_count(0)
         button("前往模型配置").click()
