@@ -10,11 +10,14 @@ import {
   useMemo,
   useRef,
   useState,
+  useTransition,
 } from 'react';
 import { flushSync } from 'react-dom';
 import { MdTune } from '@/components/icons/common';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { getBrowsingSettings } from '@/lib/api/client';
+import { galleryBlock } from '@/lib/api/galleryScheduler';
+import { canSeedHomePage } from '@/lib/feedKeys';
 import { MOTION_SPEED_SCALE, useMotionTier } from '@/lib/appearance';
 import { SKIP, useResource } from '@/lib/resource';
 import { DEFAULT_BROWSING_FINGERPRINT } from '@/lib/searchQuery';
@@ -31,13 +34,13 @@ import {
   useBrowsingFingerprint,
 } from '@/lib/resources';
 import type { FeaturedSeed, FeedSeed } from '@/lib/feed.server';
-import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
+import { apiErrorMessage, apiErrorStatus, isRetryable } from '@/lib/api/errors';
 import { isImageHeroTransitionRunning, waitForImageHeroTransition } from '@/lib/hero/runtime';
 import { createPagedSequence, type SequencePage } from '@/lib/imageSequence';
 import { scrollCardIntoView, waitForCard } from '@/lib/masonry';
 import { runWhenIdle } from '@/lib/utils';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
-import { homeTabOf } from '@/lib/tabIntent';
+import { homeTabOf, homeTabSettled } from '@/lib/tabIntent';
 import { scrollAppToElement, shiftScroll } from '@/lib/scrollTo';
 import { useMounted } from '@/lib/overlay';
 import { useDeferredLoading } from '@/lib/hooks';
@@ -236,7 +239,6 @@ function PagedImages<T>({
   notice,
   empty,
   failureTitle,
-  onRetry,
 }: {
   /** Which list this is (view, sort, fingerprint): pages of one list share it. */
   listKey: string;
@@ -257,7 +259,6 @@ function PagedImages<T>({
   notice?: (data: T) => React.ReactNode;
   empty: (data: T) => React.ReactNode;
   failureTitle: string;
-  onRetry: () => void;
 }) {
   /* The list's element as state rather than a ref: `reveal` looks its cards up in it, and the
      sequence that carries `reveal` is built during render. */
@@ -314,25 +315,12 @@ function PagedImages<T>({
      refresh of the page on screen is a new object with the same rows, and must not flash the dim. */
   const settling = shownPage !== dataPage;
 
-  const noData = data === undefined && !read.error;
-  const [firstPaint, setFirstPaint] = useState(() => !mounted && noData);
-  if (firstPaint && !noData) setFirstPaint(false);
-  /* Clicking 重试 after an error forces a fresh network read: show the loading grid immediately
-     rather than hiding behind the 180ms warm-cache deferral (which blanked the list under the
-     reloading banner). Cleared once data lands or the user switches list/filter. */
-  const [retryState, setRetryState] = useState<{ key: string; immediate: boolean }>({
-    key: listKey,
-    immediate: false,
-  });
-  const retrying = retryState.key === listKey && retryState.immediate;
-  if (retryState.key !== listKey) {
-    setRetryState({ key: listKey, immediate: data === undefined && Boolean(read.error) });
-  } else if (data !== undefined && retryState.immediate) {
-    setRetryState({ key: listKey, immediate: false });
-  } else if (data === undefined && Boolean(read.error) && !retryState.immediate) {
-    setRetryState({ key: listKey, immediate: true });
-  }
-  const deferredSkeleton = useDeferredLoading(noData && !retrying);
+  // First paint and a retry with no rows skip the warm-cache delay until this list has data.
+  const [immediateKey, setImmediateKey] = useState(!mounted && data === undefined ? listKey : null);
+  const immediate = data === undefined && (immediateKey === listKey || Boolean(read.error));
+  const nextKey = immediate ? listKey : null;
+  if (immediateKey !== nextKey) setImmediateKey(nextKey);
+  const deferredSkeleton = useDeferredLoading(data === undefined && !immediate);
 
   const images = useMemo(() => (data === undefined ? [] : pick(data)), [data, pick]);
   const pageCount = data === undefined ? undefined : totalPages?.(data);
@@ -357,7 +345,7 @@ function PagedImages<T>({
           size="pane"
           title={failureTitle}
           message={apiErrorMessage(read.error)}
-          onRetry={isRetryable(read.error) ? onRetry : undefined}
+          onRetry={isRetryable(read.error) ? read.refresh : undefined}
         />
       );
     }
@@ -367,7 +355,7 @@ function PagedImages<T>({
        the arriving pane at 0px, so the tab machinery clamped the page to that length and pulled
        it up — from 411 to 51 at 1440, to the very top on a phone. Hidden until the moment passes,
        so a warm answer still never flashes a skeleton; its fade starts when it is shown. */
-    const visible = firstPaint || retrying || deferredSkeleton;
+    const visible = immediate || deferredSkeleton;
     return (
       <div className={visible ? undefined : 'invisible'}>
         <ImageGridSkeleton entrance={visible} paused={!visible} />
@@ -391,7 +379,7 @@ function PagedImages<T>({
             size="inline"
             title={`第 ${page} 页加载失败`}
             message={apiErrorMessage(read.error)}
-            onRetry={isRetryable(read.error) ? onRetry : undefined}
+            onRetry={isRetryable(read.error) ? read.refresh : undefined}
           />
         </div>
       )}
@@ -522,23 +510,92 @@ function useReveal(
 
 const feedImages = (data: { images: PonyImage[] }) => data.images;
 
+// The feed stays mounted under other tabs and the picture viewer. Never refresh those routes.
+function canRetryFeedPage(page: number) {
+  const { pathname, search } = window.location;
+  const params = new URLSearchParams(search);
+  return (
+    pathname === '/' &&
+    homeTabSettled('gallery') &&
+    params.get('view') !== 'discussed' &&
+    searchPage(params.get('page')) === page &&
+    navigator.onLine !== false &&
+    !galleryBlock().until
+  );
+}
+
+/** Recover a cold turn without replacing the document or adding history. */
+function useFeedPage(
+  args: { page: number; sort: string; fp: string },
+  enabled: boolean,
+  seed: FeedSeed | null,
+  reloadBanner: () => void,
+) {
+  const { page, sort, fp } = args;
+  const read = useResource(homeFeed, enabled ? args : SKIP, {
+    keepPrevious: `${sort}:${fp}`,
+    initial: seed ?? undefined,
+  });
+  const { error, isPrevious, refresh } = read;
+  const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
+  const [retriedPage, setRetriedPage] = useState<number | null>(null);
+  const manualRetryError = useRef<unknown>(undefined);
+
+  // A retry can produce a different error. Rearm only when the turn ends or the page changes.
+  if (retriedPage !== null && (retriedPage !== page || !isPrevious)) setRetriedPage(null);
+  const failedTurn = isPrevious && Boolean(error);
+  const autoRetry = failedTurn && retriedPage === null && isRetryable(error) && apiErrorStatus(error) !== 429;
+
+  const retryInBrowser = useCallback(() => {
+    refresh();
+    if (page === 1) reloadBanner();
+  }, [page, refresh, reloadBanner]);
+
+  const retryTurn = useCallback(
+    (mode: 'auto' | 'manual') => {
+      // A foreground read may already have superseded a failed prefetch.
+      if (homeFeed.peek({ page, sort, fp }).error !== error) return;
+      startRefresh(() => {
+        setRetriedPage(page);
+        if (!canRetryFeedPage(page)) return;
+        if (!canSeedHomePage(page, sort)) return refresh();
+        if (mode === 'manual') manualRetryError.current = error;
+        router.refresh();
+      });
+    },
+    [page, sort, fp, error, refresh, router],
+  );
+
+  useEffect(() => {
+    if (refreshing) return;
+    if (autoRetry) return retryTurn('auto');
+
+    // Only a manual refresh may fall back if the server returned no matching seed.
+    const failure = manualRetryError.current;
+    manualRetryError.current = undefined;
+    if (failure && failure === error && canRetryFeedPage(page)) retryInBrowser();
+  }, [autoRetry, refreshing, page, error, retryTurn, retryInBrowser]);
+
+  if (!error) return read;
+  if (autoRetry || (failedTurn && refreshing)) return { ...read, isLoading: true, error: undefined };
+  return { ...read, refresh: failedTurn ? () => retryTurn('manual') : retryInBrowser };
+}
+
 function FeedList({
   seed,
   page,
   setPage,
   turnPage,
   enabled,
-  onRetry,
+  reloadBanner,
 }: {
   seed: FeedSeed | null;
   page: number;
   setPage: (page: number) => void;
   turnPage: (page: number) => void;
   enabled: boolean;
-  /** Also re-requests the 近日推荐 banner: the feed's 重试 is the one pressed when Derpibooru
-   *  was unreachable, and a retry that brought back only the grid left the banner's failure
-   *  plate standing above it. */
-  onRetry: () => void;
+  reloadBanner: () => void;
 }) {
   /* First render uses exactly what the server used, so hydration matches the HTML — the
      whole reason these are `useState` seeded from the prop rather than direct
@@ -581,16 +638,7 @@ function FeedList({
     };
   }, [setPage]);
 
-  /* `keepPrevious`: turning a page must not unmount the grid — the scroller collapses,
-     the browser clamps `scrollTop`, and the page snaps to the very top.
-     Retention is scoped to the fingerprint: a page turn keeps its rows, but a hidden-tag or
-     filter change must never keep the previous answer on screen — those rows are exactly
-     what the user just asked not to see. The seed carries its own key, so it applies only
-     to the page it was read for. */
-  const read = useResource(homeFeed, enabled && (seed || preferencesReady) ? { page, sort, fp } : SKIP, {
-    keepPrevious: fp,
-    initial: seed ?? undefined,
-  });
+  const read = useFeedPage({ page, sort, fp }, enabled && (seed !== null || preferencesReady), seed, reloadBanner);
 
   const readPage = useCallback((target: number) => homeFeed.read({ page: target, sort, fp }), [sort, fp]);
   const reveal = useReveal(readPage, page, setPage);
@@ -624,10 +672,6 @@ function FeedList({
       onPrefetchPage={(next) => homeFeed.prefetch({ page: next, sort, fp })}
       sequenceFor={sequenceFor}
       failureTitle="图片加载失败"
-      onRetry={() => {
-        read.refresh();
-        onRetry();
-      }}
       empty={() =>
         page > 1 ? (
           <EmptyState
@@ -736,7 +780,6 @@ function DiscussedList({
       sequenceFor={sequenceFor}
       siteComments={(data) => data.comments}
       failureTitle="本站讨论加载失败"
-      onRetry={read.refresh}
       notice={(data) =>
         data.filtered > 0 || data.missing > 0 ? (
           /* Nothing disappears silently (C11): a page that came back short says why. */
@@ -955,7 +998,7 @@ function GalleryPane({
             setPage={setFeedPage}
             turnPage={turnPage}
             enabled={enabled}
-            onRetry={reloadBanner}
+            reloadBanner={reloadBanner}
           />
         </TabPane>
         {discussedMounted && (

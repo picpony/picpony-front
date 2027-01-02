@@ -87,6 +87,10 @@ Commit both fields before validation. Count and submit each resolved `artist:nam
 
 ### Home cache and filtering
 
+If a cold page turn in `全部` fails, keep the previous rows and retry once before showing a retryable error. Do not retry automatically when offline, rate-limited, paused or no longer on that feed page.
+
+For pages eligible for [SSR seeds](#ssr-seeds), refresh the current route without reloading the document or adding history. Accept only a matching page, sort and browsing fingerprint. If no matching seed arrives, only a manual `重试` may fall back to the browser, and only while the same failure is still visible. Other pages retry in the browser directly.
+
 The home feed uses a 120-second process memo with an inner `no-store` fetch. [Anonymous gallery reads](../lib/derpi.server.ts) for the feed, featured image and direct picture page share a process-local backoff. Their 2.5-second request budget includes checking [gallery protection](request-lines.md#gallery-scheduler). Reuse only a shared bootstrap deadline less than five seconds old; otherwise coalesce concurrent anonymous status checks without caching the result. Never share an address-specific answer. A `500` or `501` uses the gallery protection deadline. A `429` or other 5xx pauses new upstream reads for at least 15 seconds, respecting a longer `Retry-After`. A late response cannot shorten the pause.
 
 Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerprint. A forum deep link leaves the hidden gallery to its idle read. Seeded rows trim unused upstream fields before entering the memo and keep canonical `derpicdn.net` URLs.
@@ -198,6 +202,8 @@ Add a setting through one registry entry. Mirror SSR-visible values into cookies
 ## Verification
 
 Run `bun run check`. Read or prefetch changes also need `bun run net:audit`; paging changes need `bun run net:scroll`.
+
+After a production build, run `node tests/browser/run.mjs --script=tests/browser/galleryPaging.py` to check one automatic retry per turn, manual recovery, refusals and history.
 
 After `bun run build`, run `node tests/browser/run.mjs --detail-access` to check restricted direct visits, delayed account verification, filter changes and logout with synthetic images.
 

@@ -930,6 +930,7 @@ test('HomeContent FeedList waits for fingerprint, resets page on filter change, 
       react: {
         ...homeHooks.dependencies.react,
         useDeferredValue: (value) => value,
+        useTransition: () => [false, (run) => run()],
         Component: class Component {},
       },
       'next/navigation': { useRouter: () => ({ push() {} }), usePathname: () => '/' },
@@ -967,7 +968,7 @@ test('HomeContent FeedList waits for fingerprint, resets page on filter change, 
       setPage: onHomePageChange,
       turnPage: assert.fail,
       enabled: true,
-      onRetry() {},
+      reloadBanner() {},
     });
   homeHooks.render(renderHome);
   assert.equal(homeArgs.at(-1), 'SKIP', 'missing SSR seed must wait for the device fingerprint');
@@ -986,10 +987,73 @@ test('HomeContent FeedList waits for fingerprint, resets page on filter change, 
   assert.deepEqual(homePageChanges, [1], 'a live filter change turns the list back to its first page');
   assert.equal(homeArgs.at(-1).page, 1);
   homeHooks.render(() =>
-    FeedList({ seed: null, page: 1, setPage: onHomePageChange, turnPage: assert.fail, enabled: false, onRetry() {} }),
+    FeedList({
+      seed: null,
+      page: 1,
+      setPage: onHomePageChange,
+      turnPage: assert.fail,
+      enabled: false,
+      reloadBanner() {},
+    }),
   );
   assert.equal(homeArgs.at(-1), 'SKIP', 'a gallery waiting behind the forum reads nothing (R12-006)');
   homeHooks.dispose();
+});
+
+test('home retries respect the current request, rate limits and the active tab', async () => {
+  const { windowMock } = createWindowFixture('https://example.test/?page=2');
+  const ui = harness();
+  const requests = [];
+  let pending = false;
+  const read = {
+    isPrevious: true,
+    error: new apiErrors.ApiError('http', { status: 429 }),
+    refresh: () => requests.push('browser'),
+  };
+  let current = read;
+  const { testComponent: useFeedPage } = load(
+    'app/HomeContent.tsx',
+    {
+      ...ui.dependencies,
+      react: { ...ui.react, Component: class {}, useTransition: () => [pending, (run) => run()] },
+      'next/navigation': { useRouter: () => ({ refresh: () => requests.push('route') }) },
+      '@/lib/api/errors': apiErrors,
+      '@/lib/api/galleryScheduler': { galleryBlock: () => ({ until: 0 }) },
+      '@/lib/feedKeys': load('lib/feedKeys.ts'),
+      '@/lib/searchState': searchState,
+      '@/lib/tabIntent': load('lib/tabIntent.ts', {}, { window: windowMock }),
+      '@/lib/resource': { useResource: () => read },
+      '@/lib/resources': { homeFeed: { peek: () => current } },
+    },
+    { window: windowMock, navigator: { onLine: true } },
+    'useFeedPage',
+  );
+  const render = async () => {
+    const result = ui.render(() => useFeedPage({ page: 2, sort: 'score', fp: 'fp' }, true, null, assert.fail));
+    await ui.effects();
+    return result;
+  };
+
+  assert.equal((await render()).error.status, 429, 'a rate limit must not cause a route refresh');
+  read.error = new apiErrors.ApiError('network');
+  current = { isLoading: true };
+  await render();
+  assert.deepEqual(requests, [], 'a failed prefetch has already been superseded');
+
+  current = read;
+  read.error = new apiErrors.ApiError('timeout');
+  assert.equal((await render()).isLoading, true);
+  assert.deepEqual(requests, ['route']);
+  const failed = await render();
+  assert.equal(failed.error, read.error);
+  failed.refresh();
+  pending = true;
+  await render();
+  windowMock.history.pushState(null, '', '/?tab=forum');
+  pending = false;
+  await render();
+  assert.deepEqual(requests, ['route', 'route'], 'a late manual retry must not refetch a hidden feed');
+  ui.dispose();
 });
 
 test('AdminConsole tab switches replace address and never overwrite a later route', (t) => {

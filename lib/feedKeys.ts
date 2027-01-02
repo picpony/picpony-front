@@ -7,6 +7,13 @@
  * module whose exports a Server Component cannot call) both import it.
  */
 
+/** Keep deep links from filling the server memo. Random order belongs to one document. */
+const MAX_SEEDED_PAGE = 20;
+
+export function canSeedHomePage(page: number, sort: string): boolean {
+  return Number.isSafeInteger(page) && page >= 1 && page <= MAX_SEEDED_PAGE && sort !== 'random';
+}
+
 /** `homeFeed`'s key: the sort, the page and the browsing fingerprint. */
 export function homeFeedKey(page: number, sort: string, fp: string): string {
   return `${sort}:${page}:${fp}`;

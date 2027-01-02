@@ -7,7 +7,7 @@ import {
   UNMIRRORABLE_FINGERPRINT,
 } from '@/lib/searchQuery';
 import type { ApiResponse, PonyImage } from '@/lib/types/image';
-import { featuredKey, homeFeedKey } from '@/lib/feedKeys';
+import { canSeedHomePage, featuredKey, homeFeedKey } from '@/lib/feedKeys';
 import { createServerMemo } from '@/lib/serverMemo';
 import { readBlockFilters, readPublicBlacklist } from '@/lib/blockFilters.server';
 import { withBlockFiltersFingerprint, type BlockFilters, type PublicBlacklist } from '@/lib/blockFilters';
@@ -40,10 +40,6 @@ const REVALIDATE_S = 120;
 
 /** Matches `featuredImage`'s own TTL: the featured picture changes once a day. */
 const FEATURED_TTL_MS = 10 * 60 * 1000;
-
-/** The deepest page a document seeds. A deep link past it reads on the client like any page
- *  turn, so a crawler walking `?page=` cannot fill the memo with one visit per page. */
-const MAX_SEEDED_PAGE = 20;
 
 /** `lib/api/derpi.ts`'s `getImages` uses 50, and the client's `hasMore` test compares against it. */
 const PER_PAGE = 50;
@@ -111,8 +107,7 @@ const read = createServerMemo<[string, string, number, BlockFilters, PublicBlack
 export async function readHomeFeed(fp: string, sort: string, page = 1): Promise<FeedSeed | null> {
   if (fp === UNMIRRORABLE_FINGERPRINT) return null;
   const field = parseSortField(sort);
-  if (field === 'random') return null;
-  if (!Number.isSafeInteger(page) || page < 1 || page > MAX_SEEDED_PAGE) return null;
+  if (!canSeedHomePage(page, field)) return null;
   const [filters, blacklist] = await Promise.all([readBlockFilters(), readPublicBlacklist()]);
   return read(withBlockFiltersFingerprint(fp, filters, blacklist), field, page, filters, blacklist);
 }
