@@ -2,6 +2,7 @@
 import os
 from hashlib import sha512
 from io import BytesIO
+from random import Random
 from urllib.parse import urlsplit
 
 from PIL import Image
@@ -15,20 +16,87 @@ EDGE = "https://derpicdn.muyni.dpdns.org"
 RELAY = "/api/media"
 REMOTE_RELAY = os.environ.get("NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN", "").rstrip("/")
 LINES = [DIRECT, EDGE, RELAY] + ([REMOTE_RELAY] if REMOTE_RELAY else [])
-FULL = "/img/2024/1/1/3000/full.png"
+
+
+def stream_image(image, *, jpeg):
+    # Both files exceed 4 MiB and have predictable row offsets in the red upper half.
+    encoded = BytesIO()
+    if jpeg:
+        dim = 2200
+        noise = Random(42).randbytes(dim * dim)
+        green = Image.frombytes("L", (dim, dim), noise).point(lambda v: v // 4)
+        picture = Image.merge("RGB", (Image.new("L", green.size, 225), green, Image.new("L", green.size, 45)))
+        picture.save(encoded, format="JPEG", quality=94, subsampling=0)
+        image["representations"]["full"] = image["representations"]["full"].replace(".png", ".jpg")
+        image["format"] = "jpg"
+    else:
+        dim = 1200
+        picture = Image.new("RGB", (dim, dim), (230, 32, 32))
+        picture.paste((32, 32, 230), (0, dim // 2, dim, dim))
+        picture.save(encoded, format="PNG", compress_level=0)
+    image.update(width=dim, height=dim, aspect_ratio=1)
+    return encoded.getvalue()
+
+
+def gate_range_reads(page):
+    # Playwright fulfills a response all at once. Release both bodies in each wave
+    # together so sending a large fixture to the browser cannot stall one lane.
+    page.add_init_script("""{
+        const fetch = window.fetch;
+        window.rangeReads = [];
+        window.fetch = async (...args) => {
+            const res = await fetch(...args);
+            if (res.status !== 206 || !res.url.includes("/3000/full.")) return res;
+            const bytes = new Uint8Array(await res.arrayBuffer());
+            let start = 0;
+            return new Response(new ReadableStream({start(controller) {
+                window.rangeReads.push(fraction => {
+                    const end = Math.floor(bytes.length * fraction);
+                    controller.enqueue(bytes.subarray(start, end));
+                    start = end;
+                    if (end === bytes.length) controller.close();
+                });
+            }}), res);
+        };
+    }""")
+
+
+def check_scans(page, viewer):
+    def advance(fraction):
+        page.wait_for_function("window.rangeReads.length === 2", timeout=6000)
+        page.evaluate("""fraction => {
+            const reads = window.rangeReads;
+            if (fraction === 1) window.rangeReads = [];
+            reads.forEach(push => push(fraction));
+        }""", fraction)
+
+    painted = """row => {
+        const canvas = document.querySelector(".yarl__slide_current canvas");
+        if (!canvas?.width || !canvas.height) return false;
+        const [r, g, b, alpha] = canvas.getContext("2d")
+            .getImageData(canvas.width / 2, canvas.height * row, 1, 1).data;
+        return alpha === 255 && r > 160 && g + b < 160;
+    }"""
+    # Two partial openings, the joined prefix, then halfway through both tails.
+    for fraction, row in [(0.25, 1 / 80), (0.75, 1 / 16), (1, 1 / 8), (0.5, 1 / 3)]:
+        assert not page.evaluate(painted, row), f"row {row} painted across a gap"
+        advance(fraction)
+        page.wait_for_function(painted, arg=row, polling="raf", timeout=4000)
+        assert not viewer.count(), "the verified image must not replace a partial scan"
+    expect(page.locator(".yarl__slide_current canvas")).to_be_visible()
+    advance(1)
 
 
 def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal"):
     fixtures = GalleryFixtures(base, fixtures_url)
     image = image_record(3000)
-    data = fixtures.png(3000).ljust(2_233_183, bytes([79]))
-    if scenario == "stream":
-        # The first two ranges contain the red top, not a complete PNG.
-        picture = Image.new("RGB", (1200, 1200), (230, 32, 32))
-        picture.paste((32, 32, 230), (0, 600, 1200, 1200))
-        encoded = BytesIO()
-        picture.save(encoded, format="PNG", compress_level=0)
-        data = encoded.getvalue()
+    stream = scenario in ("stream", "stream-jpeg")
+    if stream:
+        data = stream_image(image, jpeg=scenario == "stream-jpeg")
+    else:
+        data = fixtures.png(3000).ljust(2_233_183, bytes([79]))
+    full = urlsplit(image["representations"]["full"]).path
+    mime = "image/jpeg" if image["format"] == "jpg" else "image/png"
     image.update(size=len(data), sha512_hash=sha512(data).hexdigest())
     if scenario == "short-png":
         # Like #3268565, the direct PNG has been repacked without updating the API proof.
@@ -38,7 +106,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         data = encoded.getvalue()
         image.update(size=1_901_082, width=640, height=640, aspect_ratio=1)
     if scenario == "alias":
-        image["representations"].update(medium=DIRECT + FULL, large=DIRECT + FULL)
+        image["representations"].update(medium=DIRECT + full, large=DIRECT + full)
     transfers, detail_reads, held = [], [], []
     errors = []
 
@@ -64,7 +132,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         body, status = fixtures.png(3000), 200
         if path.endswith("/3000/large.png"):
             detail_reads.append(origin)
-        if path == FULL:
+        if path == full:
             value = req.headers.get("range")
             transfers.append((origin, value, req.resource_type))
             if scenario == "quota" and origin == selected:
@@ -77,23 +145,18 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
                     intercept.fulfill(status=416, headers={**headers, "Content-Range": f"bytes */{len(data)}"})
                     return
                 b = min(b, len(data) - 1)
-                if not released and ((scenario == "save-first" and len(transfers) <= 2) or
-                                     (scenario == "stream" and a >= 1024 * 1024)):
+                if scenario == "save-first" and len(transfers) <= 2:
                     held.append((intercept, a, b))
                     return
                 body, status = data[a:b + 1], 206
                 headers["Content-Range"] = f"bytes {a}-{b}/{len(data)}"
                 if origin in (EDGE, REMOTE_RELAY):
                     headers["Access-Control-Expose-Headers"] = "Content-Range"
-        intercept.fulfill(status=status, content_type="image/png", headers=headers, body=body)
-
-    released = False
+        intercept.fulfill(status=status, content_type=mime if path == full else "image/png", headers=headers, body=body)
 
     def release():
-        nonlocal released
-        released = True
         for req, start, end in held:
-            req.fulfill(status=206, content_type="image/png", body=data[start:end+1],
+            req.fulfill(status=206, content_type=mime, body=data[start:end+1],
                         headers={"Access-Control-Allow-Origin": "*",
                                  "Content-Range": f"bytes {start}-{end}/{len(data)}"})
 
@@ -103,9 +166,12 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         storage["picpony_media_acceleration"] = cookies["mediaAcceleration"] = "true"
     if selected in (RELAY, REMOTE_RELAY):
         storage["picpony_media_method"] = cookies["mediaMethod"] = "relay" if selected == RELAY else "taiwan"
-    context = create_context(browser, base, storage=storage, cookies=cookies, route_handler=route)
+    context = create_context(browser, base, storage=storage, cookies=cookies, route_handler=route,
+                             device_scale_factor=2 if stream else None)
     try:
         page = context.new_page()
+        if stream:
+            gate_range_reads(page)
         if scenario == "no-decoder":
             page.add_init_script("Object.defineProperty(window, 'ImageDecoder', {value: undefined})")
         page.on("pageerror", lambda err: errors.append(str(err)))
@@ -133,20 +199,8 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
             assert initial.value.path().read_bytes() == data
         else:
             zoom.click()
-        if scenario == 'stream' and split:
-            preview = page.locator(".yarl__slide_current canvas")
-            expect(preview).to_be_visible(timeout=6000)
-            # The first scan may not yet reach this row. Read the canvas on each
-            # frame without waiting for the slide animation to settle for a screenshot.
-            page.wait_for_function("""() => {
-                const canvas = document.querySelector(".yarl__slide_current canvas");
-                if (!canvas?.width || !canvas.height) return false;
-                const [r, g, b, alpha] = canvas.getContext("2d")
-                    .getImageData(canvas.width / 2, canvas.height / 8, 1, 1).data;
-                return alpha === 255 && r > 160 && g + b < 160;
-            }""", polling="raf", timeout=6000)
-            assert not viewer.count() and held, transfers
-            release()
+        if stream and split:
+            check_scans(page, viewer)
         expect(viewer).to_be_visible(timeout=10000)
         viewer.evaluate("img => img.decode()")
         if scenario == 'no-decoder':
@@ -157,7 +211,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
                 dispatchEvent(new StorageEvent('storage', { key, newValue: 'worker' }));
             }""")
             expect(page.locator('img.image-detail-final')).to_have_attribute('src', EDGE + '/img/2024/1/1/3000/large.png')
-            expect(viewer).to_have_attribute('src', selected + FULL)
+            expect(viewer).to_have_attribute('src', selected + full)
         native_lines = [DIRECT] if scenario == 'alias' else [selected]
         if scenario == 'quota':
             native_lines.append(DIRECT)
@@ -174,8 +228,8 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
             assert viewer.get_attribute("src").startswith("blob:"), transfers
             assert all(value and kind == "fetch" for _, value, kind in transfers), transfers
             assert set(t[0] for t in transfers) == {DIRECT, selected}, transfers
-            if scenario == "stream":
-                assert 3 <= len(transfers) <= 4, transfers
+            if stream:
+                assert len(transfers) == 4, transfers
                 assert (DIRECT, "bytes=0-524287", "fetch") in transfers, transfers
                 assert (selected, "bytes=524288-1048575", "fetch") in transfers, transfers
             else:
@@ -192,7 +246,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
                 cursor = end + 1
             assert cursor == len(data), ranges
         elif scenario == 'alias':
-            expect(viewer).to_have_attribute('src', DIRECT + FULL)
+            expect(viewer).to_have_attribute('src', DIRECT + full)
             assert all(t == (DIRECT, None, 'image') for t in transfers), transfers
         else:
             assert transfers == [(line, None, 'image') for line in native_lines], transfers
@@ -200,7 +254,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         before = len(transfers)
         with page.expect_download(timeout=8000) as download:
             page.locator(".yarl__toolbar").get_by_role("button", name="下载原图").click()
-        assert download.value.suggested_filename == "3000.png"
+        assert download.value.suggested_filename == "3000." + image["format"]
         assert download.value.path().read_bytes() == data
         if split:
             assert len(transfers) == before, transfers
@@ -224,5 +278,5 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     if REMOTE_RELAY:
         check(browser, base, fixtures_url, REMOTE_RELAY, True, scenario="quota")
     check(browser, base, fixtures_url, DIRECT, True, scenario="short-png")
-    for scenario in ("stream", "no-decoder", "quota", "ignore-range", "save-first", "alias"):
+    for scenario in ("stream", "stream-jpeg", "no-decoder", "quota", "ignore-range", "save-first", "alias"):
         check(browser, base, fixtures_url, RELAY, True, scenario=scenario)
