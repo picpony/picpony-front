@@ -71,7 +71,16 @@ function sourcePrefix(src: string) {
   }
 }
 
-/** Relay responses are no-store: a speculative image cannot count on cache reuse. */
+/** Reject ambiguous or stale freshness instead of extending it while relaying or assembling. */
+export function originalMaxAge(policy: string) {
+  if (/no-store|no-cache/i.test(policy)) return 0;
+  const ages = policy.split(',').filter((part) => /^\s*max-age\b/i.test(part));
+  if (!ages.length) return undefined;
+  const seconds = Number(/^\s*max-age=(\d+)\s*$/i.exec(ages[0])?.[1]);
+  return ages.length === 1 && Number.isSafeInteger(seconds) ? seconds : 0;
+}
+
+/** Do not speculate on a relay: only eligible originals can opt into private browser caching. */
 export function isRelayMediaUrl(src: string) {
   return (
     src.startsWith(LOCAL_RELAY_PATH + '/img/') ||

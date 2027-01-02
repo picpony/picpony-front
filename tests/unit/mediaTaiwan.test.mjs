@@ -42,7 +42,12 @@ async function fixture(t) {
     if (req.headers.get('Range'))
       return new Response(new Uint8Array(32), {
         status: 206,
-        headers: { ...headers, 'Content-Range': 'bytes 0-31/70000' },
+        headers: {
+          ...headers,
+          'Content-Range': 'bytes 0-31/70000',
+          'Cache-Control': 'public, max-age=7200',
+          Age: '60',
+        },
       });
     return new Response(new Uint8Array(70000), { headers: { ...headers, 'Content-Length': '70000' } });
   });
@@ -89,6 +94,11 @@ test('the remote relay debits both directions, exposes valid ranges and stops at
   const part = await request(file, { ...site, Range: 'bytes=0-31' });
   assert.equal(part.status, 206);
   assert.match(part.headers.get('access-control-expose-headers'), /Content-Range/);
+  assert.match(part.headers.get('access-control-expose-headers'), /Age/);
+  assert.equal(part.headers.get('cache-control'), 'private, max-age=7200, no-transform');
+  assert.equal(part.headers.get('age'), '60');
+  assert.equal(part.headers.get('access-control-allow-origin'), '*');
+  assert.equal(part.headers.has('vary'), false);
   assert.equal(part.headers.get('content-range'), 'bytes 0-31/70000');
   assert.equal((await part.arrayBuffer()).byteLength, 32);
   const balance = debit + 32768 + 2 * 65536;

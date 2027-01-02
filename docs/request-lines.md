@@ -81,7 +81,7 @@ Use `useMediaUrl()` for large rendered media and `currentMediaUrl()` for matchin
 
 ### Original image connection
 
-Resolve a confirmed open, Save or ZIP entry once. Never probe with HEAD, race whole files or change the chosen lines during a transfer. The browser negotiates the connections. Keep share URLs and source records canonical.
+Resolve a confirmed open, Save or ZIP entry once. Never probe with HEAD, race whole files or change the chosen lines during a transfer. The browser negotiates the connections. Keep share URLs and source records canonical. The table describes [cache misses](#original-reuse).
 
 | Mode | Requests |
 | --- | --- |
@@ -93,13 +93,23 @@ Resolve a confirmed open, Save or ZIP entry once. Never probe with HEAD, race wh
 
 A new parallel viewer also requires a still image and `ImageDecoder`. Otherwise use the native image. Pin the requested URL for the preload, viewer and Save until close, including after a preference change in another tab. If detail and original name the same file, keep the detail route. A native Save uses an ordinary GET so the browser can reuse a cacheable response. A parallel viewer and Save share one transfer in either order. Closing the viewer cancels work unless a save still needs it.
 
+### Original reuse
+
+Check [detail access](data-requests.md#picture-detail-access) before offering a viewer or Save. For an eligible public original with a published size and SHA-512, both viewer modes and single-file saves (including from favourites) use the [verified file cache](../lib/originalCache.ts). Key the entry by canonical URL, size and digest, not by acceleration or parallel preferences. A miss keeps the original load mode: the native viewer preloads the selected URL, while parallel ranges can reuse a fresh whole-file HTTP cache entry. A whole-file recovery bypasses HTTP caching. Never fetch an extra copy to populate a cache.
+
+- Keep completed, full-length files only. Never store a partial response, a short PNG recovery, a decoded surface or a `blob:` URL. Each viewer releases its own URL. Do not reuse `no-store`, `no-cache` or stale responses.
+- The document memo holds up to 64 MiB for at most five minutes, least recently used first for eviction. Clear it on page exit.
+- Only if all contributing responses have explicit freshness, asynchronously store the verified `Blob` as a full `200` in `picpony-originals-v1` (Cache Storage). Calculate freshness when headers arrive, using `max-age` or `Expires`, `Date` and `Age` where available. Use the earliest expiry, capped at seven days. A whole-file retry replaces the discarded ranges’ policy. Trim oldest writes first to 256 MiB. A later open rechecks length, type and SHA-512. Invalid entries, blocked storage and quota failures must not block a network load or fail a save. Changing sessions invalidates both layers, even outside the viewer. Editing the current profile does not.
+- Cache Storage is separate from the browser HTTP cache. The [service worker](offline.md#service-worker-scope) does not intercept these requests. Browsers can evict either cache.
+
 ### Range ownership and recovery
 
-- Start two adjacent reads together on every eligible route. Up to 4 MiB, split the published size in half, rounding the first half up. Larger files start with 512 KiB per lane. These bytes belong to the file, not a probe. Only a continuous prefix can paint.
+- Start two adjacent reads together. Up to 4 MiB, split the published size in half, rounding the first half up. Larger files normally start with 512 KiB per lane. Only a continuous prefix can paint.
+- For a preview-capable transfer of at least 8 MiB with both lanes on DerpiCDN, end the opening ranges at one sixth and one half of the file, rounding up. With equal throughput the four spans are approximately 1:2:2:1. This overlaps request setup and lets more of the picture paint before the final join. Keep the smaller samples for different origins and ZIP downloads.
 - As soon as one opening block finishes, divide the whole file in proportion to the bytes each lane has delivered so far. Deduct the opening blocks from those shares. The free lane takes its remaining share immediately, absorbing a final fragment smaller than 512 KiB. This takes at most four requests before failures or handoffs. Do not persist estimates or infer capacity from the route name. See [transfer replay](performance.md#original-transfer-replay).
 - Validate the status, media type, length and any exposed `Content-Range` (direct CORS may hide it). Stop reading at the exact byte boundary instead of waiting for a delayed EOF. A rejected or broken range retires that lane. Preserve the bytes it already supplied. If the selected line ignores Range and starts a valid 200 before any bytes are accepted, use it as the whole file instead of requesting it again.
 - Keep a peer that delivered at least 128 KiB during the opening sample eligible for its weighted share. Compare estimated finish and takeover times within a wave, not against a newly assigned tail. A buffered response gives its peer a short grace period to start, not a deadline to finish. A final read on the same origin does not switch just because its peer finished first. Check a waiting peer for silence at intervals of at most one second; do not apply a fixed total timeout to a progressing same-origin read.
-- Revoke a stalled owner before requesting its unread suffix. If a prefix breaks while a long tail is running, pause the tail, fill the hole first, then resume at the first missing byte. Never paint across the hole.
+- Revoke a stalled owner before requesting its unread suffix. After accepting bytes, if a prefix breaks with more than 512 KiB unread on the later range, pause it, fill the hole first, then resume at the first missing byte. Never paint across the hole.
 - A direct 206 may reveal a smaller file through its total or a clipped `Content-Length`. A direct 416 bounds the end by the requested offset. Stop assigning bytes past that end and keep the existing ranges if both lanes are direct. Never infer completion from a broken body or a 416 alone.
 - Verify the published SHA-512 for every result. Only a shorter, direct-only PNG may also pass when the digest is stale: require the recorded dimensions, valid [chunk checksums](../lib/mediaPng.ts), image data and an exact end marker. Never apply this exception to a same-size or mixed-source assembly.
 - If verification or assembly fails, reset the preview and allow at most one whole-file GET. Use the selected line when both lanes explicitly reject ranges without supplying data, or direct CDN otherwise. A shorter direct recovery must declare a length consistent with the range response, match the image type and finish at exactly that length. Never restart a failed shared job as a native image. Cancellation, offline state and ZIP expiry do not start recovery. The ZIP deadline spans all attempts.
@@ -116,7 +126,7 @@ Successful CORS fetches to a Worker can supply `X-Media-Protocol`, `X-Media-Fami
 
 ### Streaming relay and budget
 
-[The local relay](../lib/mediaRelay.server.ts) accepts same-origin GET and HEAD for dated public large media. It uses a fixed HTTPS CDN origin, no query strings, no redirects or caller credentials, and validates one Range and the matching media type. The relay uses `Host` and `X-Forwarded-Proto` to check the request origin. If TLS terminates earlier, the public-origin fallback requires `Sec-Fetch-Site: same-origin`, an exact HTTPS member of `SITE_HOSTS`, and matching Origin and Referer when both exist. Responses set `X-Accel-Buffering: no` and `Cache-Control: private, no-store, no-transform`. Do not cache the media in Next, the service worker or on server disk.
+[The local relay](../lib/mediaRelay.server.ts) accepts same-origin GET and HEAD for dated public large media. It uses a fixed HTTPS CDN origin, no query strings, no redirects or caller credentials, and validates one Range and the matching media type. The relay uses `Host` and `X-Forwarded-Proto` to check the request origin. If TLS terminates earlier, the public-origin fallback requires `Sec-Fetch-Site: same-origin`, an exact HTTPS member of `SITE_HOSTS`, and matching Origin and Referer when both exist. Both relays disable proxy buffering and keep the upstream hop uncached. Only validated original image GETs (200 or 206) with explicit public freshness and no `Set-Cookie` can send a private browser `max-age`. Serve these identity-encoded files without varying on `Accept-Encoding` so a Range fetch can reuse a native image. Other responses stay `private, no-store, no-transform`. Do not cache the media in Next, the service worker or on server disk.
 
 The [usage ledger](../lib/mediaQuota.server.ts) uses `node:sqlite` and persists across restarts. Processes serving the same relay must share one ledger. Each reservation is atomic; storage errors stop relay service (503).
 
@@ -136,7 +146,7 @@ Verify with `node --test tests/unit/mediaControl.test.mjs tests/unit/mediaQuota.
 
 ### Media Worker
 
-The [Worker](../workers/derpi-media.mjs) accepts public dated `view` and rendition paths only. It validates media MIME, permits GET, HEAD and local CORS preflight, never follows redirects or forwards caller credentials, and streams the upstream body. Single byte ranges, validators and 416 responses are preserved. Full public files can be reused in the browser; partial responses and errors are not cached. Origin and referrer checks are hotlink deterrents, not authorization.
+The [Worker](../workers/derpi-media.mjs) accepts public dated `view` and rendition paths only. It validates media MIME, permits GET, HEAD and local CORS preflight, never follows redirects or forwards caller credentials, and streams the upstream body. Single byte ranges, validators and 416 responses are preserved. Browser caching is private. Full public files and validated image-original ranges can reuse upstream freshness. Video seeks, other partial responses and errors remain uncached. Origin and referrer checks are hotlink deterrents, not authorization.
 
 ## API keys and rate limits
 

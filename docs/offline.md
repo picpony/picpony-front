@@ -22,7 +22,7 @@ For Next.js scripts and stylesheets, check `Content-Type` before serving or stor
 The exclusions preserve request identity:
 
 - Documents contain the current feed seed, request-line policy and appearance cookies.
-- `/api/*` covers all same-origin BFF handlers: `/api/v1/*` carries account data and `auth_bind` session cookies, while `/api/relay` and `/api/search/*` are dynamic API hops. `/api/media/*` streams media without caching; a partial byte range is never an offline cache entry.
+- `/api/*` covers all same-origin BFF handlers: `/api/v1/*` carries account data and `auth_bind` session cookies, while `/api/relay` and `/api/search/*` are dynamic API hops. `/api/media/*` streams media without server caching. The page owns [verified original reuse](request-lines.md#original-reuse) independently of this worker. Never write a partial response to Cache Storage.
 - `/s/*` serves dynamic short-link redirects and must bypass navigation caching.
 - `/companions/ponies-frame` and iframe navigations must not receive `/offline.html` (which would paint an opaque offline page inside the fullscreen transparent companion layer).
 - Cross-origin image responses are opaque. Caching them could retain a failed response and bypass the image loader's recovery.

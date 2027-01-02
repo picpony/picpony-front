@@ -42,6 +42,7 @@ import { BackgroundLocationProvider, useBackgroundSearchParams } from './Backgro
 import { readDetailBackground, rememberDetailBackground } from '@/lib/detailBackground';
 import { afterHistoryWrites } from '@/lib/historyLayers';
 import { bindResourceRefresh, clearAllResources, SKIP, useResource } from '@/lib/resource';
+import { clearOriginalCache } from '@/lib/originalCache';
 import { clearScreenState } from '@/lib/screenState';
 import { sessionUser, tagEntry, tagSuggestions, unreadCounts } from '@/lib/resources';
 import { bindTagGlossaryRefresh } from '@/lib/tagTranslations';
@@ -814,7 +815,9 @@ export default function AppLayout({
     const changed = () => {
       const current = readUserInfo();
       const next = current?.token ?? null;
-      if (previous !== next && previous !== null) {
+      if (previous === next) return;
+      clearOriginalCache();
+      if (previous !== null) {
         clearAllResources();
         clearScreenState();
         clearAllTabScroll();

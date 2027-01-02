@@ -351,6 +351,36 @@ test('streams the untouched body without reading, cloning, forwarding credential
   sandbox(response);
 });
 
+test('a validated original range retains browser freshness without making it public', async (t) => {
+  let policy;
+  stub(
+    t,
+    () =>
+      new Response(new Uint8Array(2), {
+        status: 206,
+        headers: { 'Content-Type': 'image/png', 'Content-Range': 'bytes 0-1/4', 'Cache-Control': policy, Age: '11' },
+      }),
+  );
+  for (policy of ['public, max-age=900', 'no-store', 'no-cache']) {
+    const res = await request(`${STEM}/full.png`, { Origin: SITE, Range: 'bytes=0-1' });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get('Cache-Control'), `private, ${policy.replace('public, ', '')}, no-transform`);
+    assert.equal(res.headers.get('Age'), '11');
+    assert.equal(res.headers.has('Vary'), false);
+    assert.match(res.headers.get('Access-Control-Expose-Headers'), /Age/);
+  }
+});
+
+test('uncompressed originals share the native image across Range encoding headers', async (t) => {
+  stub(
+    t,
+    () => new Response(null, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=600' } }),
+  );
+  const image = await request(`${STEM}/full.png`, { Referer: SITE, 'Sec-Fetch-Dest': 'image' });
+  assert.equal(image.headers.has('Vary'), false);
+  assert.equal(image.headers.get('Cache-Control'), 'private, max-age=600, no-transform');
+});
+
 test('partial responses must match the requested byte interval and its size', async (t) => {
   let upstream;
   const calls = stub(t, () => upstream);

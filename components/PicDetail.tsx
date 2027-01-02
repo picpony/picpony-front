@@ -458,7 +458,16 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   if (!image && lightbox !== null) setLightbox(null);
   const opened = typeof lightbox === 'object' ? lightbox : null;
   const transfer = opened && 'forSave' in opened ? opened : null;
-  useEffect(() => () => transfer?.release(), [transfer]);
+  useEffect(() => {
+    if (!transfer) return;
+    // On a cache miss in native mode, start the preload even if the lazy viewer is still loading.
+    void transfer.result.then((source) => {
+      if (typeof source === 'string') {
+        setLightbox((current) => (current === transfer ? { raw: transfer.raw, nativeUrl: source } : current));
+      }
+    });
+    return () => transfer.release();
+  }, [transfer]);
   const isLightboxOpen = lightbox !== null;
   const [actionsLayered, setActionsLayered] = useState(false);
   const [tailLayered, setTailLayered] = useState(false);
@@ -1308,9 +1317,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     const canShare = !sameFile && !isAnimatedImage(image);
     const existing = downloading?.request;
     const shared = canShare && existing?.raw === raw ? existing : null;
-    const parallel =
-      shared ?? (canShare && typeof ImageDecoder === 'function' ? startParallelOriginal(raw, image) : null);
-    setLightbox(parallel ?? { raw, nativeUrl: sameFile ? routeFinal(raw) : mediaUrl(raw) });
+    const request = shared ?? (canShare ? startParallelOriginal(raw, image, typeof ImageDecoder === 'function') : null);
+    setLightbox(request ?? { raw, nativeUrl: sameFile ? routeFinal(raw) : mediaUrl(raw) });
   };
   const canTranslate = Boolean(translationSource) && !translateOff;
   const activeTargetCommentId = imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null;

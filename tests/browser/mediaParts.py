@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
-from fixtures import GalleryFixtures, create_context, image_record, unwrap
+from fixtures import USER, GalleryFixtures, create_context, image_record, unwrap
 from runtime import launch_browser, parse_runner_args
 
 DIRECT = "https://derpicdn.net"
@@ -87,6 +87,56 @@ def check_scans(page, viewer):
     advance(1)
 
 
+def check_cached_open(context, base, transfers, data, *, parallel, page=None):
+    # A fresh document cannot see the in-memory Blob cache. Playwright routing also
+    # disables the HTTP cache, so even one fallback request is observable.
+    if page is None:
+        page = context.new_page()
+    before = len(transfers)
+    page.goto(base + "/user/1", wait_until="networkidle")
+    page.evaluate("""enabled => {
+        if (enabled) localStorage.removeItem("picpony_parallel_media");
+        else localStorage.setItem("picpony_parallel_media", "false");
+    }""", parallel)
+    page.locator('[data-tab-pane-active] a[href="/pic/3000"]').click()
+    expect(page.locator("html")).to_have_attribute("data-image-hero-state", "detail-idle")
+    page.get_by_role("button", name="放大查看原图").click()
+    viewer = page.locator(".yarl__slide_image")
+    expect(viewer).to_be_visible(timeout=5000)
+    viewer.evaluate("img => img.decode()")
+    assert viewer.get_attribute("src").startswith("blob:"), transfers
+    with page.expect_download(timeout=8000) as download:
+        page.locator(".yarl__toolbar").get_by_role("button", name="下载原图").click()
+    assert download.value.path().read_bytes() == data
+    assert len(transfers) == before, transfers
+    page.go_back()
+    expect(page.locator(".yarl__container")).to_have_count(0)
+
+
+def check_session_cleanup(browser, base, fixtures_url):
+    # A cold settings page must clear a previous page’s original cache without opening a viewer.
+    context = create_context(browser, base, user=USER, route_handler=GalleryFixtures(base, fixtures_url))
+    page = context.new_page()
+    try:
+        page.goto(base + "/settings", wait_until="networkidle")
+        page.evaluate("""async () => {
+            const cache = await caches.open("picpony-originals-v1");
+            await cache.put("/sample", new Response("fixture"));
+            const user = JSON.parse(localStorage.getItem("user_info"));
+            localStorage.setItem("user_info", JSON.stringify({...user, bio: "profile edit"}));
+            window.dispatchEvent(new Event("user_info_updated"));
+        }""")
+        assert page.evaluate('caches.has("picpony-originals-v1")')
+        page.evaluate("""() => {
+            localStorage.removeItem("user_info");
+            window.dispatchEvent(new Event("user_info_updated"));
+        }""")
+        page.wait_for_function('async () => !(await caches.has("picpony-originals-v1"))', timeout=4000)
+        print("PASS: profile update preserves originals and sign-out clears them on a cold route", flush=True)
+    finally:
+        context.close()
+
+
 def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal"):
     fixtures = GalleryFixtures(base, fixtures_url)
     image = image_record(3000)
@@ -133,6 +183,8 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         if path.endswith("/3000/large.png"):
             detail_reads.append(origin)
         if path == full:
+            if stream or scenario == "persistent":
+                headers["Cache-Control"] = "private, max-age=3600, no-transform"
             value = req.headers.get("range")
             transfers.append((origin, value, req.resource_type))
             if scenario == "quota" and origin == selected:
@@ -262,6 +314,21 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
             assert transfers[before:] == [(line, None, 'fetch') for line in native_lines], transfers
         page.go_back()
         expect(page.locator(".yarl__container")).to_have_count(0)
+        if stream and split:
+            zoom.click()
+            expect(viewer).to_be_visible(timeout=4000)
+            viewer.evaluate("img => img.decode()")
+            assert viewer.get_attribute("src").startswith("blob:"), transfers
+            assert len(transfers) == before, "reopening the original must not fetch it again"
+            page.go_back()
+            expect(page.locator(".yarl__container")).to_have_count(0)
+        if scenario == "persistent" and split:
+            page.wait_for_function("""async () => {
+                const cache = await caches.open("picpony-originals-v1");
+                return (await cache.keys()).length === 1;
+            }""", timeout=5000)
+            check_cached_open(context, base, transfers, data, parallel=True, page=page)
+            check_cached_open(context, base, transfers, data, parallel=False)
         assert not errors, errors
         print('PASS', selected, 'split', split, scenario, 'requests', len(transfers), flush=True)
     finally:
@@ -272,11 +339,14 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
 
 with sync_playwright() as playwright, launch_browser(playwright) as browser:
     base, fixtures_url, _ = parse_runner_args()
+    check_session_cleanup(browser, base, fixtures_url)
     for line in LINES:
         for enabled in (False, True):
             check(browser, base, fixtures_url, line, enabled)
     if REMOTE_RELAY:
         check(browser, base, fixtures_url, REMOTE_RELAY, True, scenario="quota")
     check(browser, base, fixtures_url, DIRECT, True, scenario="short-png")
+    for line in LINES:
+        check(browser, base, fixtures_url, line, True, scenario="persistent")
     for scenario in ("stream", "stream-jpeg", "no-decoder", "quota", "ignore-range", "save-first", "alias"):
         check(browser, base, fixtures_url, RELAY, True, scenario=scenario)

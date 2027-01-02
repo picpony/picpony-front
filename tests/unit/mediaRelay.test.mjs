@@ -97,6 +97,28 @@ test('same-origin reads use one fixed, uncached, anonymous hop and a strict resp
   assert.equal(calls.length, 3);
 });
 
+test('only public original image responses can inherit explicit freshness for a private browser cache', async () => {
+  let policy;
+  const { request } = fixture((req) => {
+    const range = req.headers.get('Range');
+    const headers = { ...MEDIA, 'Cache-Control': policy, Age: '120' };
+    if (range) headers['Content-Range'] = 'bytes 0-1/4';
+    return new Response(new Uint8Array(2), { status: range ? 206 : 200, headers });
+  });
+  policy = 'public, max-age=3600, immutable';
+  for (const headers of [{ Origin: SITE }, { Origin: SITE, Range: 'bytes=0-1' }]) {
+    const response = await request(VIEW, headers);
+    assert.equal(response.headers.get('Cache-Control'), 'private, max-age=3600, no-transform');
+    assert.equal(response.headers.get('Age'), '120');
+    await response.arrayBuffer();
+  }
+  for (policy of ['public, max-age=3600, no-store', 'no-cache, public, max-age=3600', 'private, max-age=30']) {
+    const response = await request();
+    sandbox(response);
+    await response.arrayBuffer();
+  }
+});
+
 test('dated large renditions and tagged originals accept matching media types even without a declared length', async () => {
   let type;
   const { request } = fixture(() => new Response(new Uint8Array([1, 2]), { headers: { 'Content-Type': type } }));

@@ -1,7 +1,7 @@
 import { SITE_HOSTS } from '@/lib/constants';
 import { mediaMonthEnd, reserveMediaBytes } from '@/lib/mediaQuota.server';
-import { isRelayMediaPath } from '@/lib/mediaRoute';
-import { connectionTokens } from '@/lib/proxyHeaders';
+import { isPublicOriginalImage, isRelayMediaPath, originalMaxAge } from '@/lib/mediaRoute';
+import { connectionTokens, isPublicCacheControl } from '@/lib/proxyHeaders';
 import { clientAddress, createRateLimiter } from '@/lib/rateLimit.server';
 import { SANDBOX_HEADERS } from '@/lib/routeResponse.server';
 
@@ -289,6 +289,21 @@ export async function streamMedia(request: Request, path: string, reserve: Reser
   }
   const responseHeaders = mediaHeaders(upstream, path, range);
   if (!responseHeaders) return discard(empty(502));
+  // The hop itself stays uncached. Only a public original with explicit freshness
+  // may be reused by the requesting browser, never by a shared proxy.
+  if (
+    method === 'GET' &&
+    (status === 200 || status === 206) &&
+    !upstream.headers.has('Set-Cookie') &&
+    isPublicOriginalImage(CDN + path)
+  ) {
+    const policy = upstream.headers.get('Cache-Control') ?? '';
+    const age = originalMaxAge(policy);
+    if (age && isPublicCacheControl(policy) && !connectionTokens(upstream.headers).has('cache-control')) {
+      responseHeaders.set('Cache-Control', `private, max-age=${age}, no-transform`);
+      copyValidators(upstream.headers, responseHeaders, ['Age', 'Date']);
+    }
+  }
   const init = { status, headers: responseHeaders };
   if (method === 'HEAD' || status === 304) return discard(new Response(null, init));
   if (!body || body.locked) return discard(empty(502));

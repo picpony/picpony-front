@@ -173,10 +173,10 @@ function SingleImage(props: DetailLightboxProps) {
     if (!transfer) return;
     let live = true;
     let src: string | null = null;
-    void transfer.result.then((blob) => {
-      if (!live) return;
+    void transfer.result.then((source) => {
+      if (!live || typeof source === 'string') return; // PicDetail owns the native preload and URL.
       try {
-        if (blob) src = URL.createObjectURL(blob);
+        if (source) src = URL.createObjectURL(source);
       } catch {
         // A failed shared transfer must not restart as a native image.
       }

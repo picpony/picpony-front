@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { flush, installBrowserEnv } from '../helpers/env.mjs';
@@ -61,6 +62,20 @@ test('single downloads fall back once for Worker network, HTTP, invalid and empt
     assert.deepEqual(urls, [edge, direct]);
     assert.deepEqual(saved, ['123.png']);
   }
+});
+
+test('a standalone save reuses the verified original even after disabling parallel loading', async () => {
+  const data = new Uint8Array(1024 * 1024);
+  const file = { ...source, size: data.length, sha512_hash: createHash('sha512').update(data).digest('hex') };
+  respond(
+    () => new Response(data, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=60' } }),
+  );
+  await downloadOriginal(file);
+  const count = urls.length;
+  env.values.set(LS_KEYS.parallelMedia, 'false');
+  await downloadOriginal(file);
+  assert.equal(urls.length, count);
+  assert.deepEqual(saved, ['123.png', '123.png']);
 });
 
 test('a stalled Worker body gets a fresh direct attempt even if the reader reports AbortError', async (t) => {

@@ -7,7 +7,7 @@ const CDN = 'https://derpicdn.net';
 const METHODS = 'GET, HEAD, OPTIONS';
 const REQUEST_HEADERS = ['range', 'if-range', 'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since'];
 const VALIDATORS = ['ETag', 'Last-Modified', 'Accept-Ranges'];
-const EXPOSE = 'Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified, Retry-After';
+const EXPOSE = 'Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified, Retry-After, Age, Date';
 const PROTOCOLS = new Map([
   ['HTTP/1.1', 'http/1.1'],
   ['HTTP/2', 'h2'],
@@ -128,10 +128,12 @@ function copy(from, to, names) {
 
 // Public, credential-free files: let a CORS download reuse a no-cors <img> in
 // the same browser cache. Shared caches must not bypass the caller check.
-function browserCache(source, headers, status) {
+function browserCache(source, headers, status, identityOriginal) {
   headers.set('Access-Control-Allow-Origin', '*');
   headers.set('Access-Control-Expose-Headers', EXPOSE);
-  headers.set('Vary', 'Accept-Encoding');
+  // Range fetches use identity even when the preceding <img> advertised compression.
+  if (identityOriginal) headers.delete('Vary');
+  else headers.set('Vary', 'Accept-Encoding');
   copy(source, headers, ['Age', 'Expires', 'Date']);
   const policy = source.get('Cache-Control');
   if (!policy && status === 304) {
@@ -197,12 +199,15 @@ function mediaResponse(upstream, request, types, headers, range) {
   if (status !== 304 && !types.includes(type)) return empty(502);
   if (status === 200 && range && !request.headers.has('If-Range')) return empty(502);
   if (status !== 206 && source.has('Content-Range')) return empty(502);
+  const { pathname } = new URL(request.url);
+  const original = (pathname.startsWith('/img/view/') || pathname.includes('/full.')) && types[0].startsWith('image/');
+  const identity = (source.get('Content-Encoding') ?? 'identity').toLowerCase() === 'identity';
   if (status === 206) {
-    if (!matchesRange(range, source) || (source.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity')
-      return empty(502);
+    if (!matchesRange(range, source) || !identity) return empty(502);
     headers.set('Content-Range', source.get('Content-Range'));
-  } else {
-    browserCache(source, headers, status);
+  }
+  if (status !== 206 || (original && !source.has('Set-Cookie') && source.has('Cache-Control'))) {
+    browserCache(source, headers, status, original && identity);
   }
   if (status === 200 && request.method === 'GET') exposeConnection(request, headers);
   copy(source, headers, VALIDATORS);

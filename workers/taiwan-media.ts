@@ -102,12 +102,15 @@ async function media(req: IncomingMessage, quota: Quota, signal: AbortSignal) {
     response = await streamMedia(request, url, quota.reserve);
   }
   response.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
-  response.headers.set('Vary', 'Origin, Referer, Sec-Fetch-Dest, Sec-Fetch-Mode');
-  if (headers.origin) {
-    response.headers.set('Access-Control-Allow-Origin', headers.origin);
+  // A public, browser-cacheable original can serve both the image and a CORS Save.
+  const reusable = response.headers.get('Cache-Control')?.startsWith('private, max-age=');
+  if (!reusable) response.headers.set('Vary', 'Origin, Referer, Sec-Fetch-Dest, Sec-Fetch-Mode');
+  const origin = reusable ? '*' : headers.origin;
+  if (origin) {
+    response.headers.set('Access-Control-Allow-Origin', origin);
     response.headers.set(
       'Access-Control-Expose-Headers',
-      'Accept-Ranges, Content-Range, ETag, Retry-After, X-Media-Quota',
+      'Accept-Ranges, Content-Range, ETag, Retry-After, X-Media-Quota, Age, Date',
     );
   }
   return response;

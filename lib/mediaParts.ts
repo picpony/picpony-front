@@ -5,7 +5,7 @@ import { directMediaUrl, isPublicOriginalImage } from '@/lib/mediaRoute';
 import { speculationAllowed } from '@/lib/resource';
 
 /** The published size and digest describe only the full image. */
-type SplitProof = { size: number; sha512_hash: string; width?: number; height?: number };
+export type SplitProof = { size: number; sha512_hash: string; width?: number; height?: number };
 export type OriginalProof = Partial<SplitProof>;
 
 const MiB = 1024 * 1024;
@@ -32,13 +32,18 @@ type Active = {
   done: Promise<SpanResult>;
 };
 type Prefix = (bytes: Uint8Array<ArrayBuffer>, total: number) => void;
+type ObserveResponse = (headers: Headers, receivedAt: number, whole: boolean) => void;
 
-export function canSplitOriginal(src: string, proof?: OriginalProof): proof is SplitProof {
+export function hasOriginalProof(src: string, proof?: OriginalProof): proof is SplitProof {
   if (!proof || !Number.isSafeInteger(proof.size) || !proof.size || proof.size < MiB || proof.size > 64 * MiB)
     return false;
   if (typeof proof.sha512_hash !== 'string' || !/^[a-f0-9]{128}$/i.test(proof.sha512_hash)) return false;
-  if (!globalThis.crypto?.subtle || (typeof navigator !== 'undefined' && navigator.onLine === false)) return false;
-  return isPublicOriginalImage(src) && speculationAllowed() && !saveDataRequested();
+  return !!globalThis.crypto?.subtle && isPublicOriginalImage(src);
+}
+
+export function canSplitOriginal(src: string, proof?: OriginalProof): proof is SplitProof {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  return hasOriginalProof(src, proof) && speculationAllowed() && !saveDataRequested();
 }
 
 export function originalImageType(src: string) {
@@ -46,7 +51,7 @@ export function originalImageType(src: string) {
   return 'image/' + (ext === 'jpg' ? 'jpeg' : ext);
 }
 
-async function matchesOriginal(bytes: Uint8Array<ArrayBuffer>, proof: SplitProof, type: string) {
+export async function matchesOriginal(bytes: Uint8Array<ArrayBuffer>, proof: SplitProof, type: string) {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-512', bytes));
   if (Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('') === proof.sha512_hash.toLowerCase())
     return true;
@@ -108,6 +113,7 @@ async function readSpan(
   request: AbortController,
   progress: (n: number) => void,
   mode: ReadMode,
+  observe?: ObserveResponse,
 ): Promise<SpanResult> {
   const range = 'acceptWhole' in mode;
   const { signal } = request;
@@ -118,10 +124,12 @@ async function readSpan(
     const response = await fetch(url, {
       credentials: 'omit',
       redirect: 'error',
-      cache: 'no-store',
+      // A native <img> may already have the whole file. A clean retry must bypass it.
+      cache: range && observe ? 'default' : 'no-store',
       signal,
       headers: range ? { Range: `bytes=${span.start}-${span.end - 1}` } : undefined,
     });
+    const receivedAt = Date.now();
     const discard = (result: SpanResult) => {
       void response.body?.cancel().catch(() => {});
       return result;
@@ -153,6 +161,9 @@ async function readSpan(
         cancel();
         return 'failed';
       }
+      // Only responses that actually supplied bytes contribute to the file’s freshness.
+      observe?.(response.headers, receivedAt, response.status === 200);
+      observe = undefined;
       adopt = undefined;
       out.set(value, span.start);
       span.start += value.length;
@@ -173,16 +184,25 @@ async function readSpan(
   }
 }
 
-/** The first two reads start together. Above the two-request limit, their bytes over
- * that same interval estimate the throughput ratio without an extra round trip. */
-function nextBoundary(cursor: number, size: number, opening: number, peer?: Active) {
-  if (cursor < 2 * opening) return Math.min(cursor + opening, size);
-  if (cursor !== 2 * opening || !peer) return size;
+// A shared connection can overlap the next request’s setup with the longer second
+// read. At equal rates the four spans are 1:2:2:1, so only a sixth waits at EOF.
+function openingRanges(size: number, stagger: boolean) {
+  if (size <= TWO_RANGE_LIMIT) return { first: Math.ceil(size / 2), end: size };
+  if (stagger && size >= 8 * MiB) return { first: Math.ceil(size / 6), end: Math.ceil(size / 2) };
+  return { first: FIRST_BLOCK, end: 2 * FIRST_BLOCK };
+}
 
-  // The fast lane already owns its opening block. Skip the peer’s block too.
+function nextBoundary(cursor: number, size: number, opening: ReturnType<typeof openingRanges>, peer?: Active) {
+  if (!cursor) return opening.first;
+  if (cursor === opening.first) return Math.min(opening.end, size);
+  if (cursor !== opening.end || !peer) return size;
+
+  // Split by bytes delivered over the same interval, excluding both opening ranges.
+  const peerSize = peer.span.end - peer.from;
+  const finished = opening.end - peerSize;
   const received = peer.span.start - peer.from;
-  const share = Math.ceil((size * opening) / (opening + received));
-  const end = opening + share;
+  const share = Math.ceil((size * finished) / (finished + received));
+  const end = peerSize + share;
   return size - end < FIRST_BLOCK ? size : end;
 }
 
@@ -214,10 +234,11 @@ async function assemble(
   signal?: AbortSignal,
   onBytes?: (bytes: number) => void,
   onPrefix?: Prefix,
+  observe?: ObserveResponse,
 ): Promise<{ status: ReadResult; limit: FileLength }> {
   const direct = directMediaUrl(selected);
   const lanes = [direct, selected].map((url) => ({ url, retired: false }));
-  const opening = out.length <= TWO_RANGE_LIMIT ? Math.ceil(out.length / 2) : FIRST_BLOCK;
+  const opening = openingRanges(out.length, selected === direct && !!onPrefix);
   let limit = { size: out.length, exact: true };
   const active = new Map<Lane, Active>();
   let cursor = 0;
@@ -319,7 +340,7 @@ async function assemble(
     const done = new Promise<SpanResult>((resolve) => {
       // Even a fetch which settles late after abort cannot keep the lane occupied.
       request.signal.addEventListener('abort', () => resolve('failed'), { once: true });
-      void readSpan(lane.url, span, out, request, report, { acceptWhole, acceptEnd }).then(resolve);
+      void readSpan(lane.url, span, out, request, report, { acceptWhole, acceptEnd }, observe).then(resolve);
     });
     active.set(lane, { lane, span, from: span.start, started, request, done });
   };
@@ -345,10 +366,11 @@ async function assemble(
         if (result === 'unsupported') unsupported++;
         retire(job);
         // Repair a broken prefix before waiting on a potentially file-sized tail.
-        // Release only its unread suffix; the same healthy lane resumes after the gap.
+        // Before the first byte the selected request can still adopt a whole 200.
         const [tail] = active.values();
-        if (gap && tail && tail.from >= 2 * opening && tail.span.end === cursor && tail.span.start < cursor)
+        if (gap && received && tail && tail.span.end === cursor && tail.span.end - tail.span.start > FIRST_BLOCK) {
           release(tail);
+        }
         continue;
       }
       active.delete(job.lane);
@@ -357,7 +379,7 @@ async function assemble(
       const last = cursor === limit.size;
       // Give a productive opening lane its weighted share. Compare finish times
       // only within a wave, never against a fresh tail or the same final URL.
-      const newTail = job.from < 2 * opening && other.from >= 2 * opening;
+      const newTail = job.from < opening.end && other.from >= opening.end;
       if (newTail && !last) continue;
       const productive = !last && other.span.start - other.from >= MIN_PEER_PROGRESS;
       if (productive || newTail || (last && selected === direct)) {
@@ -383,11 +405,12 @@ export async function readImageParts(
   signal?: AbortSignal,
   onBytes?: (bytes: number) => void,
   onPrefix?: Prefix,
+  observe?: ObserveResponse,
 ) {
   signal?.throwIfAborted();
   const out = new Uint8Array(proof.size);
   const type = originalImageType(selected);
-  const { status, limit } = await assemble(selected, out, signal, onBytes, onPrefix);
+  const { status, limit } = await assemble(selected, out, signal, onBytes, onPrefix, observe);
   signal?.throwIfAborted();
   let file = out.subarray(0, limit.size);
   if (status !== 'complete' || !(await matchesOriginal(file, proof, type))) {
@@ -405,7 +428,7 @@ export async function readImageParts(
       onPrefix?.(out.subarray(0, 0), out.length);
       // Explicit lack of Range support is not a failure of the selected line.
       const url = status === 'unsupported' ? selected : directMediaUrl(selected);
-      const retry = await readSpan(url, span, out, request, progress, { retry: limit });
+      const retry = await readSpan(url, span, out, request, progress, { retry: limit }, observe);
       signal?.throwIfAborted();
       if (retry !== 'complete') throw new ApiError('invalid');
       file = out.subarray(0, span.end);

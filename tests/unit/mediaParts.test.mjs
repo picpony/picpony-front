@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, beforeEach, test } from 'node:test';
+import { after, afterEach, beforeEach, test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
@@ -10,8 +10,10 @@ requireTypeStripping('mediaParts.test');
 process.env.NEXT_PUBLIC_PICPONY_MEDIA_RELAY_ORIGIN = 'https://media-relay.invalid';
 const env = installBrowserEnv();
 env.defineGlobal('navigator', { onLine: true });
+afterEach(() => window.dispatchEvent(new Event('pagehide')));
 after(() => env.restore());
 const { canSplitOriginal, readImageParts } = await import('@/lib/mediaParts');
+const { clearOriginalCache } = await import('@/lib/originalCache');
 const { downloadOriginal, readDownload, startParallelOriginal } = await import('@/lib/download');
 const { packFavourites } = await import('@/lib/favoritesDownload');
 const { LS_KEYS } = await import('@/lib/constants');
@@ -39,11 +41,10 @@ function listen(reply) {
   env.setFetch(async (url, init) => {
     assert.equal(init.credentials, 'omit');
     const range = new Headers(init.headers).get('range');
-    const record = { url, range, signal: init.signal };
+    const record = { url, range, signal: init.signal, cache: init.cache };
     reads.push(record);
     if (range) {
       assert.equal(init.redirect, 'error');
-      assert.equal(init.cache, 'no-store');
       const [start, end] = range.slice(6).split('-').map(Number);
       Object.assign(record, { start, end: end + 1 });
     }
@@ -337,6 +338,7 @@ test('adjacent ranges use direct first and the selected line second, even with C
     });
     joined(await readDownload(source, undefined, undefined, proof));
     assert.equal(peak, 2);
+    assert.ok(reads.every((r) => r.cache === 'no-store'));
     assert.equal(reads[0].url, source);
     assert.equal(reads[0].start, 0);
     assert.equal(reads[1].url, selected);
@@ -607,6 +609,48 @@ test('a clipped range cannot authorize a truncated, inconsistent or wrong-type w
   }
 });
 
+test('direct previews stagger four ranges so the last join does not hide half a large original', async () => {
+  const step = 3 * block;
+  const data = new Uint8Array(6 * step);
+  const push = [];
+  listen(({ start, end }) => {
+    const body = new ReadableStream({
+      start(controller) {
+        push.push(() => {
+          controller.enqueue(data.subarray(start, start + step));
+          start += step;
+          if (start === end) controller.close();
+        });
+      },
+    });
+    return new Response(body, { status: 206, headers: { 'content-type': 'image/png' } });
+  });
+  const prefixes = [];
+  const pending = readImageParts(source, proofFor(data), undefined, undefined, (p) => prefixes.push(p.length / step));
+  await flush(); // Let both readers subscribe before delivering the out-of-order first packet.
+  for (const [a, b] of [
+    [0, 1],
+    [2, 1],
+    [3, 2],
+  ]) {
+    assert.equal(reads.length, Math.max(a, b) + 1);
+    push[b]();
+    push[a]();
+    await flush();
+  }
+  assert.equal((await pending).length, data.length);
+  assert.deepEqual(
+    reads.map(({ start, end }) => [start / step, end / step]),
+    [
+      [0, 1],
+      [1, 3],
+      [3, 5],
+      [5, 6],
+    ],
+  );
+  assert.deepEqual(prefixes, [2, 3, 4, 5, 6]);
+});
+
 test('equal lanes split a large original in two waves without another pass', async () => {
   const data = new Uint8Array(15 * 1024 ** 2);
   const record = proofFor(data);
@@ -753,6 +797,36 @@ test('both directions allocate proportional tails at 2:1 and 4:1 without a round
   }
 });
 
+test('a broken staggered opening repairs the prefix before finishing its large peer', async () => {
+  const data = new Uint8Array(12 * 1024 ** 2);
+  let first;
+  listen((r) => {
+    if (reads.length > 2) return pngRange(r, data);
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(data.subarray(r.start, r.start + block));
+        if (r.start === 0) first = controller;
+      },
+    });
+    return new Response(body, { status: 206, headers: { 'content-type': 'image/png' } });
+  });
+  const prefixes = [];
+  const pending = readImageParts(source, proofFor(data), undefined, undefined, (p) => prefixes.push(p.length / block));
+  await flush();
+  first.error(new Error('interrupted opening'));
+  await flush();
+  assert.equal(reads[1].signal.aborted, true);
+  assert.deepEqual(
+    reads.slice(2).map((r) => [r.start / block, r.end / block]),
+    [
+      [1, 4],
+      [5, 24],
+    ],
+  );
+  assert.equal((await pending).length, data.length);
+  assert.deepEqual(prefixes, [1, 5, 24]);
+});
+
 test('a late prefix reset interrupts a long tail and resumes only the unread suffix', async () => {
   const prefixes = [];
   let first;
@@ -835,6 +909,239 @@ test('a whole response on either direct lane is usable without waiting for the o
   assert.equal(reads[1].signal.aborted, true);
 });
 
+// A pagehide drops the document memo but leaves browser storage available to a new page.
+function installOriginalStore(t) {
+  const entries = new Map();
+  const cache = {
+    async put(key, response) {
+      entries.set(key, response);
+    },
+    async keys() {
+      return Array.from(entries.keys(), (key) => new Request(key));
+    },
+    async delete(key) {
+      return entries.delete(key.url ?? key);
+    },
+  };
+  window.caches = {
+    open: async () => cache,
+    match: async (key) => entries.get(key)?.clone(),
+    delete: async () => entries.clear(),
+  };
+  t.after(() => {
+    delete window.caches;
+  });
+  return entries;
+}
+
+function cacheableRange(r, data, policy) {
+  const response = pngRange(r, data);
+  response.headers.set('Cache-Control', policy);
+  return response;
+}
+
+test('a fresh file survives a document change, not the earliest range expiry or a session change', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const entries = installOriginalStore(t);
+  const data = bytes.subarray(0, 2 * block);
+  const record = proofFor(data);
+  listen((r) => {
+    const response = cacheableRange(r, data, r.start ? 'private, max-age=900' : 'public, max-age=7200');
+    if (r.start) response.headers.set('Age', '60');
+    return response;
+  });
+  const blob = await startParallelOriginal(source, record).result;
+  await flush();
+  assert.ok(blob);
+  assert.equal(entries.size, 1);
+  assert.equal([...entries.values()][0].status, 200, 'only the assembled file is persisted');
+  window.dispatchEvent(new Event('pagehide'));
+  env.values.set(LS_KEYS.parallelMedia, 'false');
+  const reopened = await startParallelOriginal(source, record).forSave();
+  assert.deepEqual(new Uint8Array(await reopened.arrayBuffer()), data);
+  assert.equal(reads.length, 2);
+  t.mock.timers.tick(840_000);
+  assert.equal(await startParallelOriginal(source, record).result, source);
+  assert.equal(entries.size, 0);
+  env.values.delete(LS_KEYS.parallelMedia);
+  await startParallelOriginal(source, record).result;
+  await flush();
+  assert.equal(entries.size, 1);
+  clearOriginalCache();
+  assert.equal(entries.size, 0);
+});
+
+test('a no-store lane vetoes reuse and same-size cache corruption falls back to one verified transfer', async (t) => {
+  const entries = installOriginalStore(t);
+  const data = bytes.subarray(0, 2 * block);
+  const record = proofFor(data);
+  let policy = 'no-store';
+  listen((r) => cacheableRange(r, data, r.start ? policy : 'public, max-age=7200'));
+  assert.ok(await startParallelOriginal(source, record).result);
+  await flush();
+  assert.equal(entries.size, 0);
+  policy = 'private, max-age=3600';
+  assert.ok(await startParallelOriginal(source, record).result);
+  await flush();
+  assert.equal(reads.length, 4);
+  const [[key, response]] = entries;
+  entries.set(key, new Response(new Uint8Array(data.length), { headers: response.headers }));
+  window.dispatchEvent(new Event('pagehide'));
+  const restored = await startParallelOriginal(source, record).result;
+  assert.deepEqual(new Uint8Array(await restored.arrayBuffer()), data);
+  assert.equal(reads.length, 6);
+});
+
+test('old Date, expired Expires and delayed first bytes never extend freshness', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  const entries = installOriginalStore(t);
+  const data = bytes.subarray(0, 2 * block);
+  const record = proofFor(data);
+  const old = new Date(Date.now() - 120_000).toUTCString();
+  for (const headers of [
+    { Date: old, 'Cache-Control': 'public, max-age=60' },
+    { Expires: old },
+    { 'Cache-Control': 'max-age=60, max-age=120' },
+    { 'Cache-Control': 'public, max-age=5' },
+  ]) {
+    reads = [];
+    listen(
+      (r) =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              setTimeout(() => c.enqueue(data.subarray(r.start, r.end)), 8000);
+            },
+          }),
+          { status: 206, headers: { 'Content-Type': 'image/png', ...headers } },
+        ),
+    );
+    const task = startParallelOriginal(source, record);
+    await flush();
+    assert.equal(reads.length, 2);
+    t.mock.timers.tick(8000);
+    assert.ok(await task.result);
+    await flush();
+    assert.equal(entries.size, 0);
+  }
+});
+
+test('clean recovery uses only the replacement file’s policy', async (t) => {
+  const entries = installOriginalStore(t);
+  const data = bytes.subarray(0, 2 * block);
+  const record = proofFor(data);
+  listen((r) =>
+    r.range
+      ? cacheableRange(r, new Uint8Array(data.length), 'no-store')
+      : new Response(data, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=60' } }),
+  );
+  assert.ok(await startParallelOriginal(source, record).result);
+  await flush();
+  assert.equal(entries.size, 1);
+  assert.equal(reads.at(-1).cache, 'no-store');
+  window.dispatchEvent(new Event('pagehide'));
+  assert.ok(await startParallelOriginal(source, record).result);
+  assert.equal(reads.length, 3);
+});
+
+test('a late expired lookup cannot delete the file written after its timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const entries = installOriginalStore(t);
+  const gate = deferred();
+  window.caches.match = () => gate.promise;
+  listen((r) => cacheableRange(r, bytes, 'public, max-age=60'));
+  const task = startParallelOriginal(source, proof);
+  t.mock.timers.tick(1000);
+  assert.ok(await task.result);
+  await flush();
+  assert.equal(entries.size, 1);
+  gate.resolve(new Response(null));
+  await flush();
+  assert.equal(entries.size, 1);
+});
+
+test('storage failure or cancellation during lookup does not duplicate or start a late transfer', async (t) => {
+  installOriginalStore(t);
+  const gate = deferred();
+  window.caches.match = () => gate.promise;
+  const viewer = startParallelOriginal(source, proof);
+  viewer.release();
+  const blob = t.mock.fn(() => new Blob([bytes]));
+  gate.resolve({ status: 200, headers: new Headers({ 'X-Expires': String(Date.now() + 60_000) }), blob });
+  assert.equal(await viewer.result, null);
+  assert.equal(blob.mock.callCount(), 0);
+  assert.equal(reads.length, 0);
+  window.caches.match = async () => {
+    throw new Error('storage blocked');
+  };
+  window.caches.open = async () => {
+    throw new Error('quota');
+  };
+  listen((r) => cacheableRange(r, bytes, 'public, max-age=3600'));
+  const finished = await startParallelOriginal(source, proof).result;
+  assert.deepEqual(new Uint8Array(await finished.arrayBuffer()), bytes);
+  assert.ok(reads.every((r) => r.range));
+});
+
+test('reopening a verified original or saving it reuses the Blob until expiry, not the preview', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const data = bytes.subarray(0, 2 * block);
+  const record = proofFor(data);
+  listen((r) => pngRange(r, data));
+  const first = startParallelOriginal(source, record);
+  const blob = await first.result;
+  first.release();
+  assert.ok(blob);
+  assert.ok(
+    reads.every((r) => r.cache === 'default'),
+    'allow a native whole-file HTTP cache hit',
+  );
+  env.values.set(LS_KEYS.mediaAcceleration, 'true');
+  const second = startParallelOriginal(source, record);
+  second.watchPrefix(() => assert.fail('a completed original must not replay partial scans'));
+  assert.equal(await second.result, blob);
+  assert.equal(await second.forSave(), blob);
+  assert.equal(reads.length, 2);
+  t.mock.timers.tick(5 * 60_000);
+  const expired = await startParallelOriginal(source, record).result;
+  assert.ok(expired);
+  assert.notEqual(expired, blob);
+  assert.equal(reads.length, 4);
+});
+
+test('a changed proof or URL, session change or late save cannot serve an old cached original', async () => {
+  const data = bytes.subarray(0, 2 * block);
+  const record = proofFor(data);
+  listen((r) => pngRange(r, data));
+  const first = await startParallelOriginal(source, record).result;
+  assert.ok(first);
+  const other = source.replace('1974132', '1974133');
+  assert.notEqual(await startParallelOriginal(other, record).result, first);
+  const changed = { ...record, sha512_hash: '0'.repeat(128) };
+  assert.equal(await startParallelOriginal(source, changed).result, null);
+  clearOriginalCache();
+  const saving = startParallelOriginal(source, record).forSave();
+  clearOriginalCache();
+  const saved = await saving;
+  assert.ok(saved);
+  assert.notEqual(saved, first);
+  const next = await startParallelOriginal(source, record).result;
+  assert.ok(next);
+  assert.notEqual(next, saved);
+});
+
+test('an untouched selected response can still adopt a 200 after its peer ignored Range', async () => {
+  const data = bytes.subarray(0, 4 * block);
+  const pending = deferred();
+  listen((r) => (r.url === source ? whole(data) : pending.promise));
+  const file = readImageParts(edge, proofFor(data));
+  await flush();
+  assert.equal(reads[1].signal.aborted, false);
+  pending.resolve(whole(data));
+  assert.deepEqual((await file).chunks, [data]);
+  assert.equal(reads.length, 2);
+});
+
 test('viewer and Save reuse the selected whole response when both sources ignore Range', async () => {
   env.values.set(LS_KEYS.mediaAcceleration, 'true');
   listen((r) => whole(r.url === edge ? bytes : new Uint8Array(bytes.length)));
@@ -860,6 +1167,7 @@ test('a failed verification is final for this open, including a Save already wai
   await assert.rejects(downloadOriginal({ id: 1, url: source, ...proof }, undefined, viewer));
   assert.equal(reads.filter((r) => r.range).length, 2, 'do not replay both ranges');
   assert.equal(reads.filter((r) => !r.range).length, 1);
+  assert.equal(reads.at(-1).cache, 'no-store', 'failed assembly recovery bypasses a stale HTTP cache');
 });
 
 test('an expired ZIP allowance must not buy a fresh full-file attempt', async (t) => {

@@ -157,7 +157,7 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 | `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline, Save-Data, detail first frames, blocked autoplay, retry and rendition switches |
 | `node tests/browser/run.mjs --script=tests/browser/galleryThumbnails.py` | Home thumbnail request limits, 404 fallback, manual retry and reconnect |
 | `node tests/browser/run.mjs --script=tests/browser/partialImage.py` | A split JPEG visibly paints before the second half arrives, once per rendition |
-| `node tests/browser/run.mjs --script=tests/browser/mediaParts.py` | Parallel PNG and sequential JPEG previews reveal new rows at four checkpoints before handoff. Save reuses the verified bytes. |
+| `node tests/browser/run.mjs --script=tests/browser/mediaParts.py` | Parallel PNG and sequential JPEG previews, [verified original reuse](request-lines.md#original-reuse) across tabs and modes, and session cleanup on a cold settings page. |
 
 Measure image work at DPR 2. The sharpness probe must sample `.image-hero-flyer-image`, not the underlying detail layer.
 

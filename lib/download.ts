@@ -15,9 +15,18 @@
  */
 
 import { ApiError, isAborted, toApiError } from '@/lib/api/errors';
-import { canSplitOriginal, MEDIA_STALL_MS, readImageParts, type OriginalProof } from '@/lib/mediaParts';
+import {
+  canSplitOriginal,
+  hasOriginalProof,
+  matchesOriginal,
+  MEDIA_STALL_MS,
+  originalImageType,
+  readImageParts,
+  type OriginalProof,
+} from '@/lib/mediaParts';
 import { directMediaUrl } from '@/lib/mediaRoute';
 import { currentMediaUrl, readParallelMedia } from '@/lib/mediaSizeStore';
+import { originalCache } from '@/lib/originalCache';
 
 export interface DownloadSource extends OriginalProof {
   id: number;
@@ -143,20 +152,50 @@ export async function readDownload(raw: string, signal?: AbortSignal, budget?: T
   }
 }
 
-/** A confirmed zoom and a save from its toolbar share one verified transfer.
- * Do not hold a completed file after the viewer closes, or abort a requested save. */
-export function startParallelOriginal(raw: string, proof: OriginalProof) {
-  if (!readParallelMedia() || !canSplitOriginal(raw, proof)) return null;
+/** Both the viewer and standalone Save check the same file before choosing a transport. */
+function resolveOriginal(
+  raw: string,
+  proof: OriginalProof,
+  signal: AbortSignal | undefined,
+  allowSplit: boolean,
+  onPrefix?: (bytes: Uint8Array<ArrayBuffer>, total: number) => void,
+) {
+  if (!hasOriginalProof(raw, proof)) return null;
+  const url = currentMediaUrl(raw);
+  const parallel = allowSplit && readParallelMedia() && canSplitOriginal(raw, proof);
+  const cache = originalCache(raw, proof);
+  const lookup = cache.read(
+    signal,
+    (bytes, type) => type === originalImageType(raw) && matchesOriginal(bytes, proof, type),
+  );
+  if (!parallel && !lookup) return null;
+
+  const load = async () => {
+    if (lookup) {
+      const cached = await lookup;
+      signal?.throwIfAborted();
+      if (cached) return cached;
+    }
+    if (!parallel) return url;
+    const file = await readImageParts(url, proof, signal, undefined, onPrefix, cache.observe);
+    const blob = new Blob(file.chunks, { type: file.type });
+    if (!signal?.aborted) cache.write(blob);
+    return blob;
+  };
+  return load();
+}
+
+/** A cache hit still gets an independent release handle. A native miss keeps its URL. */
+export function startParallelOriginal(raw: string, proof: OriginalProof, allowSplit = true) {
   const controller = new AbortController();
-  // Retain only a view into the assembly while the lazy viewer mounts. Saves never start a decoder.
   let prefix: Uint8Array<ArrayBuffer> | undefined;
   let preview: ((bytes: Uint8Array<ArrayBuffer>) => void) | undefined;
-  const result = readImageParts(currentMediaUrl(raw), proof, controller.signal, undefined, (bytes, total) => {
-    // The native zoom image will decode the complete file after verification.
+  const pending = resolveOriginal(raw, proof, controller.signal, allowSplit, (bytes, total) => {
     prefix = bytes.length < total ? bytes : undefined;
     if (prefix) preview?.(prefix);
-  })
-    .then((file) => new Blob(file.chunks, { type: file.type }))
+  });
+  if (!pending) return null;
+  const result = pending
     .catch(() => null)
     .finally(() => {
       prefix = undefined;
@@ -215,20 +254,23 @@ export async function downloadOriginal(
   if (!source.url) throw new ApiError('network');
   signal?.throwIfAborted();
   try {
-    let blob: Blob;
     const request = viewer?.raw === source.url ? viewer : null;
+    let result: Blob | string | null;
     if (request && 'forSave' in request) {
-      const shared = await request.forSave();
-      if (!shared) throw new ApiError('invalid');
-      blob = shared;
+      result = await request.forSave();
+      if (!result) throw new ApiError('invalid');
     } else {
-      const file = request
-        ? await readSingle(request.nativeUrl, signal)
-        : await readDownload(source.url, signal, undefined, source);
-      blob = new Blob(file.chunks, { type: file.type });
+      result = request?.nativeUrl ?? (await resolveOriginal(source.url, source, signal, true));
     }
     signal?.throwIfAborted();
-    saveBlob(blob, downloadName(source));
+    if (typeof result === 'string' || !result) {
+      const file = result
+        ? await readSingle(result, signal)
+        : await readDownload(source.url, signal, undefined, source);
+      result = new Blob(file.chunks, { type: file.type });
+    }
+    signal?.throwIfAborted();
+    saveBlob(result, downloadName(source));
   } catch (error) {
     throw toApiError(error);
   }
