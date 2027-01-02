@@ -27,7 +27,7 @@ Clip the hidden stage’s 16 px slide-down at the foot of `.lift` so it cannot l
 
 - Keep one stage box in both states. Animate the figure and collapse control inside it. Default desktop size is `medium` (`160 px`).
 - Collapsed: centre the 44 px figure in a transparent 56 px target. Use the same silhouette shadow, hover lift, press and keyboard focus ring as the expanded figure. Do not draw a plate or ripple behind it.
-- On the home route, align the collapsed target with the vertical centre of the tab list when there is room for the target and a 4 px gap to the right of the tabs. Measure the live tab list, including unread badges. Otherwise, and whenever expanded, stay above the navigation. Cart and selection bars always reserve their full height.
+- On the home route, place the collapsed target beside the live tab list (including unread badges) when there is room for a 4 px gap. Centre it vertically on the tabs, but from `md` keep at least the normal bottom inset so hiding the docked sidebar never lowers it. Otherwise, and whenever expanded, stay above the navigation. Cart and selection bars always reserve their full height.
 - When expanding beside the tabs, lift immediately and let the figure grow after the shared handoff on the ambient clock. When collapsing, shrink before descending.
 - Keep the collapse control (`IconButton variant="quiet" size="sm"`) mounted, fading and inert while collapsed. Expansion greetings wait for the figure's transition, bounded by the motion watchdog. Cancel the greeting if the mascot collapses or leaves before the transition finishes.
 - Expanded hit testing follows `clip-path: path()` on the character outline. Transparent margins belong to the page.
