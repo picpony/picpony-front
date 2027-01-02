@@ -206,7 +206,7 @@ function fixture(file, api = {}, initialData = {}, { expose = '', expand = [], m
     '@/lib/tagTranslations': { clearTagGlossary: () => {} },
     '@/lib/resources': {
       tagSuggestions: { invalidate: () => {} },
-      teamMembers: { invalidate: () => refreshes.push('team-members') },
+      teamRosterChanged: (revision) => refreshes.push('team-members', 'team-revision:' + revision),
       tagEntry: {
         invalidate: () => {
           dictionaryCache.clear();
@@ -1456,6 +1456,7 @@ test('a team save refreshes the public roster after leaving its editor but canno
     response.resolve({ id: 11, applied_revision: 5 });
     await settle();
     assert.equal(fx.refreshes.includes('team-members'), !changeAccount);
+    assert.equal(fx.refreshes.includes('team-revision:5'), !changeAccount);
     assert.equal(fx.refreshes.includes('admin-team'), !changeAccount);
     assert.equal(fx.toasts.length, 0);
   }

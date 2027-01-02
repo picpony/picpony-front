@@ -20,7 +20,7 @@ import ErrorRetry from '@/components/ErrorRetry';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import Logo, { LogoKeyline, PLATE_KEYLINE_RADII, logoKeylineStyle } from '@/components/Logo';
 import { useResource } from '@/lib/resource';
-import { teamMembers, type TeamMember } from '@/lib/resources';
+import { acceptsTeamSeed, bindTeamRefresh, teamMembers, type TeamMember } from '@/lib/resources';
 import type { TeamSeed } from '@/lib/team.server';
 import { readToken } from '@/lib/hooks';
 import { getAssetUrl } from '@/lib/utils';
@@ -218,7 +218,9 @@ function TeamSection({ teamSeed }: { teamSeed: TeamSeed | null }) {
      effects, one gate — `getServerSnapshot` returns it so SSR renders real names, and
      `seed` installs it so the first `read` finds a fresh entry and sends no request.
      `null` (upstream slow or unhappy) falls back to the client fetch. */
-  const read = useResource(teamMembers, {}, { initial: teamSeed ?? undefined });
+  const initial = teamSeed && acceptsTeamSeed(teamSeed.revision) ? teamSeed : undefined;
+  const read = useResource(teamMembers, {}, { initial });
+  useEffect(() => bindTeamRefresh(teamSeed?.revision), [teamSeed?.revision]);
   const members = read.data ?? [];
   const loading = read.data === undefined && read.error === undefined;
   /* A failure only stands in for the roster when there is no roster to show: a background

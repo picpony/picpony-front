@@ -39,7 +39,7 @@ const { createServerMemo } = await import('@/lib/serverMemo.ts');
 const { upstreamOrigin, parseUpstreamOrigin, DEFAULT_UPSTREAM_ORIGIN } = await import('@/lib/upstream.server.ts');
 const { readHomeFeed } = await import('@/lib/feed.server.ts');
 const { readUserProfile } = await import('@/lib/profile.server.ts');
-const { readTeamMembers } = await import('@/lib/team.server.ts');
+const { readTeamMembers, invalidateTeamRoster } = await import('@/lib/team.server.ts');
 const { inlineRoutePolicyScript } = await import('@/lib/route.server.ts');
 const { readBlockFilters, clearBlockFiltersMemo, clearPublicBlacklistMemo, BLOCK_FILTERS_CACHE_TAG } =
   await import('@/lib/blockFilters.server.ts');
@@ -1095,12 +1095,75 @@ test('server memo coalesces in-flight calls at TTL zero and retries failed resul
   await c;
 });
 
+test('accepted roster writes expire /about immediately, including a pending pre-edit read', async () => {
+  invalidateTeamRoster();
+  let revision = 1;
+  let reads = 0;
+  const late = deferred();
+  env.setFetch(async (raw, init) => {
+    if (new URL(raw).pathname === '/api/v1/team-members') {
+      assert.equal(init.cache, 'no-store');
+      reads++;
+      if (revision === 3) return late.promise;
+      return json({ revision, members: [{ role: 'title ' + revision }], total_pages: 1 });
+    }
+    return init.method === 'PUT' && revision === 1
+      ? json({ error: { code: 'TEAM_CONFLICT' } }, { status: 409 })
+      : json({ applied_revision: ++revision });
+  });
+  const write = (method) => {
+    const path = method === 'POST' ? ['admin', 'team-members'] : ['admin', 'team-members', '47'];
+    return v1[method](request('https://app.invalid/api/v1/' + path.join('/'), { method }), context(path));
+  };
+  const first = await readTeamMembers();
+  assert.equal((await write('PUT')).status, 409);
+  assert.equal(await readTeamMembers(), first);
+  assert.equal(reads, 1);
+  assert.equal((await write('POST')).status, 200);
+  assert.equal((await readTeamMembers()).data[0].role, 'title 2');
+  await write('PUT');
+  const pending = readTeamMembers();
+  await write('DELETE');
+  const newest = await readTeamMembers();
+  assert.equal(newest.revision, 4);
+  late.resolve(json({ revision: 3, members: [{ role: 'old' }], total_pages: 1 }));
+  assert.equal(await pending, null);
+  assert.equal(await readTeamMembers(), newest);
+  invalidateTeamRoster();
+});
+
+test('a roster seed cannot mix pages from different revisions', async () => {
+  invalidateTeamRoster();
+  env.setFetch(async (raw) =>
+    json({ revision: Number(new URL(raw).searchParams.get('page')), total_pages: 2, members: [] }),
+  );
+  assert.equal(await readTeamMembers(), null);
+});
+
+test('a confirmed roster edit rejects old prefetches in this tab and propagates to other tabs', () => {
+  const stop = catalogue.bindTeamRefresh(1);
+  try {
+    catalogue.teamMembers.seed({}, [{ role: 'old' }], Date.now());
+    catalogue.teamRosterChanged(2);
+    assert.equal(catalogue.teamMembers.peek({}).data, undefined);
+    assert.equal(catalogue.acceptsTeamSeed(1), false);
+    assert.equal(catalogue.acceptsTeamSeed(2), true);
+    assert.equal(localStorage.getItem(LS_KEYS.teamRevision), '2');
+    window.dispatchEvent({ type: 'storage', key: LS_KEYS.teamRevision, newValue: '3' });
+    assert.equal(catalogue.acceptsTeamSeed(2), false);
+    assert.equal(catalogue.acceptsTeamSeed(3), true);
+    assert.equal(localStorage.getItem(LS_KEYS.teamRevision), '2', 'no rebroadcast');
+  } finally {
+    stop();
+  }
+});
+
 test('SSR reads have bounded anonymous requests and keys partition public profile results', async () => {
   const observed = [];
   env.setFetch(async (url, init) => {
     const parsed = new URL(String(url));
     observed.push({ parsed, init });
-    if (parsed.pathname === '/api/v1/team-members') return json({ members: [], total: 0, total_pages: 0 });
+    if (parsed.pathname === '/api/v1/team-members') return json({ revision: 1, members: [], total: 0, total_pages: 0 });
     const profile = /^\/api\/v1\/users\/([^/]+)$/.exec(parsed.pathname);
     if (profile) {
       return json({

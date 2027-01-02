@@ -17,6 +17,7 @@ import {
   resolveProxyCacheControl,
 } from '@/lib/proxyHeaders';
 import { isNullBodyStatus, SANDBOX_CSP, SANDBOX_HEADERS, sandboxJsonError } from '@/lib/routeResponse.server';
+import { invalidateTeamRoster } from '@/lib/team.server';
 import { upstreamOrigin } from '@/lib/upstream.server';
 
 /**
@@ -484,11 +485,16 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   }
 
   /* Only a write the backend has actually accepted may invalidate the public search definitions,
-     the public image blacklist or the site status. Expire immediately: showing old rules after a
+     the roster, the public image blacklist or the site status. Expire immediately: showing old rules after a
      successful edit can expose a picture the newly saved rules exclude. */
   if (request.method !== 'GET' && request.method !== 'HEAD' && upstream.ok) {
     const resource = suffix;
-    if (resource.startsWith('/admin/filters/block-tags')) {
+    if (
+      (request.method === 'POST' && resource === '/admin/team-members') ||
+      ((request.method === 'PUT' || request.method === 'DELETE') && /^\/admin\/team-members\/\d+$/.test(resource))
+    ) {
+      invalidateTeamRoster();
+    } else if (resource.startsWith('/admin/filters/block-tags')) {
       revalidateTag(BLOCK_FILTERS_CACHE_TAG, { expire: 0 });
       clearBlockFiltersMemo();
     } else if (resource.startsWith('/admin/image-blocklist/')) {

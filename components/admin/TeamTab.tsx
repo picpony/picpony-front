@@ -13,7 +13,7 @@ import SectionHeading from '@/components/SectionHeading';
 import Select from '@/components/Select';
 import { showToast } from '@/components/Toast';
 import { useConfirm } from '@/components/ConfirmDialog';
-import { teamMembers, userProfile } from '@/lib/resources';
+import { teamRosterChanged, userProfile } from '@/lib/resources';
 import { apiErrorMessage, isNotFound } from '@/lib/api/errors';
 import * as adminApi from '@/lib/api/admin';
 import SectionHeader from './SectionHeader';
@@ -79,9 +79,9 @@ export default function TeamTab({ token }: AdminPanelProps) {
   /* A fresh add form after each add: the session is its key. */
   const [addSession, setAddSession] = useState(0);
 
-  const committed = () => {
+  const committed = (receipt: Record<string, unknown>) => {
     read.refresh();
-    teamMembers.invalidate();
+    teamRosterChanged(receipt.applied_revision);
   };
 
   const add = (payload: adminApi.TeamMemberBody) =>
@@ -117,13 +117,13 @@ export default function TeamTab({ token }: AdminPanelProps) {
           '删除失败',
           {
             key: member.id,
-            onCommitted: () => {
+            onCommitted: (receipt) => {
               setEditing((current) => (current?.id === member.id ? null : current));
               membersQuery.write(token, (previous) => ({
                 revision: previous?.revision ?? 0,
                 members: previous?.members.filter((row) => row.id !== member.id) ?? [],
               }));
-              committed();
+              committed(receipt);
             },
           },
         ),

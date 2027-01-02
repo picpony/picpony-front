@@ -40,7 +40,7 @@ PicPony reads default to a 15-second deadline, overridable by `timeoutMs`. Write
 | --- | --- |
 | `/` | Addressed `全部` page up to page 20 and, only on page 1 of `全部`, the anonymous featured image; layout startup reads `GET /api/v1/bootstrap` once and shares policy, maintenance, filter definitions, blacklist and `seasonal_themes` across the request (when bootstrap fails, `SettingsSync` falls back once to `GET /api/v1/seasonal-themes` on mount; admin writes under `/admin/seasonal-themes*` expire `SITE_STATUS_CACHE_TAG`) |
 | `/?tab=forum` | Initial default forum list (`summary=1`) |
-| `/about` | Team roster |
+| `/about` | Team roster with its public revision. Accepted roster mutations advance a process-wide generation. The one-minute memo reads with `no-store` and rejects mixed revisions and late pre-edit results. The editing tab invalidates its resource and shares only the committed revision via `LS_KEYS.teamRevision`; older prefetched seeds cannot overwrite the edit. |
 | `/stats` | Default seven-day statistics; other date windows read on the client |
 | `/user/[id]` | Profile header; missing users call `notFound()` |
 | Direct `/pic/[id]` | Publicly visible picture and glossary, or a media-free [access requirement](#picture-detail-access) |

@@ -1,5 +1,5 @@
 import type { TeamMember } from '@/lib/resources';
-import { cacheSeconds, createServerMemo } from '@/lib/serverMemo';
+import { createServerMemo } from '@/lib/serverMemo';
 import { upstreamOrigin } from '@/lib/upstream.server';
 
 /**
@@ -30,62 +30,54 @@ import { upstreamOrigin } from '@/lib/upstream.server';
  */
 const TIMEOUT_MS = 2500;
 
-/**
- * How long a fetched roster is reused across visitors. Matched to `teamMembers`' own TTL in
- * `lib/resources.ts` so both sides of the handoff share one clock: `seed` stamps the entry with
- * the server's `generatedAt`, so a cache hit that is already 29 minutes old goes stale on the
- * client a minute later, exactly as a client-side read of the same age would.
- */
-const REVALIDATE_S = 30 * 60;
+// The page and API handler may use different module instances in the same Next worker.
+// A shared generation also prevents a pending read from repopulating a cleared roster.
+const worker = globalThis as { __picponyTeamGeneration?: number };
+const generation = () => worker.__picponyTeamGeneration ?? 0;
+export function invalidateTeamRoster() {
+  worker.__picponyTeamGeneration = generation() + 1;
+}
 
 const UPSTREAM_ORIGIN = upstreamOrigin();
-/** A roster is a few dozen people; this only bounds a runaway page count. */
 const MAX_PAGES = 10;
 
 export interface TeamSeed {
   key: string;
   data: TeamMember[];
+  revision: number;
   generatedAt: number;
 }
 
-/**
- * A process-local memo in front of Next's Data Cache. Explicit `next: { revalidate }` retains
- * responses despite upstream `no-store`; the memo also joins concurrent reads and keeps the
- * original generatedAt timestamp when the same seed is handed to another visitor. The footer
- * links to /about from every route, and prefetching that RSC payload runs this read too.
- *
- * Deliberately one entry, no invalidation: it holds a public list that changes when somebody
- * joins the team, and the worst case of a stale one is a name appearing half an hour late.
- */
-export const readTeamMembers = createServerMemo({
-  ttlMs: REVALIDATE_S * 1000,
-  keyOf: () => 'all',
-  load: async (): Promise<TeamSeed | null> => {
+// The inner fetch must not serve a pre-edit response on a new generation.
+const read = createServerMemo({
+  ttlMs: 60_000,
+  keyOf: (version: number) => String(version),
+  load: async (version: number): Promise<TeamSeed | null> => {
+    const members: TeamMember[] = [];
+    const generatedAt = Date.now();
+    let revision: number | undefined;
     try {
-      /* No cache-buster: here it would defeat Next's Data Cache, which is the entire point of
-         this function. The roster is paged (at most 100 a page); the pages are read in order. */
-      const members: TeamMember[] = [];
       for (let page = 1; page <= MAX_PAGES; page++) {
         const res = await fetch(`${UPSTREAM_ORIGIN}/api/v1/team-members?page=${page}&limit=100`, {
-          next: { revalidate: cacheSeconds(REVALIDATE_S) },
+          cache: 'no-store',
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
         if (!res.ok) return null;
-        const data = (await res.json()) as { members: TeamMember[]; total_pages: number };
+        const data = await res.json();
+        if (version !== generation() || !Number.isSafeInteger(data.revision) || !Array.isArray(data.members))
+          return null;
+        if (revision !== undefined && data.revision !== revision) return null;
+        revision = data.revision;
         members.push(...data.members);
-        if (page >= data.total_pages) break;
+        if (page >= data.total_pages) return { key: 'all', data: members, revision: data.revision, generatedAt };
       }
-      /* `'all'` is `teamMembers.keyOf({})`, spelled rather than imported: importing
-         `lib/resources` would pull the whole client catalogue — and every `lib/api` module it
-         reaches — into the server bundle for one constant string. If the key changes, this stops
-         matching and the page falls back to a client fetch: a silent loss of the optimisation,
-         not a wrong answer. */
-      return { key: 'all', data: members, generatedAt: Date.now() };
     } catch {
-      /* A timeout, an offline upstream, an HTML error page — all mean "no seed", which the island
-         already handles by reading it itself. Swallowed rather than logged: it would log on every
-         hit. */
-      return null;
+      // The client can read the public roster if the server cannot seed it.
     }
+    return null;
   },
 });
+
+export function readTeamMembers() {
+  return read(generation());
+}

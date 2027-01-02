@@ -1136,12 +1136,47 @@ export const derpiFilterTags = /* @__PURE__ */ defineResource<
 export const teamMembers = /* @__PURE__ */ defineResource<Record<string, never>, TeamMember[]>({
   name: 'team-members',
   key: () => 'all',
-  /* /about's roster; read on the server and handed down as a seed. Half an hour, because it
-     changes when somebody joins the team. */
-  ttl: 30 * MINUTES,
+  /* Match the server memo for edits made outside this browser. */
+  ttl: MINUTES,
   maxEntries: 1,
   fetch: (_, signal) => picpony.getTeamMembers(signal),
 });
+
+// Do not let a prefetched /about payload undo a confirmed edit in this browser.
+let teamRevision = 0;
+export function teamRosterChanged(revision: unknown) {
+  teamMembers.invalidate();
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision <= teamRevision) return;
+  teamRevision = revision;
+  try {
+    localStorage.setItem(LS_KEYS.teamRevision, String(revision));
+  } catch {
+    // The editing tab still knows its revision.
+  }
+}
+
+export function acceptsTeamSeed(revision: number) {
+  return revision >= teamRevision;
+}
+
+export function bindTeamRefresh(seedRevision?: number) {
+  const receive = (revision: number) => {
+    if (!Number.isSafeInteger(revision) || revision <= teamRevision) return;
+    teamRevision = revision;
+    if (seedRevision === undefined || revision > seedRevision) teamMembers.invalidate();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === LS_KEYS.teamRevision) receive(Number(event.newValue));
+  };
+  window.addEventListener('storage', onStorage);
+  try {
+    // Check after hydration for changes made while the route was unmounted.
+    receive(Number(localStorage.getItem(LS_KEYS.teamRevision)));
+  } catch {
+    // Storage is optional.
+  }
+  return () => window.removeEventListener('storage', onStorage);
+}
 
 /**
  * /stats's aggregate read, keyed on the inclusive window. A minute: the figures are counts of
