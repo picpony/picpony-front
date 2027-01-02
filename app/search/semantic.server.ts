@@ -15,12 +15,8 @@ export type { SemanticSearchConfig } from '@/lib/semanticConfig';
  * Whether Chinese / natural-language search is on, and how long a parse takes — read on the
  * server so the screen knows before its first render, with no request of its own.
  *
- * `GET /api/v1/semantic-searches/settings` is the backend's public projection of the switch and
- * the cloud model's timing (`semantic_search_mode`, `semantic_search_enabled`,
- * `semantic_cloud_enabled`, `semantic_cloud_has_key`, `semantic_cloud_timeout_ms`,
- * `semantic_search_estimate_ms` — the last `null` until the backend has timed a parse). It is
- * tagged with the site-status tag, so the proxy's revalidation after an administrator saves
- * `/admin/semantic-search` or `/admin/semantic-cloud` reaches it too.
+ * The public `/semantic-searches/settings` uses the site-status tag. Accepted changes to the
+ * mode, model binding, model or provider expire it through the API proxy.
  *
  * **Fails open to "unknown"**, not "off": a status read that is slow or broken must not switch
  * off the site's headline search; the screen then asks the parse and learns from its answer.

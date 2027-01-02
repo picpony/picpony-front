@@ -140,11 +140,28 @@ Use `/admin?tab=text-translation` for both services. Text uses the existing Azur
 ## Image auto-tagging
 
 - After an image is selected, `GET /me/auto-tags/status` reports `{available}`. Selection alone must not send the image.
-- The explicit `自动打标` action sends one original image as multipart `file` to `POST /me/auto-tags`. It is separate from staging and publication. The proxy allows 80 seconds for the response after the upload finishes.
+- The explicit `自动打标` action sends one original image as multipart `file` to `POST /me/auto-tags`. It is separate from staging and publication. After the upload finishes, the proxy uses the [model response budget](#model-bindings).
 - The response is `{tags, cached, image_sha256, first_frame_only?}`. A first-frame result (GIF, animated WebP or APNG) must not set a rating. The server keeps confidence scores in `[0.90, 1]` and shares the first successful result, even `[]`, for 30 minutes by file content. Apply it once per selected image without replacing manual choices.
 - The backend rechecks the session and bound model before sending the image. A disabled or unbound model also blocks cached responses. Requests waiting on an identical image can return 429; leave retries to the user.
 - Stopping the wait discards the result locally. The server may still complete an accepted request. `重新检查` refreshes availability only; neither action automatically sends the image again.
-- `GET /admin/assistant/providers` includes `harness.auto_tag_model_id` and its readiness. `PUT /admin/assistant/auto-tag-config` takes `{revision, auto_tag_model_id}` and returns the harness. `PUT /admin/assistant/chat-routing-config` takes `{revision, primary_model_id, fallback_model_ids}` and returns the full configuration. Model edits omit routing fields. Both PUTs require explicit keys, including `null` to clear a model and `[]` for no fallbacks.
+
+## Model bindings
+
+Use `/admin?tab=ai-assistant` for providers, credentials, models and bindings. `GET /admin/assistant/providers` returns providers, models and the harness on one revision. The `auto_tag_*` and `semantic_search_*` harness fields report the bound model ID, display name, provider name, model, readiness and status. Offer ready models, including those outside chat routing. Keep an unavailable selection visible for replacement or removal. Test a saved model with `POST /admin/assistant/models/{id}/benchmarks`. The proxy allows up to 215 seconds for model benchmarks, semantic parsing and auto-tagging. Benchmark polling keeps the original request ID for up to 220 seconds. Catalogue discovery keeps its separate 30-second proxy and 90-second polling limits.
+
+Model edits use seconds and K (1 K = 1024 tokens). Fractional input must represent a whole millisecond or token. Renaming or disabling a model must preserve its exact stored limits.
+
+| PUT endpoint | Required body | Response |
+| --- | --- | --- |
+| `/admin/assistant/auto-tag-config` | `{revision, auto_tag_model_id}` | Harness |
+| `/admin/assistant/semantic-search-config` | `{revision, semantic_search_model_id}` | Harness |
+| `/admin/assistant/chat-routing-config` | `{revision, primary_model_id, fallback_model_ids}` | Full configuration |
+
+Send a model UUID to bind, explicit `null` to unbind and `[]` for no fallbacks. Merge a returned harness and its revision into the shared snapshot. Model edits omit routing and binding fields. Disabling a model or its provider leaves the binding unavailable; deleting the model clears its bindings.
+
+Search mode and feedback stay under `/admin?tab=semantic`. `GET` and `PUT /admin/semantic-search` manage `semantic_search_mode` independently. Only `qwen` can use the cloud. Removing the binding does not disable search or change the mode: `qwen` falls back to local parsing and `legacy` stays local. See [Search queries](data-requests.md#search-queries) for timing and cache invalidation.
+
+After building, run `node tests/browser/run.mjs --auto-tags` against local fixtures to verify independent bindings and the search settings link.
 
 ## Assistant turns
 

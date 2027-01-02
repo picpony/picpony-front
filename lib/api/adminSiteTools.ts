@@ -17,6 +17,7 @@ import {
   resolveApiLine,
 } from '@/lib/route';
 import { DERPIBOORU_API_BASE, IMAGE_PROBE_URL, SITE_ORIGIN } from '@/lib/constants';
+import { modelClientTimeoutMs } from '@/lib/modelTimeout';
 import {
   record,
   rows,
@@ -29,7 +30,6 @@ import {
   dateValue,
   fieldsPayload,
   modeFields,
-  cloudPayload,
   routePayload,
   mediaControlPatch,
   relayFields,
@@ -41,7 +41,7 @@ import {
   epochStamp,
   IMAGE_RETAIN_TURNS_DEFAULT,
   FormProblem,
-  autoTagProblem,
+  modelBindingProblem,
   chatRoutingProblem,
   normalizeBoundModelStatus,
   normalizeModelStatus,
@@ -85,67 +85,14 @@ export { readAnnouncementHistory };
 
 // ---- 智能搜索 ----------------------------------------------------------------
 
-/**
- * `GET /admin/semantic-search` (the effective mode, resolved as the search resolves it) and
- * `GET /admin/semantic-cloud` (the saved cloud model; the key only as its mask and two flags), read
- * together: the panel's two editors start from what is stored.
- */
-export interface SemanticConfig {
-  mode: Values;
-  cloud: Values;
-  hasKey: boolean;
-  /** `''` without a key, or when this server cannot open the stored one (`keyReadable` false). */
-  masked: string;
-  /** A key is stored but this server holds no label that opens it: the model cannot use it. */
-  keyReadable: boolean;
-}
-interface WireSemanticCloud {
-  semantic_cloud_enabled: boolean;
-  semantic_cloud_base_url: string;
-  semantic_cloud_model: string;
-  semantic_cloud_timeout_ms: number;
-  semantic_cloud_api_key_masked: string;
-  semantic_cloud_has_key: boolean;
-  semantic_cloud_key_readable: boolean;
-}
-export async function readSemanticConfig(token: string, signal?: AbortSignal): Promise<SemanticConfig> {
-  const [mode, cloud] = await Promise.all([
-    api<{ semantic_search_mode: string; semantic_search_enabled: boolean }>('GET', '/admin/semantic-search', {
-      token,
-      signal,
-      ...READ,
-    }),
-    api<WireSemanticCloud>('GET', '/admin/semantic-cloud', { token, signal, ...READ }),
-  ]);
-  return {
-    mode: { semantic_search_mode: mode.semantic_search_mode },
-    cloud: {
-      semantic_cloud_enabled: cloud.semantic_cloud_enabled,
-      semantic_cloud_base_url: cloud.semantic_cloud_base_url,
-      semantic_cloud_model: cloud.semantic_cloud_model,
-      semantic_cloud_timeout_ms: String(cloud.semantic_cloud_timeout_ms),
-      semantic_cloud_api_key: '',
-      semantic_cloud_clear_key: false,
-    },
-    hasKey: cloud.semantic_cloud_has_key,
-    masked: cloud.semantic_cloud_api_key_masked,
-    keyReadable: cloud.semantic_cloud_key_readable,
-  };
+/** The search panel edits only the parsing mode. Model bindings belong to the shared assistant snapshot. */
+export async function readSemanticMode(token: string, signal?: AbortSignal): Promise<Values> {
+  const mode = await api<{ semantic_search_mode: string }>('GET', '/admin/semantic-search', { token, signal, ...READ });
+  return { semantic_search_mode: mode.semantic_search_mode };
 }
 /** Answers `{ semantic_search_enabled, semantic_search_mode }`. */
 export const saveSemanticMode = (token: string, values: Values) =>
   write(token, 'PUT', '/admin/semantic-search', fieldsPayload(modeFields, values));
-/** Answers the saved cloud settings, `semantic_cloud_api_key_masked` and `semantic_cloud_has_key` — never the key. */
-export const saveSemanticCloud = (token: string, values: Values) =>
-  write(token, 'PUT', '/admin/semantic-cloud', cloudPayload(values));
-/** One `ping` against the saved settings: `ok` is whether the model answered 2xx, `http_status` what it answered. */
-export interface CloudTest {
-  ok: boolean;
-  http_status: number;
-  model: string;
-  latency_ms: number;
-}
-export const testSemanticCloud = (token: string) => write<CloudTest>(token, 'POST', '/admin/semantic-cloud/tests');
 
 // ---- 搜索反馈 ----------------------------------------------------------------
 
@@ -684,6 +631,12 @@ export interface AssistantHarnessConfig {
   autoTagModel: string | null;
   autoTagReady: boolean;
   autoTagStatus: BoundModelStatus;
+  semanticSearchModelId: string | null;
+  semanticSearchModelName: string | null;
+  semanticSearchProviderName: string | null;
+  semanticSearchModel: string | null;
+  semanticSearchReady: boolean;
+  semanticSearchStatus: BoundModelStatus;
   updatedAt: string | null;
 }
 
@@ -707,6 +660,12 @@ interface WireAssistantHarnessConfig {
   auto_tag_model: string | null;
   auto_tag_ready: boolean;
   auto_tag_status: string;
+  semantic_search_model_id: string | null;
+  semantic_search_model_name: string | null;
+  semantic_search_provider_name: string | null;
+  semantic_search_model: string | null;
+  semantic_search_ready: boolean;
+  semantic_search_status: string;
   updated_at: string | null;
 }
 
@@ -748,6 +707,12 @@ function assistantHarnessConfig(d: WireAssistantHarnessConfig): AssistantHarness
     autoTagModel: d.auto_tag_model ?? null,
     autoTagReady: d.auto_tag_ready === true,
     autoTagStatus: normalizeBoundModelStatus(d.auto_tag_status),
+    semanticSearchModelId: d.semantic_search_model_id ?? null,
+    semanticSearchModelName: d.semantic_search_model_name ?? null,
+    semanticSearchProviderName: d.semantic_search_provider_name ?? null,
+    semanticSearchModel: d.semantic_search_model ?? null,
+    semanticSearchReady: d.semantic_search_ready === true,
+    semanticSearchStatus: normalizeBoundModelStatus(d.semantic_search_status),
     updatedAt: typeof d.updated_at === 'string' ? d.updated_at : null,
   };
 }
@@ -1043,25 +1008,33 @@ export async function saveAssistantChatRoutingConfig(
   });
 }
 
-/** This endpoint returns only the harness projection, on the same revision as providers and routing. */
-export async function saveAssistantAutoTagConfig(
-  token: string,
-  revision: number,
-  modelId: string | null,
-  models: readonly ModelChoice[],
-) {
-  const problem = autoTagProblem(modelId, models);
-  if (problem) throw new FormProblem({ form: problem });
-  return catalogWrite(async () => {
-    const saved = await adminWrite<WireAssistantHarnessConfig>('PUT', '/admin/assistant/auto-tag-config', {
-      token,
-      json: { revision, auto_tag_model_id: modelId },
+/** Each binding replaces only its own model ID. The reply is the harness on the shared revision. */
+function modelBindingWriter(path: string, feature: 'auto_tag' | 'semantic_search') {
+  return async (token: string, revision: number, modelId: string | null, models: readonly ModelChoice[]) => {
+    const problem = modelBindingProblem(modelId, models);
+    if (problem) throw new FormProblem({ form: problem });
+    return catalogWrite(async () => {
+      const saved = await adminWrite<WireAssistantHarnessConfig>('PUT', path, {
+        token,
+        json: { revision, [`${feature}_model_id`]: modelId },
+      });
+      if (
+        !Number.isSafeInteger(saved.revision) ||
+        saved[`${feature}_model_id`] !== modelId ||
+        typeof saved[`${feature}_ready`] !== 'boolean' ||
+        typeof saved[`${feature}_status`] !== 'string'
+      )
+        throw new ApiError('invalid');
+      return assistantHarnessConfig(saved);
     });
-    if (!Number.isSafeInteger(saved.revision) || typeof saved.auto_tag_status !== 'string')
-      throw new ApiError('invalid');
-    return assistantHarnessConfig(saved);
-  });
+  };
 }
+
+export const saveAssistantAutoTagConfig = modelBindingWriter('/admin/assistant/auto-tag-config', 'auto_tag');
+export const saveAssistantSemanticSearchConfig = modelBindingWriter(
+  '/admin/assistant/semantic-search-config',
+  'semantic_search',
+);
 
 /**
  * Create (`providerId` absent) or replace one vendor provider. `request_id` is the backend's own
@@ -1143,7 +1116,7 @@ export async function saveAssistantModel(token: string, revision: number, draft:
   return { savedId: d.saved_id, config: assistantConfig(d.configuration) };
 }
 
-/** Deletion unbinds compaction / auto-tagging and promotes a remaining chat model if needed. */
+/** Deleting a model clears every affected feature binding and promotes a remaining chat model if needed. */
 export async function removeAssistantModel(token: string, revision: number, modelId: string) {
   return assistantConfig(
     await catalogWrite(() =>
@@ -1181,19 +1154,20 @@ export type ProbeResult =
       result: { models?: string[]; model?: string; latency_ms: number };
     }
   | { ok: false; revision: number; failure: string };
-/** How long a probe is polled before the console stops waiting (the backend's lease is 45 s). */
-const PROBE_WAIT_MS = 90_000;
+/** Catalogue discovery is not a model call and keeps its own polling budget. */
+const DISCOVERY_WAIT_MS = 90_000;
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        reject(signal.reason);
-      },
-      { once: true },
-    );
+    signal?.throwIfAborted();
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
   });
 
 /**
@@ -1207,6 +1181,7 @@ async function pollAssistantProbe(
   path: string,
   revision: number,
   extra: Record<string, unknown>,
+  waitMs: number,
   signal?: AbortSignal,
 ): Promise<ProbeResult> {
   const json = {
@@ -1214,7 +1189,7 @@ async function pollAssistantProbe(
     expected_revision: revision,
     ...extra,
   };
-  const deadline = Date.now() + PROBE_WAIT_MS;
+  const deadline = Date.now() + waitMs;
   let lost = 0;
   for (;;) {
     let d: {
@@ -1271,6 +1246,7 @@ export function discoverProviderModels(
     `/admin/assistant/providers/${seg(providerId)}/model-discoveries`,
     revision,
     {},
+    DISCOVERY_WAIT_MS,
     signal,
   );
 }
@@ -1288,6 +1264,7 @@ export function benchmarkAssistantModel(
     `/admin/assistant/models/${seg(modelId)}/benchmarks`,
     revision,
     model ? { model } : {},
+    modelClientTimeoutMs(),
     signal,
   );
 }

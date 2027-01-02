@@ -1,16 +1,18 @@
-import { clamp } from '@/lib/utils';
+import { MODEL_MAX_TIMEOUT_MS, modelClientTimeoutMs } from '@/lib/modelTimeout';
 
-export interface SemanticSearchConfig {
+export interface SemanticInputs {
+  mode: string;
+  /** Effective cloud timeout when available; zero means local only, regardless of the mode. */
+  cloudTimeoutMs: number;
+}
+
+export interface SemanticSearchConfig extends SemanticInputs {
   availability: 'on' | 'off' | 'unknown';
   estimateMs: number;
   timeoutMs: number;
 }
 
-/**
- * `GET /api/v1/semantic-searches/settings` (`semantic_search::settings`) — the public switch and
- * the cloud model's timing. `semantic_search_estimate_ms` is `null` until the backend has timed a
- * parse.
- */
+/** `GET /api/v1/semantic-searches/settings` — public mode, cloud readiness and timing. */
 export interface SemanticSearchSettings {
   semantic_search_enabled: boolean;
   /** `off` | `legacy` | `qwen` */
@@ -22,51 +24,40 @@ export interface SemanticSearchSettings {
   semantic_search_estimate_ms: number | null;
 }
 
-/** What the timing rule reads: the settings' availability and timing fields, any of them absent
- *  for a caller that knows only some (an administrator's cloud save knows no mode). */
-export type SemanticTimingInput = Partial<
-  Pick<
-    SemanticSearchSettings,
-    'semantic_search_mode' | 'semantic_cloud_enabled' | 'semantic_cloud_has_key' | 'semantic_cloud_timeout_ms'
-  >
-> & {
-  semantic_search_estimate_ms?: number | null;
-};
+/** A disabled or unbound model never consumes a cloud request. Do not truncate a live model on bad timing data. */
+export function semanticModelTimeout(configured: boolean, timeoutMs?: number) {
+  if (!configured) return 0;
+  return typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.min(timeoutMs, MODEL_MAX_TIMEOUT_MS)
+    : MODEL_MAX_TIMEOUT_MS;
+}
 
-const CLOUD_ESTIMATE_MS = 3500;
-const LOCAL_ESTIMATE_MS = 7000;
-const MEASURED_FLOOR_MS = 800;
-const DEFAULT_MODEL_TIMEOUT_MS = 8000;
-const ROUND_TRIP_MARGIN_MS = 2000;
-
-export const UNKNOWN_SEMANTIC_CONFIG: SemanticSearchConfig = {
-  availability: 'unknown',
-  estimateMs: CLOUD_ESTIMATE_MS,
-  timeoutMs: DEFAULT_MODEL_TIMEOUT_MS + ROUND_TRIP_MARGIN_MS,
-};
-
-/** The same public timing/availability rule on the server and after an admin save. */
-export function semanticConfigFrom(data: SemanticTimingInput): SemanticSearchConfig {
-  const mode = data.semantic_search_mode;
-  const on = mode === 'legacy' || mode === 'qwen';
-  const cloud = data.semantic_cloud_enabled === true && data.semantic_cloud_has_key === true;
-  const measured = data.semantic_search_estimate_ms;
+/** Mode and model saves are independent. Recalculate from both facts, even on cached Back navigation. */
+export function resolveSemanticConfig(
+  { mode, cloudTimeoutMs }: SemanticInputs,
+  measured?: number | null,
+): SemanticSearchConfig {
+  const availability = mode === 'unknown' ? 'unknown' : mode === 'off' ? 'off' : 'on';
+  const cloud = (mode === 'qwen' || mode === 'unknown') && cloudTimeoutMs > 0;
   const estimateMs =
-    typeof measured === 'number' && Number.isFinite(measured) && measured >= MEASURED_FLOOR_MS
+    typeof measured === 'number' && Number.isFinite(measured) && measured >= 800
       ? Math.round(measured)
       : cloud
-        ? CLOUD_ESTIMATE_MS
-        : LOCAL_ESTIMATE_MS;
-  const modelTimeout = data.semantic_cloud_timeout_ms;
-  const timeoutMs = clamp(
-    Math.max(
-      typeof modelTimeout === 'number' && Number.isFinite(modelTimeout) && modelTimeout > 0
-        ? modelTimeout
-        : DEFAULT_MODEL_TIMEOUT_MS,
-      estimateMs * 2,
-    ) + ROUND_TRIP_MARGIN_MS,
-    6000,
-    25_000,
-  );
-  return { availability: on ? 'on' : 'off', estimateMs, timeoutMs };
+        ? 3500
+        : 7000;
+  const timeoutMs = modelClientTimeoutMs(cloud ? cloudTimeoutMs : 0);
+  return { mode, cloudTimeoutMs, availability, estimateMs, timeoutMs };
+}
+
+export const UNKNOWN_SEMANTIC_CONFIG = resolveSemanticConfig({ mode: 'unknown', cloudTimeoutMs: MODEL_MAX_TIMEOUT_MS });
+
+export function withSemanticPatch(initial: SemanticSearchConfig, patch: Partial<SemanticInputs> | undefined) {
+  return patch ? resolveSemanticConfig({ ...initial, ...patch }) : initial;
+}
+
+export function semanticConfigFrom(data: SemanticSearchSettings): SemanticSearchConfig {
+  const mode = data.semantic_search_mode;
+  if (mode !== 'legacy' && mode !== 'qwen' && mode !== 'off') return UNKNOWN_SEMANTIC_CONFIG;
+  const cloudTimeoutMs = semanticModelTimeout(data.semantic_cloud_configured, data.semantic_cloud_timeout_ms);
+  return resolveSemanticConfig({ mode, cloudTimeoutMs }, data.semantic_search_estimate_ms);
 }

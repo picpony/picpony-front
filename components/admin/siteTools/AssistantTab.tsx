@@ -24,6 +24,7 @@ import { showToast } from '@/components/Toast';
 import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { formatDateTime } from '@/lib/format';
 import { ICON } from '@/lib/icons';
+import { MODEL_MAX_TIMEOUT_SECONDS } from '@/lib/modelTimeout';
 import {
   coerceThinkingForProvider,
   compactionStatusSummary,
@@ -33,7 +34,7 @@ import {
   harnessFieldsFor,
   harnessPayload,
   MAX_OUTPUT_K,
-  MAX_TIMEOUT_SECONDS,
+  MIN_OUTPUT_TOKENS,
   modelPayload,
   modelProviderOptionLabel,
   modelStatusBadge,
@@ -52,6 +53,7 @@ import {
   TOKENS_PER_K,
   type Values,
 } from '@/lib/adminSiteTools/model';
+import { publishSemanticBinding } from '@/lib/adminSiteTools/propagation';
 import * as api from '@/lib/api/adminSiteTools';
 import { assistantQuota, assistantRuntime } from '@/lib/assistant/queries';
 import { autoTagStatus } from '@/lib/upload/queries';
@@ -63,17 +65,18 @@ import { AdminListAnchor, AdminPager, usePagedRows } from '../paging';
 import type { AdminPanelProps } from '../registry';
 import { ConfigEditor, protectedPanel, SettingsFields, fieldErrors } from './common';
 import ModelCatalogField from './ModelCatalogField';
-import { AutoTagSection, ChatRoutingSection } from './AssistantBindings';
+import { FeatureBindingSection, ChatRoutingSection } from './AssistantBindings';
 import { assistantQuery, assistantStorageQuery, quotaQuery } from './queries';
 
 type Config = Awaited<ReturnType<typeof api.readAssistantConfig>>;
 
 const COLLAPSE_WATCHDOG_MS = Math.ceil(1000 * MOTION_SPEED_SCALE.slow);
 
-function invalidateModelAvailability(token: string) {
+function invalidateModelAvailability(token: string, config: Config, affectsSearch: boolean) {
   assistantQuota.invalidate({ token });
   assistantRuntime.invalidate({ token });
   autoTagStatus.invalidate({ token });
+  if (affectsSearch) publishSemanticBinding(config.harness, config.models);
 }
 
 /** The editor stays mounted through the dialog exit, including a catalog → model handoff. */
@@ -194,7 +197,14 @@ function ProviderEditor({
     const enabledChildren = boundModels.filter((m) => m.enabled);
     const affectsCompaction = boundModels.some((m) => m.id === config.harness.compactionModelId);
     const affectsAutoTag = boundModels.some((m) => m.id === config.harness.autoTagModelId);
-    const affected = [affectsCompaction && '上下文压缩', affectsAutoTag && '自动打标'].filter(Boolean).join('和');
+    const affectsSearch = boundModels.some((m) => m.id === config.harness.semanticSearchModelId);
+    const affected = [
+      affectsCompaction && '上下文压缩',
+      affectsAutoTag && '自动打标',
+      affectsSearch && '智能搜索云端解析',
+    ]
+      .filter(Boolean)
+      .join('、');
     const extraWarning = draft.clear_key
       ? `已保存的密钥将被清除${boundModels.length > 0 ? `，其下 ${boundModels.length} 个模型将无法调用` : ''}。`
       : provider && provider.enabled && !draft.enabled && enabledChildren.length > 0
@@ -214,7 +224,7 @@ function ProviderEditor({
           {
             onCommitted: (d) => {
               assistantQuery.write(token, d.config);
-              invalidateModelAvailability(token);
+              invalidateModelAvailability(token, d.config, affectsSearch);
             },
           },
         ),
@@ -506,6 +516,8 @@ function ModelEditor({
       if (model.chat_enabled) notes.push('该模型将无法处理对话。');
       if (config.harness.compactionModelId === model.id) notes.push('该模型当前用于上下文压缩，修改后将无法压缩。');
       if (config.harness.autoTagModelId === model.id) notes.push('该模型当前用于自动打标，修改后将无法自动打标。');
+      if (config.harness.semanticSearchModelId === model.id)
+        notes.push('智能搜索将无法使用该云端模型，仍可使用本机解析。');
     }
     const name = duplicateName && model?.name === draft.name ? duplicateName : draft.name;
     confirmThen(
@@ -523,7 +535,7 @@ function ModelEditor({
           {
             onCommitted: (d) => {
               assistantQuery.write(token, d.config);
-              invalidateModelAvailability(token);
+              invalidateModelAvailability(token, d.config, model?.id === config.harness.semanticSearchModelId);
             },
           },
         ),
@@ -639,8 +651,8 @@ function ModelEditor({
             value={String(values.max_tokens_k ?? '')}
             onChange={(e) => change({ max_tokens_k: e.target.value })}
             readOnly={busy}
-            inputMode="numeric"
-            helper={`1～${MAX_OUTPUT_K}K（含思考输出）`}
+            inputMode="decimal"
+            helper={`${MIN_OUTPUT_TOKENS / TOKENS_PER_K}～${MAX_OUTPUT_K} K（含思考输出）`}
             error={errors.max_tokens_k}
           />
           <Input
@@ -648,8 +660,8 @@ function ModelEditor({
             value={String(values.timeout_seconds ?? '')}
             onChange={(e) => change({ timeout_seconds: e.target.value })}
             readOnly={busy}
-            inputMode="numeric"
-            helper={`1～${MAX_TIMEOUT_SECONDS} 秒`}
+            inputMode="decimal"
+            helper={`1～${MODEL_MAX_TIMEOUT_SECONDS} 秒，精确到毫秒`}
             error={errors.timeout_seconds}
           />
         </FormGrid>
@@ -806,7 +818,7 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
             onCommitted: (d) => {
               providersList.current?.claimFocus([p.id]);
               assistantQuery.write(token, d);
-              invalidateModelAvailability(token);
+              invalidateModelAvailability(token, d, false);
             },
           },
         ),
@@ -854,6 +866,9 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
     if (config.harness.autoTagModelId === m.id) {
       warnings.push('删除后将关闭自动打标，需重新指定其他模型。');
     }
+    if (config.harness.semanticSearchModelId === m.id) {
+      warnings.push('删除后将解绑智能搜索的云端模型。搜索解析方式不变，仍可使用本机解析。');
+    }
     if (m.is_primary) {
       const hasReplacement = config.models.some((other) => other.id !== m.id && other.chat_enabled && other.ready);
       warnings.push(
@@ -877,7 +892,7 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
             onCommitted: (d) => {
               list?.claimFocus([m.id]);
               assistantQuery.write(token, d);
-              invalidateModelAvailability(token);
+              invalidateModelAvailability(token, d, config.harness.semanticSearchModelId === m.id);
             },
           },
         ),
@@ -1071,6 +1086,7 @@ function ModelRows({
                 m.is_primary ? '对话主模型' : m.chat_enabled ? `备选 ${m.fallback_rank}` : '',
                 harness.compactionModelId === m.id && '上下文压缩',
                 harness.autoTagModelId === m.id && '自动打标',
+                harness.semanticSearchModelId === m.id && '智能搜索',
               ]
                 .filter(Boolean)
                 .join(' · ');
@@ -1095,7 +1111,8 @@ function ModelRows({
                     </div>
                     <p className="mt-1 text-body-s tabular-nums text-on-surface-variant">
                       {m.model} · 思考 {thinkingSummary(m.provider_type, m.thinking)} ·{' '}
-                      {Math.round(m.max_tokens / TOKENS_PER_K)}K / {Math.round(m.timeout_ms / 1000)} 秒
+                      {m.max_tokens % TOKENS_PER_K === 0 ? `${m.max_tokens / TOKENS_PER_K}K` : `${m.max_tokens} Token`}{' '}
+                      / {m.timeout_ms / 1000} 秒
                     </p>
                   </div>
                   <div className="ml-auto flex items-center gap-2 pointer-coarse:gap-4">
@@ -1376,7 +1393,8 @@ function StorageSection({ token, storage }: { token: string; storage: api.Assist
   );
 }
 
-type AssistantView = 'ai-models' | 'ai-chat-routing' | 'ai-auto-tag' | 'ai-harness' | 'ai-storage' | 'ai-quota';
+type AssistantView =
+  'ai-models' | 'ai-chat-routing' | 'ai-auto-tag' | 'ai-semantic-search' | 'ai-harness' | 'ai-storage' | 'ai-quota';
 
 function AssistantTab({ token }: AdminPanelProps) {
   const [active, setActive] = useState<AssistantView>('ai-models');
@@ -1418,6 +1436,7 @@ function AssistantTab({ token }: AdminPanelProps) {
           { value: 'ai-models', label: '供应商与模型' },
           { value: 'ai-chat-routing', label: '对话路由' },
           { value: 'ai-auto-tag', label: '自动打标' },
+          { value: 'ai-semantic-search', label: '智能搜索模型' },
           { value: 'ai-harness', label: '提示词与策略' },
           { value: 'ai-storage', label: '图片存储' },
           { value: 'ai-quota', label: '额度规则' },
@@ -1458,7 +1477,15 @@ function AssistantTab({ token }: AdminPanelProps) {
         </TabPane>
         <TabPane value="ai-auto-tag">
           {visited.has('ai-auto-tag') && assistant.loading && loading}
-          {visited.has('ai-auto-tag') && config && <AutoTagSection token={token} config={config} />}
+          {visited.has('ai-auto-tag') && config && (
+            <FeatureBindingSection feature="autoTag" token={token} config={config} />
+          )}
+        </TabPane>
+        <TabPane value="ai-semantic-search">
+          {visited.has('ai-semantic-search') && assistant.loading && loading}
+          {visited.has('ai-semantic-search') && config && (
+            <FeatureBindingSection feature="semanticSearch" token={token} config={config} />
+          )}
         </TabPane>
         <TabPane value="ai-harness">
           {visited.has('ai-harness') && assistant.loading && loading}

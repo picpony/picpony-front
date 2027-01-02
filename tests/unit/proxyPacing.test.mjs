@@ -191,6 +191,25 @@ test('only POST /translations gets the 40s text translation budget', async () =>
   assert.deepEqual(proxy.budgets, [40_000, 30_000, 30_000]);
 });
 
+test('semantic parsing and model benchmarks allow a full model call, not setup or discovery', async () => {
+  const proxy = loadProxy(async () => Response.json({}));
+  for (const [method, path] of [
+    ['POST', 'semantic-searches'],
+    ['POST', 'admin/assistant/models/m1/benchmarks'],
+    ['POST', 'admin/assistant/providers/p1/model-discoveries'],
+    ['GET', 'admin/assistant/models/m1/benchmarks'],
+    ['GET', 'semantic-searches/settings'],
+    ['PUT', 'admin/assistant/semantic-search-config'],
+  ]) {
+    const body = method === 'GET' ? undefined : '{}';
+    await proxy.exports[method](
+      request('https://app.invalid/api/v1/' + path, { method, body, headers: { 'content-type': 'application/json' } }),
+      context(...path.split('/')),
+    );
+  }
+  assert.deepEqual(proxy.budgets, [215_000, 215_000, 30_000, 30_000, 30_000, 30_000]);
+});
+
 function getExport(proxy, path = 'translated', signal) {
   return proxy.exports.GET(
     request('https://app.invalid/api/v1/editor/dictionary/exports/' + path, { signal }),
@@ -371,7 +390,7 @@ test('auto-tagging grants time for vision inference only after the image finishe
     await new Response(init.body).arrayBuffer();
     assert.deepEqual(
       proxy.live().map((timer) => timer.ms),
-      [80_000],
+      [215_000],
     );
     return Response.json({ tags: [] });
   });

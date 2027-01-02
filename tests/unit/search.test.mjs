@@ -354,29 +354,35 @@ test('a share link is the backend’s short link, made once, and the long one on
   await assert.rejects(share.createShareLink(input, { signal: controller.signal }));
 });
 
-test('the semantic estimate and timeout follow the backend’s own numbers', () => {
-  /* `GET /semantic-searches/settings` fields: availability is `semantic_search_mode` alone. */
-  const live = semanticConfigFrom({
+test('the search budget reserves a full model call plus recall and fallback without extending local-only searches', () => {
+  const settings = {
     semantic_search_mode: 'qwen',
     semantic_cloud_enabled: true,
     semantic_cloud_has_key: true,
+    semantic_cloud_configured: true,
     semantic_cloud_timeout_ms: 8000,
     semantic_search_estimate_ms: 851,
-  });
-  assert.deepEqual(live, { availability: 'on', estimateMs: 851, timeoutMs: 10_000 });
-  const local = semanticConfigFrom({
-    semantic_search_mode: 'legacy',
-    semantic_search_estimate_ms: null,
-  });
-  assert.equal(local.estimateMs, 7000, 'a local model with no measurement: 6–8 s');
-  assert.equal(local.timeoutMs, 16_000, 'never less than twice the expected time');
-  assert.equal(semanticConfigFrom({ semantic_search_mode: 'qwen' }).availability, 'on');
-  assert.equal(semanticConfigFrom({ semantic_search_mode: 'off' }).availability, 'off');
-  assert.equal(
-    semanticConfigFrom({}).availability,
-    'off',
-    'a caller without the mode (an admin cloud save) does not switch it on',
-  );
+  };
+  const live = semanticConfigFrom(settings);
+  assert.equal(live.availability, 'on');
+  assert.equal(live.estimateMs, 851);
+  assert.equal(live.timeoutMs, 48_000);
+  for (const timeout of [180_000, 200_000, NaN, undefined]) {
+    assert.equal(semanticConfigFrom({ ...settings, semantic_cloud_timeout_ms: timeout }).timeoutMs, 220_000);
+  }
+  for (const patch of [
+    { semantic_search_mode: 'legacy' },
+    { semantic_cloud_enabled: false, semantic_cloud_configured: false, semantic_cloud_timeout_ms: 0 },
+    { semantic_cloud_has_key: false, semantic_cloud_configured: false, semantic_cloud_timeout_ms: 180_000 },
+  ]) {
+    const local = semanticConfigFrom({ ...settings, ...patch, semantic_search_estimate_ms: null });
+    assert.equal(local.availability, 'on');
+    assert.equal(local.estimateMs, 7000);
+    assert.equal(local.timeoutMs, 40_000);
+  }
+  assert.equal(semanticConfigFrom({ ...settings, semantic_search_mode: 'off' }).availability, 'off');
+  assert.equal(semanticConfigFrom({}).availability, 'unknown');
+  assert.equal(semanticConfigFrom({}).timeoutMs, 220_000);
 });
 
 function stubFetch(handler) {
@@ -416,10 +422,8 @@ test('the semantic parse posts the words and maps every answer', async () => {
   assert.equal(calls[0].init.method, 'POST');
   assert.deepEqual(JSON.parse(calls[0].init.body), { query: '小蝶 简单背景' });
 
-  for (const code of ['SEMANTIC_SEARCH_DISABLED', 'SEMANTIC_CLOUD_NOT_CONFIGURED']) {
-    stubFetch(() => [503, { error: { code, message: '智能中文搜索未开启' } }]);
-    assert.equal((await semantic.parseSemanticQuery('小蝶')).enabled, false, `${code} is an answer, not a failure`);
-  }
+  stubFetch(() => [503, { error: { code: 'SEMANTIC_SEARCH_DISABLED', message: '智能中文搜索未开启' } }]);
+  assert.equal((await semantic.parseSemanticQuery('小蝶')).enabled, false, 'disabled is an answer, not a failure');
 
   stubFetch(() => [400, { error: { code: 'INVALID_INPUT', message: '搜索内容不能为空' } }]);
   await assert.rejects(

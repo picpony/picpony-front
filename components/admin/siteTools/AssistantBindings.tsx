@@ -9,7 +9,7 @@ import SectionHeading from '@/components/SectionHeading';
 import Select, { type SelectOption } from '@/components/Select';
 import { showToast } from '@/components/Toast';
 import {
-  autoTagProblem,
+  modelBindingProblem,
   chatRoutingFor,
   chatRoutingProblem,
   duplicateModelNames,
@@ -20,6 +20,7 @@ import {
   selectChatPrimary,
   type ChatRouting,
 } from '@/lib/adminSiteTools/model';
+import { publishSemanticBinding } from '@/lib/adminSiteTools/propagation';
 import * as api from '@/lib/api/adminSiteTools';
 import { assistantQuota, assistantRuntime } from '@/lib/assistant/queries';
 import { autoTagStatus } from '@/lib/upload/queries';
@@ -129,7 +130,7 @@ export function ChatRoutingSection({ token, config }: Props) {
     editor.submit(
       pause ? '暂停对话路由' : '保存对话路由',
       pause
-        ? '确定要暂停对话路由吗？保存后将清空主模型与备选顺序，彩彩 AI 将无法处理新对话。自动打标不受影响。'
+        ? '确定要暂停对话路由吗？保存后将清空主模型与备选顺序，彩彩 AI 将无法处理新对话。自动打标和智能搜索不受影响。'
         : `确定要保存对话路由吗？将使用${primaryName}（${selected?.provider_name}）作为主模型${fallbacks.length ? `，另有 ${fallbacks.length} 个备选模型。${details}\n${CHAT_ROUTING_HINT}` : '，不使用备选模型。'}`,
       () => {
         setPausing(pause);
@@ -271,33 +272,66 @@ export function ChatRoutingSection({ token, config }: Props) {
   );
 }
 
-export function AutoTagSection({ token, config }: Props) {
+const FEATURE_BINDINGS = {
+  autoTag: {
+    title: '自动打标',
+    label: '自动打标模型',
+    description: '用户在发布页请求自动打标时，图片会发送给所选供应商。请选择支持图片输入的视觉模型，无需加入对话路由。',
+    helper: '仅列出已就绪的模型，请确认模型支持图片输入。',
+    empty: '暂无就绪模型，请先启用支持图片输入的模型。',
+    inactive: '已关闭',
+    clear: '关闭自动打标',
+    save: '保存自动打标设置',
+    confirm: (name: string) => `确定要使用${name}为发布页的图片自动打标吗？请确认该模型支持图片输入。`,
+    confirmClear: '确定要关闭自动打标吗？用户将无法在发布页请求模型生成标签。对话路由和智能搜索不受影响。',
+    write: api.saveAssistantAutoTagConfig,
+  },
+  semanticSearch: {
+    title: '智能搜索',
+    label: '智能搜索云端模型',
+    description: '启用 Qwen 智能解析后，搜索词可能会发送给所选供应商。未绑定或云端不可用时，仍由本机解析。',
+    helper: '仅列出已就绪的模型，无需加入对话路由。可在「供应商与模型」中测速。',
+    empty: '暂无就绪模型，请先在「供应商与模型」中启用供应商和模型，并配置可用密钥。',
+    inactive: '未绑定',
+    clear: '解绑云端模型',
+    save: '保存智能搜索模型',
+    confirm: (name: string) => `确定要使用${name}作为智能搜索的云端模型吗？搜索解析方式不变。`,
+    confirmClear: '确定要解绑智能搜索的云端模型吗？搜索解析方式不变，启用智能解析时仍可使用本机模型。',
+    write: api.saveAssistantSemanticSearchConfig,
+  },
+};
+
+export function FeatureBindingSection({ token, config, feature }: Props & { feature: keyof typeof FEATURE_BINDINGS }) {
   const heading = useId();
   const { harness, models } = config;
-  const editor = useBindingDraft(token, config.revision, harness.autoTagModelId);
+  const binding = FEATURE_BINDINGS[feature];
+  const savedId = harness[`${feature}ModelId`];
+  const editor = useBindingDraft(token, config.revision, savedId);
   const id = editor.value;
   const selected = models.find((m) => m.id === id);
   const names = duplicateModelNames(models);
-  const savedName = names.get(harness.autoTagModelId ?? '') ?? harness.autoTagModelName;
-  const problem = autoTagProblem(id, models);
-  const status = harness.autoTagStatus;
+  const savedName = names.get(savedId ?? '') ?? harness[`${feature}ModelName`];
+  const problem = modelBindingProblem(id, models);
+  const status = harness[`${feature}Status`];
   const inactive = status === 'not_configured';
-  const ready = harness.autoTagReady && status === 'ready';
+  const ready = harness[`${feature}Ready`] && status === 'ready';
+  const hasChoices = models.some(readyModel);
   const save = () => {
     if (!editor.dirty || problem) return;
     editor.submit(
-      id ? '保存自动打标设置' : '关闭自动打标',
-      id
-        ? `确定要使用${names.get(id) ?? selected?.name}（${selected?.provider_name}）为发布页的图片自动打标吗？请确认该模型支持图片输入。`
-        : '确定要关闭自动打标吗？用户将无法在发布页请求模型生成标签。对话路由不受影响。',
-      () => api.saveAssistantAutoTagConfig(token, config.revision, id, models),
+      id ? binding.save : binding.clear,
+      selected
+        ? binding.confirm(`${names.get(selected.id) ?? selected.name}（${selected.provider_name}）`)
+        : binding.confirmClear,
+      () => binding.write(token, config.revision, id, models),
       (saved) => {
         assistantQuery.write(token, (current) => ({
           ...(current ?? config),
           revision: saved.revision,
           harness: saved,
         }));
-        autoTagStatus.invalidate({ token });
+        if (feature === 'autoTag') autoTagStatus.invalidate({ token });
+        else publishSemanticBinding(saved, models);
       },
     );
   };
@@ -308,40 +342,35 @@ export function AutoTagSection({ token, config }: Props) {
         id={heading}
         aside={
           <Badge size="sm" tone={ready ? 'success' : inactive ? 'neutral' : 'warning'}>
-            {ready ? '已就绪' : inactive ? '已关闭' : '未就绪'}
+            {ready ? '已就绪' : inactive ? binding.inactive : '未就绪'}
           </Badge>
         }
       >
-        自动打标
+        {binding.title}
       </SectionHeading>
-      <p className="text-body-m text-on-surface-variant">
-        用户在发布页请求自动打标时，图片会发送给所选供应商。请选择支持图片输入的视觉模型，无需加入对话路由。
-      </p>
+      <p className="text-body-m text-on-surface-variant">{binding.description}</p>
       {!inactive && !ready && (
         <AdminNote tone="warning">
-          当前自动打标模型{savedName ? ` ${savedName} ` : ''}不可用：
-          {modelStatusBadge(status).label}。请修复配置、更换模型或关闭自动打标。
+          当前{binding.label}
+          {savedName ? ` ${savedName} ` : ''}不可用：
+          {modelStatusBadge(status).label}。请修复配置、更换模型或{binding.clear}。
         </AdminNote>
       )}
       <Select
-        label="自动打标模型"
+        label={binding.label}
         fieldWidth="medium"
         error={problem}
-        helper={
-          models.some(readyModel)
-            ? '仅列出已就绪的模型，请确认模型支持图片输入。'
-            : '暂无就绪模型，请先启用支持图片输入的模型。'
-        }
+        helper={hasChoices ? binding.helper : binding.empty}
         value={id ?? ''}
-        disabled={editor.disabled || (!id && !models.some(readyModel))}
-        options={[{ value: '', label: '关闭自动打标' }, ...modelOptions(models, id, names)]}
+        disabled={editor.disabled || (!id && !hasChoices)}
+        options={[{ value: '', label: binding.clear }, ...modelOptions(models, id, names)]}
         onChange={(value) => editor.change(value || null)}
       />
       {editor.feedback}
       <FormActions>
         {editor.resetButton}
         <Button type="submit" loading={editor.busy} disabled={editor.disabled || !editor.dirty || !!problem}>
-          保存自动打标设置
+          {binding.save}
         </Button>
       </FormActions>
     </AdminForm>

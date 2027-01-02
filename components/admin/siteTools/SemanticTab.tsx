@@ -1,12 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { MdArchive, MdDeleteOutline, MdUnarchive } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import Checkbox from '@/components/Checkbox';
-import Card from '@/components/Card';
-import Collapse from '@/components/Collapse';
 import DataTable, { type Column } from '@/components/DataTable';
 import IconButton from '@/components/IconButton';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
@@ -15,13 +13,11 @@ import SearchInput from '@/components/SearchInput';
 import SectionHeading from '@/components/SectionHeading';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
-import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { formatDateTime } from '@/lib/format';
-import { cloudFields, cloudPayload, modeFields, fieldsPayload, text } from '@/lib/adminSiteTools/model';
+import { modeFields, fieldsPayload, text } from '@/lib/adminSiteTools/model';
 import * as api from '@/lib/api/adminSiteTools';
 import { semanticQuery } from '@/lib/resources';
 import { publishSavedSiteStatus } from '@/lib/siteStatus';
-import { savedSemanticTiming } from '@/lib/adminSiteTools/propagation';
 import SectionHeader from '../SectionHeader';
 import { AdminNote } from '../AdminForm';
 import { useAdminQuery, tableError } from '../queries';
@@ -29,7 +25,7 @@ import { useAdminMutation } from '../useAdminMutation';
 import { AdminListAnchor, AdminPager, useCursorPages } from '../paging';
 import type { AdminPanelProps } from '../registry';
 import { ConfigEditor, protectedPanel, ReadState } from './common';
-import { semanticConfigQuery, feedbackQuery, useToolPage } from './queries';
+import { semanticModeQuery, feedbackQuery, useToolPage } from './queries';
 
 function useFeedbackState(token: string) {
   const [filter, setFilter] = useState<{ status: api.FeedbackStatus; q: string }>({
@@ -234,40 +230,12 @@ function Feedback({ token, state }: { token: string; state: ReturnType<typeof us
   );
 }
 
-/** What the key field leaves in place: the stored key by its mask, or why it cannot be used. */
-function keyNote(config: api.SemanticConfig): string {
-  if (!config.hasKey) return '尚未保存模型密钥。';
-  if (!config.keyReadable) return '当前服务器无法解密该密钥，请重新填写。';
-  return `已保存模型密钥（${config.masked}），留空即可保留。`;
-}
-
-const COLLAPSE_WATCHDOG_MS = Math.ceil(1000 * MOTION_SPEED_SCALE.slow);
-
-function SemanticTab({ token }: AdminPanelProps) {
-  const read = useAdminQuery(semanticConfigQuery, token);
+function SemanticTab({ token, openTab }: AdminPanelProps) {
+  const read = useAdminQuery(semanticModeQuery, token);
   const feedback = useFeedbackState(token);
   const [initialSettled, setInitialSettled] = useState(() => !read.loading && !feedback.read.loading);
   if (!initialSettled && !read.loading && !feedback.read.loading) setInitialSettled(true);
   const initialLoading = !initialSettled && (read.loading || feedback.read.loading);
-  const test = useAdminMutation(token);
-  const [result, setResult] = useState<api.CloudTest | null>(null);
-  const [shownResult, setShownResult] = useState<api.CloudTest | null>(null);
-  const { confirmThen, confirmDialog } = useConfirm();
-  const refresh = () => {
-    semanticConfigQuery.invalidate();
-    semanticQuery.invalidate();
-    setResult(null);
-    if (motionTier('list') === 'off') setShownResult(null);
-  };
-  useEffect(() => {
-    if (result || !shownResult) return;
-    if (motionTier('list') === 'off') {
-      const frame = requestAnimationFrame(() => setShownResult(null));
-      return () => cancelAnimationFrame(frame);
-    }
-    const timer = setTimeout(() => setShownResult(null), COLLAPSE_WATCHDOG_MS);
-    return () => clearTimeout(timer);
-  }, [result, shownResult]);
   return (
     <div className="space-y-6">
       <SectionHeader
@@ -290,97 +258,34 @@ function SemanticTab({ token }: AdminPanelProps) {
             retry={read.retryable ? read.refresh : undefined}
           >
             {read.data && (
-              <>
-                <ConfigEditor
-                  title="搜索解析方式"
-                  token={token}
-                  initial={read.data.mode}
-                  fields={modeFields}
-                  validate={(v) => fieldsPayload(modeFields, v)}
-                  save={(v) => api.saveSemanticMode(token, v)}
-                  refresh={(data) => {
-                    const mode = text(data.semantic_search_mode);
-                    publishSavedSiteStatus({
-                      semantic: { availability: mode === 'off' ? 'off' : 'on' },
-                    });
-                    refresh();
-                  }}
-                  confirmation={() => '确定要修改全站搜索解析方式吗？之后的搜索将使用新规则。'}
-                />
-                <ConfigEditor
-                  title="云端模型"
-                  token={token}
-                  initial={read.data.cloud}
-                  fields={cloudFields}
-                  validate={cloudPayload}
-                  save={(v) => api.saveSemanticCloud(token, v)}
-                  refresh={(data, values) => {
-                    publishSavedSiteStatus({
-                      semantic: savedSemanticTiming(values, data, read.data?.hasKey ?? false),
-                    });
-                    refresh();
-                  }}
-                  confirmation={(v) =>
-                    `确定要保存云端模型设置吗？${v.semantic_cloud_clear_key ? '已保存的模型密钥将被清除。' : '设置将用于全站智能搜索。'}`
-                  }
-                >
-                  <AdminNote>{keyNote(read.data)}</AdminNote>
-                </ConfigEditor>
-                <div>
-                  <Button
-                    variant="tonal"
-                    loading={test.busy}
-                    onClick={() =>
-                      confirmThen(
-                        '确认测试云端模型',
-                        '确定要使用已保存的配置发送一次测试请求吗？测试可能消耗服务额度。',
-                        () =>
-                          void test.run(
-                            () => api.testSemanticCloud(token),
-                            (d) => {
-                              setShownResult(d);
-                              setResult(d);
-                            },
-                            '测试失败',
-                          ),
-                        { tone: 'filled' },
-                      )
-                    }
-                  >
-                    测试云端连接
+              <ConfigEditor
+                title="搜索解析方式"
+                token={token}
+                initial={read.data}
+                fields={modeFields}
+                validate={(v) => fieldsPayload(modeFields, v)}
+                save={(v) => api.saveSemanticMode(token, v)}
+                refresh={(data) => {
+                  publishSavedSiteStatus({ semantic: { mode: text(data.semantic_search_mode) } });
+                  semanticModeQuery.invalidate(token);
+                  semanticQuery.invalidate();
+                }}
+                confirmation={() => '确定要修改全站搜索解析方式吗？之后的搜索将使用新规则。'}
+                headerActions={
+                  <Button variant="text" onClick={() => openTab('ai-assistant')}>
+                    前往模型配置
                   </Button>
-                  <Collapse
-                    open={Boolean(result)}
-                    onTransitionEnd={(event) => {
-                      if (
-                        event.target === event.currentTarget &&
-                        event.propertyName === 'grid-template-rows' &&
-                        !result
-                      ) {
-                        setShownResult(null);
-                      }
-                    }}
-                  >
-                    {shownResult && (
-                      <div className="pt-3">
-                        <Card variant="filled" padding="sm" className="max-w-2xl space-y-2">
-                          <p role="status" className="text-body-m tabular-nums">
-                            {shownResult.ok
-                              ? `连接正常：${shownResult.model || '已保存的模型'}，耗时 ${shownResult.latency_ms} 毫秒`
-                              : `模型服务返回 HTTP ${shownResult.http_status}（${shownResult.model || '已保存的模型'}，耗时 ${shownResult.latency_ms} 毫秒）`}
-                          </p>
-                        </Card>
-                      </div>
-                    )}
-                  </Collapse>
-                </div>
-              </>
+                }
+              >
+                <AdminNote>
+                  请在「模型配置」的「智能搜索模型」中管理云端绑定，在「供应商与模型」中测速。未绑定或云端不可用时，仍可使用本机解析。
+                </AdminNote>
+              </ConfigEditor>
             )}
           </ReadState>
           <Feedback token={token} state={feedback} />
         </>
       )}
-      {confirmDialog}
     </div>
   );
 }

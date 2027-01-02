@@ -303,7 +303,7 @@ const PICPONY = {
     semantic_cloud_enabled: false,
     semantic_cloud_has_key: false,
     semantic_cloud_configured: false,
-    semantic_cloud_timeout_ms: 8000,
+    semantic_cloud_timeout_ms: 0,
     semantic_search_estimate_ms: null,
   }),
   'GET /dictionary/cache-policy': () => ({ hit_seconds: 2592000, miss_seconds: 86400, revision: 0 }),

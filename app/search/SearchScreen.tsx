@@ -224,7 +224,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     !location.image && semantic.availability !== 'off' && semanticSearchEnabled && isSemanticText(baseText);
   const parse = useResource(
     semanticQuery,
-    semanticCandidate && !location.literal ? { text: baseText, timeoutMs: semantic.timeoutMs } : SKIP,
+    semanticCandidate && !location.literal ? { text: baseText, initial: initialSemantic } : SKIP,
   );
 
   let interpretation: Interpretation = { kind: 'plain' };

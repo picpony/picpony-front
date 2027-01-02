@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/api/errors';
+import { MODEL_MAX_TIMEOUT_SECONDS } from '@/lib/modelTimeout';
 import {
   MAX_MEDIA_BYTES,
   type MediaControl,
@@ -176,32 +177,6 @@ export const modeFields: FieldSpec[] = [
       { value: 'qwen', label: 'Qwen 智能解析' },
     ],
   },
-];
-export const cloudFields: FieldSpec[] = [
-  { key: 'semantic_cloud_enabled', label: '启用云端模型', kind: 'boolean' },
-  {
-    key: 'semantic_cloud_base_url',
-    label: '云端服务地址',
-    kind: 'url',
-    max: 300,
-    helper: '须以 https:// 开头',
-  },
-  { key: 'semantic_cloud_model', label: '模型名称', max: 120 },
-  {
-    key: 'semantic_cloud_timeout_ms',
-    label: '请求超时（毫秒）',
-    kind: 'number',
-    min: 500,
-    max: 30000,
-  },
-  {
-    key: 'semantic_cloud_api_key',
-    label: '模型密钥',
-    kind: 'password',
-    optional: true,
-    helper: '留空保留已保存的密钥',
-  },
-  { key: 'semantic_cloud_clear_key', label: '清除已保存的密钥', kind: 'boolean' },
 ];
 export const galleryRouteFields: FieldSpec[] = [
   {
@@ -402,7 +377,7 @@ export const GEMINI_THINKING_OPTIONS: { value: GeminiThinkingLevel; label: strin
 
 export const MAX_OUTPUT_K = 512;
 export const TOKENS_PER_K = 1024;
-export const MAX_TIMEOUT_SECONDS = 180;
+export const MIN_OUTPUT_TOKENS = 64;
 export const SYSTEM_PROMPT_MAX_CHARS = 12_000;
 export const GATEWAY = 'https://ai.picpony.top:10443/v1';
 
@@ -615,8 +590,6 @@ function modelValidationFields(providerType: ProviderType, providers?: readonly 
       : { key: 'provider_id', label: '所属供应商' },
     { key: 'model', label: '模型名称', max: 160 },
     { key: 'thinking', label: '思考等级', options: thinkingOptionsFor(providerType) },
-    { key: 'max_tokens_k', label: '最大输出长度（K）', kind: 'number', min: 1, max: MAX_OUTPUT_K },
-    { key: 'timeout_seconds', label: '请求超时（秒）', kind: 'number', min: 1, max: MAX_TIMEOUT_SECONDS },
     { key: 'enabled', label: '启用此模型', kind: 'boolean' },
   ];
 }
@@ -635,17 +608,25 @@ export function modelValues(
     thinking: (providerType === 'gemini' ? 'minimal' : 'off') as ThinkingLevel,
     enabled: false,
   };
-  const timeoutSeconds = Math.max(1, Math.min(MAX_TIMEOUT_SECONDS, Math.round(m.timeout_ms / 1000)));
-  const maxTokensK = Math.max(1, Math.min(MAX_OUTPUT_K, Math.round(m.max_tokens / TOKENS_PER_K)));
   return {
     provider_id: m.provider_id,
     name: m.name,
     model: m.model,
-    timeout_seconds: String(timeoutSeconds),
-    max_tokens_k: String(maxTokensK),
+    timeout_seconds: String(m.timeout_ms / 1000),
+    max_tokens_k: String(m.max_tokens / TOKENS_PER_K),
     thinking: normalizeThinking(providerType, m.thinking),
     enabled: m.enabled === true,
   };
+}
+
+/** Convert display units only when they round-trip to a whole millisecond or token.
+ * A single token in K is exactly representable with ten decimal places. */
+function modelLimit(raw: unknown, scale: number, min: number, max: number): number | null {
+  const input = text(raw).trim();
+  if (!/^\d+(?:\.\d{1,10})?$/.test(input)) return null;
+  const value = Number(input);
+  const units = Math.round(value * scale);
+  return units >= min && units <= max && units / scale === value ? units : null;
 }
 
 export function modelPayload(
@@ -670,19 +651,24 @@ export function modelPayload(
   const model = text(body.model);
   const modelProblem = validateModelName(providerType, model);
   if (modelProblem) problems.model = modelProblem;
-  if (Object.keys(problems).length) throw new FormProblem(problems);
+  const timeoutMs = modelLimit(values.timeout_seconds, 1000, 1000, MODEL_MAX_TIMEOUT_SECONDS * 1000);
+  const maxTokens = modelLimit(values.max_tokens_k, TOKENS_PER_K, MIN_OUTPUT_TOKENS, MAX_OUTPUT_K * TOKENS_PER_K);
+  if (timeoutMs === null) problems.timeout_seconds = `请输入 1～${MODEL_MAX_TIMEOUT_SECONDS} 秒，精确到毫秒`;
+  if (maxTokens === null)
+    problems.max_tokens_k = `请输入 ${MIN_OUTPUT_TOKENS / TOKENS_PER_K}～${MAX_OUTPUT_K} K，换算后须为整数个 Token`;
+  if (timeoutMs === null || maxTokens === null || Object.keys(problems).length) throw new FormProblem(problems);
   return {
     provider_id: text(body.provider_id),
     name: text(body.name),
     model,
-    timeout_ms: Number(body.timeout_seconds) * 1000,
-    max_tokens: Number(body.max_tokens_k) * TOKENS_PER_K,
+    timeout_ms: timeoutMs,
+    max_tokens: maxTokens,
     thinking: normalizeThinking(providerType, body.thinking),
     enabled: body.enabled === true,
   };
 }
 
-/** Both compaction and auto-tagging bind a model independently of chat routing. */
+/** Feature bindings are independent of chat routing. */
 export type BoundModelStatus = ModelStatus | 'not_configured';
 
 export interface ModelChoice {
@@ -752,10 +738,10 @@ export function chatRoutingProblem(route: ChatRouting, models: readonly ModelCho
   return fallbacks.some((id) => !available.has(id)) ? '请移除未就绪的备选模型，或先在供应商与模型中恢复其配置' : null;
 }
 
-export function autoTagProblem(id: string | null, models: readonly ModelChoice[]): string | null {
+export function modelBindingProblem(id: string | null, models: readonly ModelChoice[]): string | null {
   return id === null || models.some((model) => model.id === id && readyModel(model))
     ? null
-    : '请选择已就绪的模型或关闭自动打标';
+    : '请选择已就绪的模型或解除绑定';
 }
 
 export interface HarnessConfigDraft {
@@ -1278,14 +1264,6 @@ export function routePayload(values: Values): Row {
   return body;
 }
 
-export function cloudPayload(values: Values): Row {
-  const body = fieldsPayload(cloudFields, values);
-  if (body.semantic_cloud_clear_key && body.semantic_cloud_api_key)
-    throw new FormProblem({ semantic_cloud_api_key: '清除密钥时请先清空新密钥' });
-  if (!text(body.semantic_cloud_base_url).toLowerCase().startsWith('https://'))
-    throw new FormProblem({ semantic_cloud_base_url: '云端服务地址须以 https:// 开头' });
-  return body;
-}
 /** An announcement's body is Markdown, sent as the editor wrote it: every reader renders and sanitises it (`AnnouncementBody`). */
 export function announcementPayload(values: Values): {
   version: string;

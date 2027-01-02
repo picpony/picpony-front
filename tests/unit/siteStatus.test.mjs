@@ -26,7 +26,7 @@ const env = installBrowserEnv({
 });
 after(() => env.restore());
 
-const { PUT, POST, GET, HEAD } = await import('@/app/api/v1/[...path]/route');
+const { PUT, POST, GET, HEAD, DELETE } = await import('@/app/api/v1/[...path]/route');
 const { SITE_STATUS_CACHE_TAG } = await import('@/lib/constants');
 const { BLOCK_FILTERS_CACHE_TAG, PUBLIC_BLACKLIST_CACHE_TAG, readBlockFilters, readPublicBlacklist } =
   await import('@/lib/blockFilters.server');
@@ -60,7 +60,7 @@ test('all accepted status writes expire the shared server tag without consuming 
     '/admin/maintenance',
     '/admin/translation',
     '/admin/semantic-search',
-    '/admin/semantic-cloud',
+    '/admin/assistant/semantic-search-config',
   ];
   for (const resource of resources) {
     invalidations.length = 0;
@@ -73,6 +73,29 @@ test('all accepted status writes expire the shared server tag without consuming 
     const res = await PUT(request(resource), params(resource));
     assert.deepEqual(await res.json(), { revision: 2 });
     assert.deepEqual(invalidations, [{ tag: SITE_STATUS_CACHE_TAG, profile: { expire: 0 } }], resource);
+  }
+});
+
+test('model and provider record writes expire semantic settings, never probes or failed edits', async () => {
+  for (const [method, resource, status, expires] of [
+    ['POST', '/admin/assistant/models', 201, true],
+    ['PUT', '/admin/assistant/models/m', 200, true],
+    ['DELETE', '/admin/assistant/models/m', 200, true],
+    ['POST', '/admin/assistant/providers', 201, true],
+    ['PUT', '/admin/assistant/providers/p', 200, true],
+    ['DELETE', '/admin/assistant/providers/p', 200, true],
+    ['PUT', '/admin/assistant/providers/p', 409, false],
+    ['PUT', '/admin/assistant/semantic-search-config', 409, false],
+    ['POST', '/admin/assistant/models/m/benchmarks', 200, false],
+    ['POST', '/admin/assistant/providers/p/model-discoveries', 200, false],
+    ['PUT', '/admin/assistant/auto-tag-config', 200, false],
+    ['PUT', '/admin/assistant/chat-routing-config', 200, false],
+  ]) {
+    invalidations.length = 0;
+    globalThis.fetch = async () => Response.json({}, { status });
+    const handler = { PUT, POST, DELETE }[method];
+    await handler(request(resource, method), params(resource));
+    assert.deepEqual(invalidations, expires ? [{ tag: SITE_STATUS_CACHE_TAG, profile: { expire: 0 } }] : [], resource);
   }
 });
 
@@ -285,21 +308,51 @@ test('a confirmed public patch whitelists data, skips unchanged acknowledgements
   const stop = state.subscribeSavedSiteStatus(() => notified++);
   state.publishSavedSiteStatus({
     maintenance: true,
-    semantic: { availability: 'on', timeoutMs: 18000, api_key: 'private' },
+    semantic: { mode: 'qwen', cloudTimeoutMs: 18000, api_key: 'private' },
     provider: 'private',
   });
   assert.deepEqual(state.getSavedSiteStatus(), {
     maintenance: true,
-    semantic: { availability: 'on', timeoutMs: 18000 },
+    semantic: { mode: 'qwen', cloudTimeoutMs: 18000 },
   });
   assert.deepEqual(state.getServerSiteStatus(), {});
   state.publishSavedSiteStatus({ maintenance: true });
   assert.equal(notified, 1, 'an unchanged acknowledgement does not rerender');
-  state.publishSavedSiteStatus({ maintenance: false, semantic: { availability: 'off' } });
+  state.publishSavedSiteStatus({ maintenance: false, semantic: { mode: 'off' } });
   assert.equal(state.getSavedSiteStatus().maintenance, false);
-  assert.equal(state.getSavedSiteStatus().semantic.availability, 'off');
+  assert.equal(state.getSavedSiteStatus().semantic.mode, 'off');
   assert.equal(notified, 2);
   stop();
+});
+
+test('an active search refresh and retry pick up a newly bound model deadline without changing text keys', async (t) => {
+  const { semanticQuery } = await import('@/lib/resources');
+  const { resolveSemanticConfig } = await import('@/lib/semanticConfig');
+  const { publishSemanticBinding } = await import('@/lib/adminSiteTools/propagation');
+  const args = { text: '小马在图书馆', initial: resolveSemanticConfig({ mode: 'qwen', cloudTimeoutMs: 0 }) };
+  state.publishSavedSiteStatus({ semantic: { mode: 'qwen', cloudTimeoutMs: 0 } });
+  const timers = [];
+  const start = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+    if (ms >= 40_000) timers.push(ms);
+    return start(callback, ms, ...args);
+  });
+  globalThis.fetch = async () =>
+    Response.json({ tags: ['pony'], mode: 'qwen', model_used: true, model_engines: ['cloud'] });
+  const unsubscribe = semanticQuery.subscribe(args, () => {});
+  try {
+    await semanticQuery.read(args);
+    publishSemanticBinding({ semanticSearchModelId: 'm', semanticSearchReady: true, semanticSearchStatus: 'ready' }, [
+      { id: 'm', timeout_ms: 180_000 },
+    ]);
+    await Promise.resolve();
+    await semanticQuery.read(args);
+    await semanticQuery.read(args, { force: true });
+    assert.deepEqual(timers, [40_000, 220_000, 220_000]);
+  } finally {
+    unsubscribe();
+    semanticQuery.invalidate();
+  }
 });
 
 test('a route save preserves untouched API fields and defeats an old in-flight policy read', async () => {
@@ -814,7 +867,7 @@ test('P1-F5: the status cache is invalidated by every write to a status field', 
     '/admin/maintenance',
     '/admin/translation',
     '/admin/semantic-search',
-    '/admin/semantic-cloud',
+    '/admin/assistant/semantic-search-config',
     '/admin/api-route-policy',
   ]) {
     const route = `PUT ${resourcePath}`;

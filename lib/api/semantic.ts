@@ -5,23 +5,17 @@
  * abort stays its `AbortError`.
  *
  * All of them are public: the dictionary and the parse answer without a session, so suggestions,
- * tag names and Chinese search work signed out. `semanticSearch` is also the assistant's entry
- * (`lib/api/assistant.ts`), with an `aiContext`.
+ * tag names and Chinese search work signed out. Assistant searches can include an `aiContext`.
  */
 
 import { ApiError, isApiError, toApiError } from './errors';
 import { api } from './http';
+import { UNKNOWN_SEMANTIC_CONFIG } from '@/lib/semanticConfig';
 import type { PonyImage } from '@/lib/types/image';
 
 // ---------------------------------------------------------------------------
 // The semantic parse
 // ---------------------------------------------------------------------------
-
-/**
- * The ceiling when the caller names none: the backend's own cloud timeout plus the round trip.
- * The screen passes one derived from the public settings (`semantic.server.ts`).
- */
-const DEFAULT_SEMANTIC_TIMEOUT_MS = 10_000;
 
 /** How the assistant's model-written query relates to the one already shown. */
 export interface SemanticAiContext {
@@ -80,19 +74,9 @@ interface SemanticSearchBody {
 }
 
 /**
- * The backend's codes for "the parse is not available here", as opposed to a parse that failed:
- * the feature is switched off, or it needs the cloud model and none is configured. A screen
- * searches the words as typed and says so; pressing 重试 cannot change either.
- */
-export const SEMANTIC_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
-  'SEMANTIC_SEARCH_DISABLED',
-  'SEMANTIC_CLOUD_NOT_CONFIGURED',
-]);
-
-/**
  * `POST /api/v1/semantic-searches {query, ai_context?}` — natural-language (Chinese) words to
  * Derpibooru tags. Public. Throws `ApiError`; its `code` tells the cases apart:
- * `SEMANTIC_SEARCH_DISABLED` / `SEMANTIC_CLOUD_NOT_CONFIGURED` (503, not available),
+ * `SEMANTIC_SEARCH_DISABLED` (503, switched off),
  * `SEMANTIC_SEARCH_BUSY` / `SEMANTIC_SEARCH_UNAVAILABLE` (503, try again later),
  * `QUERY_UNVERIFIED` (422, an `aiContext` query the dictionary cannot vouch for),
  * `AI_CONTEXT_INVALID` / `INVALID_INPUT` (400), `RATE_LIMITED` (429).
@@ -105,7 +89,7 @@ export async function semanticSearch(
   {
     aiContext,
     signal,
-    timeoutMs = DEFAULT_SEMANTIC_TIMEOUT_MS,
+    timeoutMs = UNKNOWN_SEMANTIC_CONFIG.timeoutMs,
   }: { aiContext?: SemanticAiContext; signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<SemanticSearchResult> {
   const data = await api<SemanticSearchBody>('POST', '/semantic-searches', {
@@ -138,7 +122,7 @@ export async function semanticSearch(
 }
 
 export interface SemanticParse {
-  /** `false` when the backend has the feature off (or unconfigured); `tags` is then empty. */
+  /** `false` when the backend has the feature off; `tags` is then empty. */
   enabled: boolean;
   /** What the words became, in the order the backend gave them; may be empty. */
   tags: string[];
@@ -149,10 +133,10 @@ export interface SemanticParse {
   mode: string;
 }
 
-/** The search screen's reading of `semanticSearch`: "not available" is an answer, not an error. */
+/** The search screen's reading of `semanticSearch`: "switched off" is an answer, not an error. */
 export async function parseSemanticQuery(
   query: string,
-  { signal, timeoutMs = DEFAULT_SEMANTIC_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number } = {},
+  { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<SemanticParse> {
   try {
     const result = await semanticSearch(query, { signal, timeoutMs });
@@ -164,7 +148,7 @@ export async function parseSemanticQuery(
       mode: result.mode,
     };
   } catch (error) {
-    if (isApiError(error) && error.code && SEMANTIC_UNAVAILABLE_CODES.has(error.code)) {
+    if (isApiError(error) && error.code === 'SEMANTIC_SEARCH_DISABLED') {
       return { enabled: false, tags: [], modelUsed: false, engines: [], mode: 'off' };
     }
     throw error;

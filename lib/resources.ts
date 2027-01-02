@@ -52,6 +52,8 @@ import * as picpony from '@/lib/api/picpony';
 import * as favorites from '@/lib/api/favorites';
 import * as messaging from '@/lib/api/messages';
 import * as semantic from '@/lib/api/semantic';
+import { withSemanticPatch, type SemanticSearchConfig } from '@/lib/semanticConfig';
+import { getSavedSiteStatus } from '@/lib/siteStatus';
 import { recheckGlossaryMiss } from '@/lib/tagTranslations';
 import * as gallery from '@/lib/api/gallery';
 import * as translate from '@/lib/api/translate';
@@ -447,19 +449,21 @@ export const searchFeed = /* @__PURE__ */ defineResource<
  * What Chinese or natural-language words became — the backend's semantic parse
  * (`lib/api/semantic.ts`), keyed on the words. Half an hour: the answer is the model's reading
  * of fixed text, and every ask costs a model call, so a search you come back to must not ask
- * again. Never prefetched, for the same reason. `timeoutMs` is how long this client waits, not
- * part of the answer, so it is not in the key. A superseded query's parse is released with its
- * key (`release`), which is what cancels it when the query is edited.
+ * again. Never prefetch. Invalidation can refresh an active subscription with its original
+ * arguments. Apply the latest acknowledged settings at dispatch, not just at render.
  */
 export const semanticQuery = /* @__PURE__ */ defineResource<
-  { text: string; timeoutMs: number },
+  { text: string; initial: SemanticSearchConfig },
   semantic.SemanticParse
 >({
   name: 'semantic-query',
   key: ({ text }) => text,
   ttl: 30 * MINUTES,
   maxEntries: 16,
-  fetch: ({ text, timeoutMs }, signal) => semantic.parseSemanticQuery(text, { signal, timeoutMs }),
+  fetch: ({ text, initial }, signal) => {
+    const { timeoutMs } = withSemanticPatch(initial, getSavedSiteStatus().semantic);
+    return semantic.parseSemanticQuery(text, { signal, timeoutMs });
+  },
 });
 
 /**

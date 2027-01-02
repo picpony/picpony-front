@@ -9,6 +9,7 @@ import {
 import { COOKIE_KEYS, SITE_STATUS_CACHE_TAG } from '@/lib/constants';
 import { ADMIN_ROUTES, mediaPolicyResponse, splitMediaControl } from '@/lib/mediaControl.server';
 import type { MediaControlPatch } from '@/lib/mediaControl';
+import { MODEL_PROXY_TIMEOUT_MS } from '@/lib/modelTimeout';
 import {
   clientAddressHeaders,
   forwardableResponseHeaders,
@@ -44,8 +45,7 @@ const UPSTREAM_PATH = '/api/v1';
  * turn a slow answer into an upstream timeout.
  */
 const UPSTREAM_TIMEOUT_MS = 30_000;
-/** A vision call may run for 60 s after the file arrives, plus decoding and cache coordination. */
-const AUTO_TAG_TIMEOUT_MS = 80_000;
+const MODEL_BENCHMARK_PATH = /^\/admin\/assistant\/models\/[^/]+\/benchmarks$/;
 /** The server allows 90s for Derpibooru to fetch and process the staged image. */
 const PUBLISH_TIMEOUT_MS = 105_000;
 const DICTIONARY_DOWNLOAD = /^\/editor\/dictionary\/exports\/(?:translated|[^/]+\/download)$/;
@@ -54,9 +54,10 @@ const EXPORT_IDLE_MS = 60_000;
 /** Allow the backend to report its own timeouts without extending unrelated requests. */
 function responseTimeout(method: string, path: string) {
   if (method !== 'POST') return UPSTREAM_TIMEOUT_MS;
+  if (path === '/semantic-searches' || path === '/me/auto-tags' || MODEL_BENCHMARK_PATH.test(path))
+    return MODEL_PROXY_TIMEOUT_MS;
   if (path === '/translations') return 40_000;
   if (path === '/admin/translation/test') return 75_000;
-  if (path === '/me/auto-tags') return AUTO_TAG_TIMEOUT_MS;
   if (path === '/me/derpi/images') return PUBLISH_TIMEOUT_MS;
   return UPSTREAM_TIMEOUT_MS;
 }
@@ -91,7 +92,7 @@ const ASSISTANT_CHAT_BODY_MAX = 6 * 1024 * 1024;
 const ASSISTANT_CHAT_PATH = /^\/me\/assistant\/conversations\/[^/]+\/turns$/;
 const BODY_TOO_LARGE = 'request body too large';
 
-/** Admin writes that change what the public site status (`GET /bootstrap`) answers. */
+/** Accepted mutations affecting the public bootstrap or semantic search settings. */
 const STATUS_RESOURCES = new Set([
   '/admin/routing-policy',
   '/admin/route-scheduler',
@@ -99,8 +100,10 @@ const STATUS_RESOURCES = new Set([
   '/admin/maintenance',
   '/admin/translation',
   '/admin/semantic-search',
-  '/admin/semantic-cloud',
+  '/admin/assistant/semantic-search-config',
 ]);
+/** Only model/provider records, never their catalog discovery or benchmark actions. */
+const MODEL_RESOURCE = /^\/admin\/assistant\/(?:models|providers)(?:\/[^/]+)?$/;
 
 /** Hop-by-hop headers, plus ones `fetch` must recompute for the new request. */
 const SKIP_REQUEST_HEADERS = new Set([
@@ -491,7 +494,11 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     } else if (resource.startsWith('/admin/image-blocklist/')) {
       revalidateTag(PUBLIC_BLACKLIST_CACHE_TAG, { expire: 0 });
       clearPublicBlacklistMemo();
-    } else if (STATUS_RESOURCES.has(resource) || resource.startsWith('/admin/seasonal-themes')) {
+    } else if (
+      STATUS_RESOURCES.has(resource) ||
+      MODEL_RESOURCE.test(resource) ||
+      resource.startsWith('/admin/seasonal-themes')
+    ) {
       revalidateTag(SITE_STATUS_CACHE_TAG, { expire: 0 });
     }
   }

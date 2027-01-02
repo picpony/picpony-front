@@ -26,7 +26,8 @@ def config():
     harness = dict(revision=1, system_prompt="", model_rounds_per_run=8, max_cumulative_rounds=24,
                    context_max_turns=12, context_max_tokens=32000, compaction_model_id=None,
                    compaction_ready=False, compaction_status="not_configured", auto_tag_model_id=None,
-                   auto_tag_ready=False, auto_tag_status="not_configured")
+                   auto_tag_ready=False, auto_tag_status="not_configured", semantic_search_model_id=None,
+                   semantic_search_ready=False, semantic_search_status="not_configured")
     return dict(revision=1, providers=providers, models=models, harness=harness)
 
 
@@ -42,6 +43,7 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
     def handle(route):
         req = route.request
         path = urlparse(req.url).path
+        assert not path.startswith("/api/v1/admin/semantic-cloud"), path
         if path == "/api/v1/admin/relay-config":
             return reply(route, dict(concurrency=5, switchback_enabled=False, switchback_attempts=0,
                                      whitelisted_ips=[], allowed_origins=[]))
@@ -55,6 +57,19 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
             snapshot["harness"].update(revision=snapshot["revision"], auto_tag_model_id="model-1",
                                        auto_tag_ready=True, auto_tag_status="ready")
             return reply(route, snapshot["harness"])
+        if path == "/api/v1/admin/assistant/semantic-search-config":
+            writes.append(req.post_data_json)
+            model_id = req.post_data_json["semantic_search_model_id"]
+            snapshot["revision"] += 1
+            snapshot["harness"].update(revision=snapshot["revision"], semantic_search_model_id=model_id,
+                                       semantic_search_ready=bool(model_id),
+                                       semantic_search_status="ready" if model_id else "not_configured")
+            return reply(route, snapshot["harness"])
+        if path == "/api/v1/admin/semantic-search":
+            assert req.method == "GET"
+            return reply(route, dict(semantic_search_mode="qwen", semantic_search_enabled=True))
+        if path == "/api/v1/admin/search/feedback":
+            return reply(route, dict(feedback=[], next_cursor=None, counts=dict(new=0, archived=0, all=0)))
         if path == "/api/v1/admin/assistant/chat-routing-config":
             writes.append(req.post_data_json)
             snapshot["revision"] += 1
@@ -266,6 +281,40 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         button("确认").click()
         expect(page.locator("h3").filter(has_text="自动打标").get_by_text("已就绪", exact=True)).to_be_visible()
         assert writes[-1] == dict(revision=2, auto_tag_model_id="model-1"), writes
+
+        tab("智能搜索模型")
+        cloud = page.get_by_role("combobox", name="智能搜索云端模型")
+        cloud.click()
+        page.get_by_role("option", name="星云工作室 · 图像识别 · test-model-0-1").click()
+        expect(cloud).to_have_text("图像识别")
+        assert cloud.bounding_box()["width"] <= 320.5
+        button("保存智能搜索模型").click()
+        button("确认").click()
+        expect(page.locator("h3").filter(has_text="智能搜索").get_by_text("已就绪", exact=True)).to_be_visible()
+        assert writes[-1] == dict(revision=3, semantic_search_model_id="model-1"), writes
+        capture("semantic-binding")
+        tab("供应商与模型")
+        expect(provider).to_contain_text("自动打标 · 智能搜索")
+        button("删除模型 图像识别").click()
+        expect(page.get_by_role("alertdialog")).to_contain_text("解绑智能搜索的云端模型")
+        button("取消").click()
+        tab("智能搜索模型")
+        cloud.click()
+        page.get_by_role("option", name="解绑云端模型").click()
+        button("保存智能搜索模型").click()
+        expect(page.get_by_role("alertdialog")).to_contain_text("搜索解析方式不变")
+        button("确认").click()
+        expect(button("保存智能搜索模型")).to_be_disabled()
+        assert writes[-1] == dict(revision=4, semantic_search_model_id=None), writes
+        assert snapshot["harness"]["auto_tag_ready"]
+
+        page.goto(base + "/admin?tab=semantic", wait_until="networkidle")
+        expect(page.get_by_role("combobox", name="解析模型")).to_have_text("Qwen 智能解析")
+        expect(page.get_by_role("heading", name="搜索反馈")).to_be_visible()
+        expect(page.get_by_label("模型密钥", exact=True)).to_have_count(0)
+        button("前往模型配置").click()
+        tab("智能搜索模型")
+        expect(cloud).to_be_visible()
 
         # Native date segments and the empty hint both require a docked label.
         page.goto(base + "/admin?tab=relay", wait_until="networkidle")

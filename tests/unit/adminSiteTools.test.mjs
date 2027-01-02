@@ -9,14 +9,6 @@ function load(file, overrides = {}, globals = {}, cache = new Map()) {
   return createTsLoader({ jsx: false, overrides, globals, cache })(file);
 }
 const model = load('lib/adminSiteTools/model.ts');
-const cloud = {
-  semantic_cloud_enabled: true,
-  semantic_cloud_base_url: 'https://models.example.test/v1/chat/completions',
-  semantic_cloud_model: 'pony',
-  semantic_cloud_timeout_ms: '15000',
-  semantic_cloud_api_key: '',
-  semantic_cloud_clear_key: false,
-};
 const providerIdA = '11111111-1111-4111-8111-111111111111';
 const providerIdGemini = '22222222-2222-4222-8222-222222222222';
 const provider = {
@@ -60,7 +52,10 @@ const modelForm = {
  * `{ method, path, options, write }` and answered by `reply(call, n)` (a value, or a throw).
  * `fetch` is only the Derpibooru reads and the line probes, which bypass the backend.
  */
-function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus = 200, imageOk = true } = {}) {
+function fixture(
+  reply = () => ({}),
+  { fetchPayload = { total: 1 }, fetchStatus = 200, imageOk = true, globals = {} } = {},
+) {
   const calls = [];
   const fetches = [];
   const images = [];
@@ -119,6 +114,7 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
       },
     },
     {
+      ...globals,
       fetch: async (url, options = {}) => {
         fetches.push({ url: String(url), options });
         return Response.json(typeof fetchPayload === 'function' ? fetchPayload(fetches.length) : fetchPayload, {
@@ -229,6 +225,10 @@ test('numeric settings, providers and models enforce strict bounds and two-layer
   for (const [key, val] of [
     ['timeout_seconds', '0'],
     ['timeout_seconds', '181'],
+    ['timeout_seconds', '1.0001'],
+    ['timeout_seconds', '1e2'],
+    ['max_tokens_k', '0.0615234375'],
+    ['max_tokens_k', '1.1'],
     ['max_tokens_k', '0'],
     ['max_tokens_k', '513'],
   ])
@@ -253,6 +253,19 @@ test('numeric settings, providers and models enforce strict bounds and two-layer
   assert.equal(roundtrip.max_tokens_k, '512');
   for (const key of ['chat_enabled', 'is_primary', 'fallback_rank']) assert.equal(key in roundtrip, false);
   assert.equal(roundtrip.thinking, 'minimal');
+});
+
+test('editing a bound model preserves exact milliseconds and tokens even for fractional seconds or K', () => {
+  for (const [timeout_ms, max_tokens] of [
+    [173456, 83],
+    [1001, 64],
+    [65432, 8193],
+  ]) {
+    const draft = { ...model.modelPayload(modelForm, providerChoices), timeout_ms, max_tokens };
+    const values = model.modelValues(draft);
+    const renamed = model.modelPayload({ ...values, name: '搜索模型' }, providerChoices);
+    assert.deepEqual(plain(renamed), { ...draft, name: '搜索模型' });
+  }
 });
 
 test('assistant harness config validates global system_prompt, rounds, turn/token thresholds, nullable compaction model, and wire contract', async () => {
@@ -533,7 +546,7 @@ test('duplicate catalog entries have stable labels even with identical parameter
   assert.equal(options.find((o) => o.value === other.id).label, '其他供应商 · 同名配置 · vision');
 });
 
-const harnessForTagging = {
+const emptyHarness = {
   revision: 5,
   system_prompt: '',
   model_rounds_per_run: 8,
@@ -552,11 +565,17 @@ const harnessForTagging = {
   auto_tag_provider_name: null,
   auto_tag_ready: false,
   auto_tag_status: 'not_configured',
+  semantic_search_model_id: null,
+  semantic_search_model_name: null,
+  semantic_search_model: null,
+  semantic_search_provider_name: null,
+  semantic_search_ready: false,
+  semantic_search_status: 'not_configured',
   updated_at: null,
 };
 
 test('chat routing saves the full order or a paused route with the shared revision and receives a unified snapshot', async () => {
-  const snapshot = { revision: 5, providers: providerChoices, models: chatModels, harness: harnessForTagging };
+  const snapshot = { revision: 5, providers: providerChoices, models: chatModels, harness: emptyHarness };
   const f = fixture(() => snapshot);
   const route = model.moveFallback(model.chatRoutingFor(chatModels), 0, 1);
   const saved = await f.api.saveAssistantChatRoutingConfig('fixture-token', 4, route, chatModels);
@@ -586,57 +605,65 @@ test('chat routing saves the full order or a paused route with the shared revisi
   assert.equal(f.calls.length, 2, 'invalid routes must not reach the API');
 });
 
-test('auto-tag reads the bound status, accepts a ready non-chat model and clears with null, independently of the harness editor', async () => {
-  const bound = {
-    ...harnessForTagging,
-    revision: 6,
-    auto_tag_model_id: 'vision',
-    auto_tag_model_name: '图片识别',
-    auto_tag_provider_name: 'OpenAI 中转',
-    auto_tag_model: 'vision-v1',
-    auto_tag_ready: true,
-    auto_tag_status: 'ready',
-  };
-  const f = fixture((call) => {
-    if (call.method === 'GET')
-      return { revision: 5, providers: providerChoices, models: chatModels, harness: harnessForTagging };
-    return call.options.json.auto_tag_model_id ? bound : { ...harnessForTagging, revision: 7 };
+for (const [feature, wire, method, endpoint] of [
+  ['autoTag', 'auto_tag', 'saveAssistantAutoTagConfig', '/admin/assistant/auto-tag-config'],
+  ['semanticSearch', 'semantic_search', 'saveAssistantSemanticSearchConfig', '/admin/assistant/semantic-search-config'],
+]) {
+  test(`${feature} accepts a ready non-chat model or explicit null with the shared revision, independently of the harness editor`, async () => {
+    const field = `${wire}_model_id`;
+    const bound = {
+      ...emptyHarness,
+      revision: 6,
+      [field]: 'vision',
+      [`${wire}_model_name`]: '图片识别',
+      [`${wire}_provider_name`]: 'OpenAI 中转',
+      [`${wire}_model`]: 'vision-v1',
+      [`${wire}_ready`]: true,
+      [`${wire}_status`]: 'ready',
+    };
+    const f = fixture((call) => {
+      if (call.method === 'GET')
+        return { revision: 5, providers: providerChoices, models: chatModels, harness: emptyHarness };
+      return call.options.json[field] ? bound : { ...emptyHarness, revision: 7 };
+    });
+    const config = await f.api.readAssistantConfig('fixture-token');
+    assert.equal(config.harness[`${feature}ModelId`], null);
+    assert.equal(config.models.find((m) => m.id === 'vision').chat_enabled, false);
+    const saved = await f.api[method]('fixture-token', 5, 'vision', config.models);
+    assert.equal(saved.revision, 6);
+    assert.equal(saved[`${feature}ModelId`], 'vision');
+    assert.equal(saved[`${feature}ModelName`], '图片识别');
+    assert.equal(saved[`${feature}ProviderName`], 'OpenAI 中转');
+    assert.equal(saved[`${feature}Model`], 'vision-v1');
+    assert.equal(saved[`${feature}Ready`], true);
+    assert.equal(saved[`${feature}Status`], 'ready');
+    assert.equal(field in saved.values, false);
+    assert.equal(f.calls[1].method, 'PUT');
+    assert.equal(f.calls[1].path, endpoint);
+    assert.equal(opOf('PUT', '/api/v1' + endpoint), 'PUT ' + endpoint);
+    assert.equal(f.calls[1].options.idempotencyKey, 'fixture-key');
+    assert.deepEqual(plain(f.calls[1].options.json), { revision: 5, [field]: 'vision' });
+    const cleared = await f.api[method]('fixture-token', 6, null, []);
+    assert.deepEqual(plain(f.calls[2].options.json), { revision: 6, [field]: null });
+    assert.equal(cleared.revision, 7);
+    assert.equal(cleared[`${feature}Ready`], false);
+    assert.equal(cleared[`${feature}Status`], 'not_configured');
+    for (const status of ['model_disabled', 'model_deleted', 'provider_disabled', 'key_missing', 'key_unavailable']) {
+      const bad = { ...bound, [`${wire}_status`]: status, [`${wire}_ready`]: false };
+      const read = fixture(() => bad);
+      const unavailable = await read.api.readAssistantHarnessConfig('fixture-token');
+      assert.equal(unavailable[`${feature}Status`], status);
+      assert.equal(unavailable[`${feature}Ready`], false);
+      await assert.rejects(
+        f.api[method]('fixture-token', 7, 'vision', [{ id: 'vision', ready: false, status }]),
+        /已就绪/,
+      );
+    }
+    for (const invalidId of ['deleted', '', undefined])
+      await assert.rejects(f.api[method]('fixture-token', 7, invalidId, config.models), /已就绪/);
+    assert.equal(f.calls.length, 3);
   });
-  const config = await f.api.readAssistantConfig('fixture-token');
-  assert.equal(config.harness.autoTagModelId, null);
-  assert.equal(config.models.find((m) => m.id === 'vision').chat_enabled, false);
-  const saved = await f.api.saveAssistantAutoTagConfig('fixture-token', 5, 'vision', config.models);
-  assert.equal(saved.revision, 6);
-  assert.equal(saved.autoTagModelId, 'vision');
-  assert.equal(saved.autoTagModelName, '图片识别');
-  assert.equal(saved.autoTagProviderName, 'OpenAI 中转');
-  assert.equal(saved.autoTagModel, 'vision-v1');
-  assert.equal(saved.autoTagReady, true);
-  assert.equal(saved.autoTagStatus, 'ready');
-  assert.equal('auto_tag_model_id' in saved.values, false);
-  assert.equal(f.calls[1].method, 'PUT');
-  assert.equal(f.calls[1].path, '/admin/assistant/auto-tag-config');
-  assert.equal(f.calls[1].options.idempotencyKey, 'fixture-key');
-  assert.deepEqual(plain(f.calls[1].options.json), { revision: 5, auto_tag_model_id: 'vision' });
-  const cleared = await f.api.saveAssistantAutoTagConfig('fixture-token', 6, null, []);
-  assert.deepEqual(plain(f.calls[2].options.json), { revision: 6, auto_tag_model_id: null });
-  assert.equal(cleared.revision, 7);
-  assert.equal(cleared.autoTagReady, false);
-  assert.equal(cleared.autoTagStatus, 'not_configured');
-  for (const status of ['model_disabled', 'model_deleted', 'provider_disabled', 'key_missing', 'key_unavailable']) {
-    const bad = { ...bound, auto_tag_status: status, auto_tag_ready: false };
-    const wire = fixture(() => bad);
-    const unavailable = await wire.api.readAssistantHarnessConfig('fixture-token');
-    assert.equal(unavailable.autoTagStatus, status);
-    assert.equal(unavailable.autoTagReady, false);
-    await assert.rejects(
-      f.api.saveAssistantAutoTagConfig('fixture-token', 7, 'vision', [{ id: 'vision', ready: false, status }]),
-      /已就绪/,
-    );
-  }
-  await assert.rejects(f.api.saveAssistantAutoTagConfig('fixture-token', 7, 'deleted', config.models), /已就绪/);
-  assert.equal(f.calls.length, 3);
-});
+}
 
 test('malformed successful binding writes hold the outcome instead of inviting an automatic retry', async () => {
   const f = fixture(() => ({}));
@@ -645,7 +672,8 @@ test('malformed successful binding writes hold the outcome instead of inviting a
     /未能确认操作结果/,
   );
   await assert.rejects(f.api.saveAssistantAutoTagConfig('fixture-token', 5, null, []), /未能确认操作结果/);
-  assert.equal(f.calls.length, 2);
+  await assert.rejects(f.api.saveAssistantSemanticSearchConfig('fixture-token', 5, null, []), /未能确认操作结果/);
+  assert.equal(f.calls.length, 3);
 });
 
 /** Exercise the actual control callbacks without mounting the rest of the admin console. */
@@ -723,14 +751,19 @@ test('each supplier owns its rows and its add-model action preselects that suppl
     );
 });
 
-test('model rows, routing and auto-tagging identify the same duplicate even when a peer is filtered out', () => {
+test('model rows, routing and independent feature bindings identify the same duplicate even when a peer is filtered out', () => {
   const a = { ...chatModels[3], id: '11111111-1111-4111-8111-0000aaaaaaaa', name: '视觉', model: 'vision' };
   const b = { ...a, id: '22222222-2222-4222-8222-0000bbbbbbbb', is_primary: false, fallback_rank: 1 };
   const config = {
     revision: 5,
     providers: [{ ...providerChoices[0], model_catalog: [a.model] }],
     models: [a, b],
-    harness: { autoTagModelId: null, autoTagStatus: 'not_configured' },
+    harness: {
+      autoTagModelId: null,
+      autoTagStatus: 'not_configured',
+      semanticSearchModelId: null,
+      semanticSearchStatus: 'not_configured',
+    },
   };
   const providers = assistantView('ProvidersSection', { MODEL_LIMIT: 32, PROVIDER_LIMIT: 8 });
   const cards = listContent(providers.render({ config }));
@@ -751,14 +784,20 @@ test('model rows, routing and auto-tagging identify the same duplicate even when
   assert.match(chat.questions[0].message, /#bbbbbbbb 视觉（OpenAI 中转）作为主模型/);
   assert.match(chat.questions[0].message, /备选 1：#aaaaaaaa 视觉/);
 
-  const auto = assistantView('AutoTagSection', {});
-  const filtered = { ...config, models: [{ ...a, ready: false, status: 'model_disabled' }, b] };
-  const select = findElement(auto.render({ config: filtered }), (node) => node.props?.label === '自动打标模型');
-  assert.equal(select.props.options.length, 2);
-  assert.equal(select.props.options[1].label, 'OpenAI 中转 · #bbbbbbbb 视觉 · vision');
-  select.props.onChange(b.id);
-  auto.render({ config: filtered }).props.onSubmit();
-  assert.match(auto.questions[0].message, /#bbbbbbbb 视觉（OpenAI 中转）/);
+  for (const [feature, label] of [
+    ['autoTag', '自动打标模型'],
+    ['semanticSearch', '智能搜索云端模型'],
+  ]) {
+    const binding = assistantView('FeatureBindingSection', {});
+    const filtered = { ...config, models: [{ ...a, ready: false, status: 'model_disabled' }, b] };
+    const props = { config: filtered, feature };
+    const select = findElement(binding.render(props), (node) => node.props?.label === label);
+    assert.equal(select.props.options.length, 2);
+    assert.equal(select.props.options[1].label, 'OpenAI 中转 · #bbbbbbbb 视觉 · vision');
+    select.props.onChange(b.id);
+    binding.render(props).props.onSubmit();
+    assert.match(binding.questions[0].message, /#bbbbbbbb 视觉（OpenAI 中转）/);
+  }
 });
 
 test('chat controls add only unused ready models, ask before committing order, and require a fresh draft after a revision change', async () => {
@@ -767,7 +806,7 @@ test('chat controls add only unused ready models, ask before committing order, a
     revision: 6,
     models: chatModels,
     providers: providerChoices,
-    harness: { ...harnessForTagging, revision: 6 },
+    harness: { ...emptyHarness, revision: 6 },
   }));
   let snapshot;
   const panel = assistantView('ChatRoutingSection', f.api, {
@@ -809,7 +848,7 @@ test('chat controls add only unused ready models, ask before committing order, a
 });
 
 test('a missing auto-tag binding remains visible and can be cleared without replacing provider/model data', async () => {
-  const f = fixture(() => ({ ...harnessForTagging, revision: 6 }));
+  const f = fixture(() => ({ ...emptyHarness, revision: 6 }));
   const config = {
     revision: 5,
     providers: providerChoices,
@@ -818,7 +857,7 @@ test('a missing auto-tag binding remains visible and can be cleared without repl
   };
   let saved;
   const invalidations = [];
-  const panel = assistantView('AutoTagSection', f.api, {
+  const panel = assistantView('FeatureBindingSection', f.api, {
     '@/lib/upload/queries': { autoTagStatus: { invalidate: (key) => invalidations.push(key) } },
     './queries': {
       assistantQuery: {
@@ -828,7 +867,7 @@ test('a missing auto-tag binding remains visible and can be cleared without repl
       },
     },
   });
-  const render = () => panel.render({ config });
+  const render = () => panel.render({ config, feature: 'autoTag' });
   const select = findElement(render(), (node) => node.props?.label === '自动打标模型');
   assert.equal(select.props.options.find((o) => o.value === 'gone').disabled, true);
   select.props.onChange('');
@@ -841,6 +880,49 @@ test('a missing auto-tag binding remains visible and can be cleared without repl
   assert.equal(saved.providers, config.providers);
   assert.equal(saved.models, config.models);
   assert.deepEqual(plain(invalidations), [{ token: 'fixture-token' }]);
+});
+
+test('search shares the feature picker, leaves a removed binding visible, and updates timing only after confirmation', async () => {
+  const f = fixture(() => ({ ...emptyHarness, revision: 6 }));
+  const config = {
+    revision: 5,
+    providers: providerChoices,
+    models: [],
+    harness: { semanticSearchModelId: 'gone', semanticSearchStatus: 'model_deleted', semanticSearchReady: false },
+  };
+  let saved;
+  const published = [];
+  const panel = assistantView('FeatureBindingSection', f.api, {
+    '@/lib/adminSiteTools/propagation': { publishSemanticBinding: (...args) => published.push(args) },
+    './queries': {
+      assistantQuery: {
+        write: (_key, fn) => {
+          saved = fn(config);
+        },
+      },
+    },
+  });
+  const render = (snapshot = config) => panel.render({ config: snapshot, feature: 'semanticSearch' });
+  const select = findElement(render(), (node) => node.props?.label === '智能搜索云端模型');
+  const save = () => findElement(render(), (node) => node.props?.children === '保存智能搜索模型');
+  assert.equal(select.props.options.find((o) => o.value === 'gone').disabled, true);
+  assert.equal(select.props.disabled, false, 'a stale model can be unbound even with no ready choices');
+  assert.equal(save().props.disabled, true);
+  select.props.onChange('');
+  assert.equal(save().props.disabled, false, 'the only available operation is to save the cleared binding');
+  render({ ...config, revision: 7 }).props.onSubmit();
+  assert.equal(panel.questions.length, 0, 'a stale draft cannot be submitted');
+  render().props.onSubmit();
+  assert.equal(f.calls.length, 0);
+  assert.equal(published.length, 0);
+  assert.match(panel.questions[0].message, /搜索解析方式不变.*本机/);
+  await panel.questions[0].commit();
+  assert.deepEqual(plain(f.calls[0].options.json), { revision: 5, semantic_search_model_id: null });
+  assert.equal(saved.revision, 6);
+  assert.equal(saved.harness.semanticSearchModelId, null);
+  assert.equal(saved.providers, config.providers);
+  assert.equal(saved.models, config.models);
+  assert.deepEqual(published, [[saved.harness, config.models]]);
 });
 
 test('assistant R2 storage config validates HTTPS URLs, safe prefixes, secret guards, and CRUD/probe wire contracts', async () => {
@@ -1302,49 +1384,46 @@ test('the media override is an independent boolean on every API line', () => {
     assert.throws(() => model.routePayload({ ...api, force_media_acceleration: 'false' }), model.FormProblem);
   }
 });
-test('accepted cloud timing shares the public rule, handles key clearing, and cannot overwrite a concurrent mode save', () => {
+test('only accepted model timing crosses the admin boundary; independent search mode survives edits and unbinding', () => {
   const cache = new Map();
   const globals = { window: {} };
-  const { savedSemanticTiming } = load('lib/adminSiteTools/propagation.ts', {}, globals, cache);
-  const status = load('lib/siteStatus.ts', {}, globals, cache);
-  assert.deepEqual(plain(savedSemanticTiming(cloud, {}, true)), {
-    estimateMs: 3500,
-    timeoutMs: 17000,
-  });
-  assert.deepEqual(
-    plain(
-      savedSemanticTiming({ ...cloud, semantic_cloud_timeout_ms: '1000', semantic_cloud_clear_key: true }, {}, true),
-    ),
-    { estimateMs: 7000, timeoutMs: 16000 },
-  );
-  const timing = savedSemanticTiming(
-    { ...cloud, semantic_cloud_timeout_ms: '1000', semantic_cloud_api_key: 'fixture-secret' },
+  let invalidations = 0;
+  const { publishSemanticBinding } = load(
+    'lib/adminSiteTools/propagation.ts',
     {
-      semantic_search_mode: 'legacy',
-      semantic_cloud_api_key: 'echoed-secret',
-      semantic_cloud_base_url: 'https://private.fixture.test',
+      '@/lib/resources': { semanticQuery: { invalidate: () => invalidations++ } },
     },
-    false,
+    globals,
+    cache,
   );
-  status.publishSavedSiteStatus({ semantic: { availability: 'off' } });
-  status.publishSavedSiteStatus({ semantic: timing });
-  assert.deepEqual(plain(status.getSavedSiteStatus()), {
-    semantic: { availability: 'off', estimateMs: 3500, timeoutMs: 9000 },
-  });
-  assert.deepEqual(
-    plain(
-      savedSemanticTiming(
-        cloud,
-        {
-          semantic_cloud_timeout_ms: 6000,
-          semantic_cloud_has_key: true,
-          semantic_search_estimate_ms: 1234,
-        },
-        false,
-      ),
-    ),
-    { estimateMs: 1234, timeoutMs: 8000 },
+  const status = load('lib/siteStatus.ts', {}, globals, cache);
+  const { resolveSemanticConfig } = load('lib/semanticConfig.ts', {}, globals, cache);
+  const harness = {
+    semanticSearchModelId: 'm',
+    semanticSearchReady: true,
+    semanticSearchStatus: 'ready',
+    privateKey: 'hidden',
+  };
+  const models = [{ id: 'm', timeout_ms: 180_000, provider_name: 'private' }];
+  status.publishSavedSiteStatus({ semantic: { mode: 'off' } });
+  publishSemanticBinding(harness, models);
+  assert.deepEqual(plain(status.getSavedSiteStatus()), { semantic: { mode: 'off', cloudTimeoutMs: 180_000 } });
+  const config = () => resolveSemanticConfig(status.getSavedSiteStatus().semantic);
+  assert.equal(config().availability, 'off');
+  assert.equal(config().timeoutMs, 40_000);
+  status.publishSavedSiteStatus({ semantic: { mode: 'qwen' } });
+  assert.equal(config().timeoutMs, 220_000);
+  publishSemanticBinding(harness, [{ id: 'm', timeout_ms: 3000 }]);
+  assert.equal(config().timeoutMs, 43_000);
+  publishSemanticBinding({ ...harness, semanticSearchStatus: 'provider_disabled', semanticSearchReady: false }, models);
+  assert.equal(config().timeoutMs, 40_000);
+  publishSemanticBinding(
+    { semanticSearchModelId: null, semanticSearchReady: false, semanticSearchStatus: 'not_configured' },
+    [],
   );
+  assert.deepEqual(plain(status.getSavedSiteStatus()), { semantic: { mode: 'qwen', cloudTimeoutMs: 0 } });
+  assert.equal(config().availability, 'on');
+  assert.equal(invalidations, 4);
 });
 test('announcement keeps its Markdown as typed and rejects incomplete drafts', () => {
   assert.deepEqual(
@@ -1368,13 +1447,6 @@ test('config secrets never become form defaults, clear and replace are mutually 
     '',
   );
   assert.throws(() => model.providerPayload({ ...provider, api_key: 'fixture-secret', clear_key: true }));
-  assert.throws(() =>
-    model.cloudPayload({
-      ...cloud,
-      semantic_cloud_api_key: 'fixture-secret',
-      semantic_cloud_clear_key: true,
-    }),
-  );
   assert.throws(() =>
     model.harnessPayload({
       system_prompt: 'x'.repeat(12001),
@@ -1424,8 +1496,6 @@ const mutations = [
     '/admin/semantic-search',
     { semantic_search_mode: 'qwen' },
   ],
-  ['saveSemanticCloud', [cloud], 'PUT', '/admin/semantic-cloud', { ...cloud, semantic_cloud_timeout_ms: 15000 }],
-  ['testSemanticCloud', [], 'POST', '/admin/semantic-cloud/tests', undefined],
   ['archiveFeedback', [7, false], 'PUT', '/admin/search/feedback/7/archive', { archived: false }],
   ['deleteFeedback', [[7, 8, 7]], 'POST', '/admin/search/feedback/deletions', { ids: [7, 8] }],
   [
@@ -1501,7 +1571,7 @@ for (const [method, args, verb, route, body] of mutations)
     assert.equal(f.fetches.length, 0, 'nothing bypasses the transport');
   });
 test('assistant provider and model writes name the shared revision and return the unified snapshot', async () => {
-  const harnessWire = harnessForTagging;
+  const harnessWire = emptyHarness;
   const configuration = { revision: 5, providers: [], models: [], harness: harnessWire };
   const f = fixture(() => ({ saved_id: 'p1', configuration }));
   const draft = model.providerPayload(provider);
@@ -1705,39 +1775,20 @@ test('route reads default to personal media preferences and saves return the sto
   assert.equal(f.calls[1].options.json.policy, 'direct');
   assert.equal(f.calls[1].options.json.force_media_acceleration, true);
 });
-test('the semantic panel reads the stored mode and cloud model; the key only as its mask', async () => {
-  const f = fixture((call) =>
-    call.path === '/admin/semantic-search'
-      ? { semantic_search_mode: 'qwen', semantic_search_enabled: true }
-      : {
-          semantic_cloud_enabled: true,
-          semantic_cloud_base_url: 'https://models.example.test/v1',
-          semantic_cloud_model: 'pony',
-          semantic_cloud_timeout_ms: 8000,
-          semantic_cloud_api_key_masked: 'sk-1********abcd',
-          semantic_cloud_has_key: true,
-          semantic_cloud_key_readable: true,
-        },
+test('the search panel fetches and updates the parsing mode alone', async () => {
+  const f = fixture(() => ({ semantic_search_mode: 'qwen', semantic_search_enabled: true }));
+  const mode = await f.api.readSemanticMode('fixture-token');
+  assert.deepEqual(
+    f.calls.map((c) => `${c.method} ${c.path}`),
+    ['GET /admin/semantic-search'],
   );
-  const config = await f.api.readSemanticConfig('fixture-token');
-  assert.deepEqual(f.calls.map((c) => `${c.method} ${c.path}`).sort(), [
-    'GET /admin/semantic-cloud',
-    'GET /admin/semantic-search',
-  ]);
-  assert.deepEqual(plain(config.mode), { semantic_search_mode: 'qwen' });
-  await f.api.saveSemanticMode('fixture-token', { ...config.mode, semantic_search_mode: 'legacy' });
-  assert.deepEqual(plain(f.calls.at(-1).options.json), { semantic_search_mode: 'legacy' });
-  assert.deepEqual(plain(config.cloud), {
-    semantic_cloud_enabled: true,
-    semantic_cloud_base_url: 'https://models.example.test/v1',
-    semantic_cloud_model: 'pony',
-    semantic_cloud_timeout_ms: '8000',
-    semantic_cloud_api_key: '',
-    semantic_cloud_clear_key: false,
+  assert.deepEqual(plain(mode), { semantic_search_mode: 'qwen' });
+  await f.api.saveSemanticMode('fixture-token', {
+    ...mode,
+    semantic_search_mode: 'legacy',
+    semantic_search_model_id: 'other',
   });
-  assert.equal(config.hasKey, true);
-  assert.equal(config.masked, 'sk-1********abcd');
-  assert.equal(config.keyReadable, true);
+  assert.deepEqual(plain(f.calls.at(-1).options.json), { semantic_search_mode: 'legacy' });
 });
 test('访问统计 joins registrations and visitors by day and keeps the 30-minute online counts', async () => {
   const f = fixture((call) =>
@@ -1863,6 +1914,27 @@ test('provider discovery and model benchmark re-send the same body while running
   assert.equal(refused.calls.length, 1);
   assert.equal(refused.calls[0].path, '/admin/assistant/models/m1/benchmarks');
   assert.equal(refused.calls[0].options.json.model, 'pony');
+});
+test('a long model benchmark can poll beyond 90s without extending catalogue discovery', async () => {
+  let now = 0;
+  const globals = { Date: { now: () => now }, setTimeout: (fn) => fn() };
+  const pending = () =>
+    fixture(
+      (_, n) => {
+        now += 100_000;
+        return n === 1
+          ? { state: 'running' }
+          : { state: 'done', ok: true, revision: 9, result: { latency_ms: 170000 } };
+      },
+      { globals },
+    );
+  const f = pending();
+  assert.equal((await f.api.benchmarkAssistantModel('fixture-token', 'm', 8)).revision, 9);
+  assert.equal(f.calls.length, 2);
+  assert.deepEqual(f.calls[0].options.json, f.calls[1].options.json);
+  const discovery = pending();
+  await assert.rejects(discovery.api.discoverProviderModels('fixture-token', 'p', 8), /检查仍在进行/);
+  assert.equal(discovery.calls.length, 1);
 });
 test('manual accelerator checks judge direct images by a decode and API lines by their status', async () => {
   /* The direct image probe decodes a bitmap (`probeImage`), never an opaque `fetch` (which

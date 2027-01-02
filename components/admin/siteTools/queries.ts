@@ -19,8 +19,8 @@ export const schedulerQueries = Object.fromEntries(
 );
 /** 全站线路: the stored API line (`GET /admin/api-route-policy`). */
 export const routesQuery = defineAdminQuery('site-routes', api.readSiteRoutes);
-/** 智能搜索: the stored mode and cloud model (`GET /admin/semantic-search`, `/admin/semantic-cloud`). */
-export const semanticConfigQuery = defineAdminQuery('semantic-config', api.readSemanticConfig);
+/** The search mode is independent of cloud model selection. */
+export const semanticModeQuery = defineAdminQuery('semantic-mode', api.readSemanticMode);
 export const relayConfigQuery = defineAdminQuery('relay-config', api.readRelayConfig);
 export const rateQuery = defineAdminQuery('rate-management', api.readRateLimits);
 export const statisticsQuery = defineAdminQuery('site-statistics', api.readStatistics);

@@ -1,8 +1,8 @@
-import type { SemanticSearchConfig } from '@/lib/semanticConfig';
+import type { SemanticInputs } from '@/lib/semanticConfig';
 
 export interface SavedSiteStatusPatch {
   maintenance?: boolean;
-  semantic?: Partial<SemanticSearchConfig>;
+  semantic?: Partial<SemanticInputs>;
 }
 
 const EMPTY: Readonly<SavedSiteStatusPatch> = Object.freeze({});
@@ -34,17 +34,13 @@ export function publishSavedSiteStatus(patch: SavedSiteStatusPatch): void {
   }
   if (patch.semantic) {
     const semantic = { ...snapshot.semantic };
-    const { availability, estimateMs, timeoutMs } = patch.semantic;
-    if (availability === 'on' || availability === 'off' || availability === 'unknown') {
-      semantic.availability = availability;
+    const { mode, cloudTimeoutMs } = patch.semantic;
+    if (mode === 'off' || mode === 'legacy' || mode === 'qwen') {
+      semantic.mode = mode;
       supplied = true;
     }
-    if (typeof estimateMs === 'number' && Number.isFinite(estimateMs) && estimateMs > 0) {
-      semantic.estimateMs = estimateMs;
-      supplied = true;
-    }
-    if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
-      semantic.timeoutMs = timeoutMs;
+    if (typeof cloudTimeoutMs === 'number' && Number.isFinite(cloudTimeoutMs) && cloudTimeoutMs >= 0) {
+      semantic.cloudTimeoutMs = cloudTimeoutMs;
       supplied = true;
     }
     if (Object.keys(semantic).length) next.semantic = Object.freeze(semantic);
