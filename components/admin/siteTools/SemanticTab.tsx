@@ -278,7 +278,7 @@ function SemanticTab({ token, openTab }: AdminPanelProps) {
                 }
               >
                 <AdminNote>
-                  请在「模型配置」的「智能搜索模型」中管理云端绑定，在「供应商与模型」中测速。未绑定或云端不可用时，仍可使用本机解析。
+                  请在「模型配置」的「智能搜索模型」中管理绑定，在「供应商与模型」中测速。未绑定模型或所选模型不可用时，仍可使用本机解析。
                 </AdminNote>
               </ConfigEditor>
             )}

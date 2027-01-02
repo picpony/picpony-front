@@ -10,6 +10,7 @@ import NameFade from '@/components/subscriptions/NameFade';
 import { useTagLabels } from '@/components/subscriptions/useTagNames';
 import { ICON } from '@/lib/icons';
 import { useMounted } from '@/lib/overlay';
+import { isSingleTagQuery } from '@/lib/searchQuery';
 import { tagChipColors } from '@/lib/tagCategories';
 import { useScrollFade } from '@/lib/useScrollFade';
 
@@ -65,7 +66,7 @@ export default function SemanticLine({ state, onSearchOriginal, onUseTags, onTog
           搜索原文
         </Button>
       );
-      announcement = `已转换为标签：${state.included.join('、')}`;
+      announcement = `已转换为搜索条件：${state.included.join('、')}`;
       break;
     case 'unchanged':
       announcement = '无需转换，已按原文搜索';
@@ -75,7 +76,7 @@ export default function SemanticLine({ state, onSearchOriginal, onUseTags, onTog
       body = <Note icon={<MdInfoOutline size={ICON.control} />}>已按原文搜索</Note>;
       action = (
         <Button variant="text" className="shrink-0" onClick={onUseTags}>
-          转换为标签搜索
+          使用智能解析
         </Button>
       );
       announcement = '已按原文搜索';
@@ -92,7 +93,7 @@ export default function SemanticLine({ state, onSearchOriginal, onUseTags, onTog
       }
       break;
     case 'untagged':
-      announcement = '未识别到对应标签，已按原文搜索';
+      announcement = '未识别到搜索条件，已按原文搜索';
       body = <Note icon={<MdInfoOutline size={ICON.control} />}>{announcement}</Note>;
       break;
     case 'disabled':
@@ -177,7 +178,8 @@ function ConvertedTags({
   const rowRef = useRef<HTMLDivElement>(null);
   useScrollFade(rowRef);
   const mounted = useMounted();
-  const { nameOf, categoryOf } = useTagLabels(mounted ? tags : EMPTY_TAGS);
+  const plainTags = tags.filter(isSingleTagQuery);
+  const { nameOf, categoryOf } = useTagLabels(mounted ? plainTags : EMPTY_TAGS);
   const kept = new Set(included.map((tag) => tag.toLowerCase()));
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -188,17 +190,18 @@ function ConvertedTags({
       <div
         ref={rowRef}
         role="group"
-        aria-label="转换得到的标签"
+        aria-label="转换得到的搜索条件"
         className="scrollbar-hide scroll-fade-x -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5"
       >
         {tags.map((tag) => {
-          const cnName = mounted ? nameOf(tag) : undefined;
+          const plain = plainTags.includes(tag);
+          const cnName = mounted && plain ? nameOf(tag) : undefined;
           const display = cnName || tag;
           return (
             <Chip
               key={tag}
               variant="filter"
-              colors={tagChipColors(tag, categoryOf(tag))}
+              colors={plain ? tagChipColors(tag, categoryOf(tag)) : undefined}
               selected={kept.has(tag.toLowerCase())}
               onClick={() => onToggle(tag)}
               title={cnName ? tag : undefined}

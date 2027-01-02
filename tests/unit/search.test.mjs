@@ -176,6 +176,19 @@ test('advanced conditions are parsed out of the query and written back in place,
   assert.equal(query.countSearchFilters(kept.filters), 0);
 });
 
+test('panel conditions apply to all alternatives without changing the pinned expression', () => {
+  const { filters } = query.parseSearchFilters('upvotes.gte:100, animated:true');
+  for (const op of ['OR', '||']) {
+    const expression = `(rain, night) ${op} (sun, day)`;
+    assert.equal(query.composeSemanticQuery([expression], query.NO_SEARCH_FILTERS), expression);
+    assert.equal(query.composeSemanticQuery([expression], filters), `(${expression}), upvotes.gte:100, animated:true`);
+  }
+  assert.equal(
+    query.composeSemanticQuery(['rain', 'score.lt:-5'], filters),
+    'rain, score.lt:-5, upvotes.gte:100, animated:true',
+  );
+});
+
 test('semantic parsing requires Chinese text without query syntax', () => {
   assert.equal(query.isSemanticText('在下雨天撑伞的小蝶'), true);
   assert.equal(query.isSemanticText('小蝶, 雨天'), true);
@@ -209,7 +222,21 @@ test('a single plain tag is recognised; conditions, negations and operators are 
   for (const tag of ['fluttershy', 'twilight sparkle', 'artist:someone', 'oc:blue sky']) {
     assert.equal(query.isSingleTagQuery(tag), true, tag);
   }
-  for (const other of ['a, b', '-safe', 'score.gte:5', 'upvotes:3', 'pony*', 'a OR b', '小蝶', '"quoted"']) {
+  for (const other of [
+    'a, b',
+    '-safe',
+    'score.gte:5',
+    'upvotes:3',
+    'file_name:rain.png',
+    'character_tag_count.gt:1',
+    'created_at.gte:2 weeks ago',
+    'pony*',
+    'a OR b',
+    'a || b',
+    '小蝶',
+    '"quoted"',
+    String.raw`a\, b`,
+  ]) {
     assert.equal(query.isSingleTagQuery(other), false, other);
   }
 });
@@ -281,6 +308,14 @@ test('the URL is the whole state: every search reproduces from it, junk falls ba
     { query: junk.query, direction: junk.direction, page: junk.page, tags: junk.tags },
     { query: 'pony', direction: 'desc', page: 1, tags: null },
   );
+});
+
+test('pinned expressions split only at unescaped top-level commas when a search is restored', () => {
+  const tags = ['((rain, night) OR (sun, day))', '"a, b"', String.raw`c\,d`, 'score.gte:100'];
+  tags.push(...Array.from({ length: 24 }, (_, i) => `tag ${i}`), '-animated:true');
+  const href = state.searchHref('某个描述', '_score', 'desc', 1, { tags });
+  const restored = state.readSearchLocation(new URL(href, 'https://e.test').searchParams);
+  assert.deepEqual(restored.tags, tags);
 });
 
 test('a shared search names its sharer and bounds untrusted input', () => {

@@ -28,6 +28,8 @@ def config():
                    compaction_ready=False, compaction_status="not_configured", auto_tag_model_id=None,
                    auto_tag_ready=False, auto_tag_status="not_configured", semantic_search_model_id=None,
                    semantic_search_ready=False, semantic_search_status="not_configured")
+    harness["auto_tag_prompt"] = harness["auto_tag_default_prompt"] = "图像识别\n只标注可见内容。"
+    harness["semantic_search_prompt"] = harness["semantic_search_default_prompt"] = "检索标签\n搜索词：{query}"
     return dict(revision=1, providers=providers, models=models, harness=harness)
 
 
@@ -51,20 +53,22 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
             return reply(route, dict(stats=[], pagination=dict(page=1, total=0), available=True))
         if path == "/api/v1/admin/assistant/providers":
             return reply(route, snapshot)
-        if path == "/api/v1/admin/assistant/auto-tag-config":
-            writes.append(req.post_data_json)
+        if path in ("/api/v1/admin/assistant/auto-tag-config", "/api/v1/admin/assistant/semantic-search-config"):
+            feature = "auto_tag" if path.endswith("/auto-tag-config") else "semantic_search"
+            data = req.post_data_json
+            assert req.method == "PUT" and data["revision"] == snapshot["revision"], data
+            writes.append(data)
+            model_id = data[f"{feature}_model_id"]
             snapshot["revision"] += 1
-            snapshot["harness"].update(revision=snapshot["revision"], auto_tag_model_id="model-1",
-                                       auto_tag_ready=True, auto_tag_status="ready")
-            return reply(route, snapshot["harness"])
-        if path == "/api/v1/admin/assistant/semantic-search-config":
-            writes.append(req.post_data_json)
-            model_id = req.post_data_json["semantic_search_model_id"]
-            snapshot["revision"] += 1
-            snapshot["harness"].update(revision=snapshot["revision"], semantic_search_model_id=model_id,
-                                       semantic_search_ready=bool(model_id),
-                                       semantic_search_status="ready" if model_id else "not_configured")
-            return reply(route, snapshot["harness"])
+            harness = snapshot["harness"]
+            harness["revision"] = snapshot["revision"]
+            harness[f"{feature}_model_id"] = model_id
+            harness[f"{feature}_ready"] = bool(model_id)
+            harness[f"{feature}_status"] = "ready" if model_id else "not_configured"
+            key = f"{feature}_prompt"
+            if key in data:
+                harness[key] = data[key].strip() or harness[f"{feature}_default_prompt"]
+            return reply(route, harness)
         if path == "/api/v1/admin/semantic-search":
             assert req.method == "GET"
             return reply(route, dict(semantic_search_mode="qwen", semantic_search_enabled=True))
@@ -129,6 +133,42 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
 
     def tab(label):
         page.get_by_role("tab", name=label, exact=True).click()
+
+    def edit_prompt(feature, title, save_label, model_id, custom):
+        prompt = page.get_by_role("textbox", name=f"{title}提示词", exact=True)
+        restore = button("恢复默认")
+        save = button(save_label)
+        original = snapshot["harness"][f"{feature}_default_prompt"]
+        revision, before = snapshot["revision"], len(writes)
+        expect(prompt).to_have_value(original)
+        expect(restore).to_be_disabled()
+        if feature == "semantic_search":
+            prompt.fill("缺少搜索词占位符")
+            expect(prompt).to_have_attribute("aria-invalid", "true")
+            expect(save).to_be_disabled()
+        prompt.fill(f"  {custom}  ")
+        capture(f"{feature}-prompt")
+        save.click()
+        expect(page.get_by_role("alertdialog", name=f"确认保存{title}提示词")).to_be_visible()
+        assert len(writes) == before
+        button("确认").click()
+        expect(prompt).to_have_value(custom)
+        expect(save).to_be_disabled()
+        assert writes[-1] == {"revision": revision, f"{feature}_model_id": model_id, f"{feature}_prompt": custom}, writes
+
+        restore.click()
+        expect(prompt).to_have_value(original)
+        button("放弃修改").click()
+        expect(prompt).to_have_value(custom)
+        restore.click()
+        save.click()
+        expect(page.get_by_role("alertdialog", name=f"确认恢复{title}默认提示词")).to_be_visible()
+        assert len(writes) == before + 1 and snapshot["harness"][f"{feature}_prompt"] == custom
+        button("确认").click()
+        expect(page.get_by_text(f"已恢复{title}默认提示词", exact=True).first).to_be_visible()
+        expect(prompt).to_have_value(original)
+        expect(save).to_be_disabled()
+        assert writes[-1] == {"revision": revision + 1, f"{feature}_model_id": model_id, f"{feature}_prompt": ""}, writes
 
     try:
         page.goto(base + "/admin?tab=ai-assistant", wait_until="networkidle")
@@ -284,12 +324,13 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
 
         tab("智能搜索模型")
         expect(page.get_by_text("启用智能解析后，搜索词可能会发送给所选供应商。", exact=False)).to_be_visible()
-        cloud = page.get_by_role("combobox", name="智能搜索云端模型")
-        cloud.click()
+        search_model = page.get_by_role("combobox", name="智能搜索模型", exact=True)
+        search_model.click()
         page.get_by_role("option", name="星云工作室 · 图像识别 · test-model-0-1").click()
-        expect(cloud).to_have_text("图像识别")
-        assert cloud.bounding_box()["width"] <= 320.5
+        expect(search_model).to_have_text("图像识别")
+        assert search_model.bounding_box()["width"] <= 320.5
         button("保存智能搜索模型").click()
+        expect(page.get_by_role("alertdialog")).to_contain_text("设为智能搜索模型")
         button("确认").click()
         expect(page.locator("h3").filter(has_text="智能搜索").get_by_text("已就绪", exact=True)).to_be_visible()
         assert writes[-1] == dict(revision=3, semantic_search_model_id="model-1"), writes
@@ -297,17 +338,21 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         tab("供应商与模型")
         expect(provider).to_contain_text("自动打标 · 智能搜索")
         button("删除模型 图像识别").click()
-        expect(page.get_by_role("alertdialog")).to_contain_text("解绑智能搜索的云端模型")
+        expect(page.get_by_role("alertdialog")).to_contain_text("解绑智能搜索模型")
         button("取消").click()
         tab("智能搜索模型")
-        cloud.click()
-        page.get_by_role("option", name="解绑云端模型").click()
+        search_model.click()
+        page.get_by_role("option", name="解绑模型", exact=True).click()
         button("保存智能搜索模型").click()
-        expect(page.get_by_role("alertdialog")).to_contain_text("搜索解析方式不变")
+        expect(page.get_by_role("alertdialog", name="确认解绑模型")).to_contain_text("搜索解析方式不变")
         button("确认").click()
         expect(button("保存智能搜索模型")).to_be_disabled()
         assert writes[-1] == dict(revision=4, semantic_search_model_id=None), writes
         assert snapshot["harness"]["auto_tag_ready"]
+        edit_prompt("semantic_search", "智能搜索", "保存智能搜索模型", None, "待解析：{query}\n保留组合条件。")
+        tab("自动打标")
+        edit_prompt("auto_tag", "自动打标", "保存自动打标设置", "model-1", "先识别主体。\n再检查背景。")
+        expect(select).to_have_text("图像识别")
 
         page.goto(base + "/admin?tab=semantic", wait_until="networkidle")
         expect(page.get_by_role("combobox", name="解析模型")).to_have_text("智能解析")
@@ -315,7 +360,7 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         expect(page.get_by_label("模型密钥", exact=True)).to_have_count(0)
         button("前往模型配置").click()
         tab("智能搜索模型")
-        expect(cloud).to_be_visible()
+        expect(search_model).to_be_visible()
 
         # Native date segments and the empty hint both require a docked label.
         page.goto(base + "/admin?tab=relay", wait_until="networkidle")

@@ -36,21 +36,21 @@ export interface SemanticAiReceipt {
 }
 
 export interface SemanticTagDetail {
-  /** The tag as it runs (`-tag` for an exclusion). */
+  /** The tag, filter or grouped expression as it runs. */
   tag: string;
   /** Dictionary fields; absent for an English term the assistant wrote itself. */
   en?: string;
   cn?: string;
   category?: string;
   negative: boolean;
-  /** `dictionary` (an exact name), `model` (the cloud model's pick), `query` (kept as written). */
+  /** `dictionary` (an exact name), `model` (generated), `query` (kept as written). */
   source: 'dictionary' | 'model' | 'query';
 }
 
 export interface SemanticSearchResult {
   query: string;
   mode: 'legacy' | 'qwen';
-  /** What the words became, in the backend's order; exclusions as `-tag`. May be empty. */
+  /** Search conditions in the order returned by the backend. May be empty. */
   tags: string[];
   details: SemanticTagDetail[];
   /** Whether a model produced them — only then is feedback offered. */
@@ -75,7 +75,7 @@ interface SemanticSearchBody {
 
 /**
  * `POST /api/v1/semantic-searches {query, ai_context?}` — natural-language (Chinese) words to
- * Derpibooru tags. Public. Throws `ApiError`; its `code` tells the cases apart:
+ * Derpibooru search conditions. Public. Throws `ApiError`; its `code` tells the cases apart:
  * `SEMANTIC_SEARCH_DISABLED` (503, switched off),
  * `SEMANTIC_SEARCH_BUSY` / `SEMANTIC_SEARCH_UNAVAILABLE` (503, try again later),
  * `QUERY_UNVERIFIED` (422, an `aiContext` query the dictionary cannot vouch for),

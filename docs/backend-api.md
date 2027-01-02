@@ -159,9 +159,16 @@ Model edits use seconds and K (1 K = 1024 tokens). Fractional input must represe
 
 Send a model UUID to bind, explicit `null` to unbind and `[]` for no fallbacks. Merge a returned harness and its revision into the shared snapshot. Model edits omit routing and binding fields. Disabling a model or its provider leaves the binding unavailable; deleting the model clears its bindings.
 
+The admin harness returns the effective `auto_tag_prompt` and `semantic_search_prompt` and the server defaults `auto_tag_default_prompt` and `semantic_search_default_prompt`. Use these texts directly. Older snapshots without them still support model-only edits.
+
+Each feature PUT accepts its own optional prompt string alongside the required revision and model ID. For a prompt-only edit, repeat the saved ID, even when it is `null` or the model is unavailable. Omit an unchanged prompt. Restoring the default changes only the draft until confirmation, then sends `""`. Blank input also restores the default. Custom prompts are trimmed, limited to 12,000 Unicode code points and must not contain control characters other than tabs and line breaks (CR, LF).
+
+- Auto-tagging uses the system prompt. The server supplies the image, first-frame rules and fixed JSON contract (`tags` entries with `name` and `confidence`) separately.
+- A custom search template must contain exactly one literal `{query}`. It is replaced in place once with the search text.
+
 Search mode and feedback stay under `/admin?tab=semantic`. `GET` and `PUT /admin/semantic-search` manage `semantic_search_mode` independently. Only `qwen` can use the cloud. Removing the binding does not disable search or change the mode: `qwen` falls back to local parsing and `legacy` stays local. See [Search queries](data-requests.md#search-queries) for timing and cache invalidation.
 
-After building, run `node tests/browser/run.mjs --auto-tags` against local fixtures to verify independent bindings and the search settings link.
+After building, run `node tests/browser/run.mjs --auto-tags` against local fixtures to verify independent bindings, prompt edits and resets, and the search settings link.
 
 ## Assistant turns
 

@@ -41,6 +41,7 @@ import {
   epochStamp,
   IMAGE_RETAIN_TURNS_DEFAULT,
   FormProblem,
+  bindingPrompt,
   modelBindingProblem,
   chatRoutingProblem,
   normalizeBoundModelStatus,
@@ -625,12 +626,16 @@ export interface AssistantHarnessConfig {
   compactionModel: string | null;
   compactionReady: boolean;
   compactionStatus: BoundModelStatus;
+  autoTagPrompt: string;
+  autoTagDefaultPrompt: string;
   autoTagModelId: string | null;
   autoTagModelName: string | null;
   autoTagProviderName: string | null;
   autoTagModel: string | null;
   autoTagReady: boolean;
   autoTagStatus: BoundModelStatus;
+  semanticSearchPrompt: string;
+  semanticSearchDefaultPrompt: string;
   semanticSearchModelId: string | null;
   semanticSearchModelName: string | null;
   semanticSearchProviderName: string | null;
@@ -654,12 +659,16 @@ interface WireAssistantHarnessConfig {
   compaction_model: string | null;
   compaction_ready: boolean;
   compaction_status: string;
+  auto_tag_prompt?: string;
+  auto_tag_default_prompt?: string;
   auto_tag_model_id: string | null;
   auto_tag_model_name: string | null;
   auto_tag_provider_name: string | null;
   auto_tag_model: string | null;
   auto_tag_ready: boolean;
   auto_tag_status: string;
+  semantic_search_prompt?: string;
+  semantic_search_default_prompt?: string;
   semantic_search_model_id: string | null;
   semantic_search_model_name: string | null;
   semantic_search_provider_name: string | null;
@@ -701,12 +710,16 @@ function assistantHarnessConfig(d: WireAssistantHarnessConfig): AssistantHarness
     compactionModel: typeof d.compaction_model === 'string' ? d.compaction_model : null,
     compactionReady: d.compaction_ready === true,
     compactionStatus: normalizeBoundModelStatus(d.compaction_status),
+    autoTagPrompt: text(d.auto_tag_prompt),
+    autoTagDefaultPrompt: text(d.auto_tag_default_prompt),
     autoTagModelId: d.auto_tag_model_id ?? null,
     autoTagModelName: d.auto_tag_model_name ?? null,
     autoTagProviderName: d.auto_tag_provider_name ?? null,
     autoTagModel: d.auto_tag_model ?? null,
     autoTagReady: d.auto_tag_ready === true,
     autoTagStatus: normalizeBoundModelStatus(d.auto_tag_status),
+    semanticSearchPrompt: text(d.semantic_search_prompt),
+    semanticSearchDefaultPrompt: text(d.semantic_search_default_prompt),
     semanticSearchModelId: d.semantic_search_model_id ?? null,
     semanticSearchModelName: d.semantic_search_model_name ?? null,
     semanticSearchProviderName: d.semantic_search_provider_name ?? null,
@@ -1008,19 +1021,30 @@ export async function saveAssistantChatRoutingConfig(
   });
 }
 
-/** Each binding replaces only its own model ID. The reply is the harness on the shared revision. */
+/** Omitted prompts preserve the override; an empty string restores the server default. */
 function modelBindingWriter(path: string, feature: 'auto_tag' | 'semantic_search') {
-  return async (token: string, revision: number, modelId: string | null, models: readonly ModelChoice[]) => {
-    const problem = modelBindingProblem(modelId, models);
+  return async (
+    token: string,
+    revision: number,
+    modelId: string | null,
+    models: readonly ModelChoice[],
+    prompt?: string,
+    savedId?: string | null,
+  ) => {
+    const edit = prompt === undefined ? null : bindingPrompt(prompt, feature === 'semantic_search');
+    const problem = modelBindingProblem(modelId, models, edit ? savedId : null) ?? edit?.error;
     if (problem) throw new FormProblem({ form: problem });
     return catalogWrite(async () => {
       const saved = await adminWrite<WireAssistantHarnessConfig>('PUT', path, {
         token,
-        json: { revision, [`${feature}_model_id`]: modelId },
+        json: { revision, [`${feature}_model_id`]: modelId, ...(edit && { [`${feature}_prompt`]: edit.value }) },
       });
       if (
         !Number.isSafeInteger(saved.revision) ||
         saved[`${feature}_model_id`] !== modelId ||
+        (edit &&
+          (!saved[`${feature}_default_prompt`] ||
+            saved[`${feature}_prompt`] !== (edit.value || saved[`${feature}_default_prompt`]))) ||
         typeof saved[`${feature}_ready`] !== 'boolean' ||
         typeof saved[`${feature}_status`] !== 'string'
       )

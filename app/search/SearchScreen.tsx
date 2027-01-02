@@ -27,6 +27,7 @@ import { searchFeed, semanticQuery, syncBrowsingCookie, useBrowsingFingerprint }
 import {
   NO_SEARCH_FILTERS,
   composeQuery,
+  composeSemanticQuery,
   countSearchFilters,
   excludedTagsFrom,
   excludedTermsIn,
@@ -275,7 +276,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     interpretation.kind === 'pending'
       ? null
       : interpretation.kind === 'converted'
-        ? composeQuery(interpretation.included, filters)
+        ? composeSemanticQuery(interpretation.included, filters)
         : interpretation.kind === 'unchanged'
           ? composeQuery(baseTerms, filters)
           : location.query;
@@ -359,8 +360,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
   };
 
   /* ----- pin the tags a parse produced, so reload and share run the same search at once ----- */
-  const pinned =
-    interpretation.kind === 'converted' && interpretation.fromParse ? interpretation.included.join(',') : '';
+  const pinned = interpretation.kind === 'converted' && interpretation.fromParse ? interpretation.included : null;
   useEffect(() => {
     if (!pinned) return;
     /* Wait for any active Hero transaction and a task of its own: a history write during a
@@ -374,7 +374,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
         if (window.location.pathname !== '/search' || isImageHeroTransitionRunning()) return;
         const live = liveLocation();
         if (live.query !== location.query || live.literal || live.tags) return;
-        writeHistory(hrefOf({ ...live, tags: pinned.split(',') }, sortBy), 'replace');
+        writeHistory(hrefOf({ ...live, tags: pinned }, sortBy), 'replace');
       }, 0);
     });
     return () => {
@@ -675,7 +675,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       ? interpretation.included.filter((kept) => kept.toLowerCase() !== lower)
       : [...interpretation.included, tag];
     if (next.length === 0) {
-      showToast('至少保留一个标签', 'info');
+      showToast('至少保留一个搜索条件', 'info');
       return;
     }
     refine({ tags: next, literal: false });

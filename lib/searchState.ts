@@ -1,3 +1,5 @@
+import { queryHasAlternatives, splitQueryTerms } from './searchQuery';
+
 /**
  * The sort fields /search offers — every one a real Philomena field, since an unknown field is
  * silently answered in `created_at` order and the control then lies about what it did.
@@ -42,7 +44,7 @@ export function defaultSearchSort(value: string | null | undefined): string {
 export function queryHasRanking(query: string | null | undefined): boolean {
   if (!query) return false;
   return (
-    /(?:^|[\s(,])(?:OR|\|\|)(?=[\s(]|$)/.test(query) ||
+    queryHasAlternatives(query) ||
     /\^\s*\d/.test(query) ||
     /~/.test(query) ||
     /(?:^|[\s(,!-])(?:description|source_url)\s*:/i.test(query)
@@ -66,8 +68,8 @@ export function searchPage(value: string | null): number {
   return Number.isSafeInteger(page) && page > 0 ? page : 1;
 }
 
-/** The most tags a URL may pin for one semantic search; the parse itself returns a handful. */
-const MAX_PINNED_TAGS = 24;
+/** Even a 600-character model query of single-letter terms separated by commas fits this URL guard. */
+const MAX_PINNED_TAGS = 300;
 
 /** The parameter a shared search's link names its sharer in (`from=<username>`). */
 export const SHARED_BY_PARAM = 'from';
@@ -114,17 +116,7 @@ export interface SearchLocation {
 export function readSearchLocation(params: URLSearchParams): SearchLocation {
   const image = params.get('image');
   const pinned = params.get('tags');
-  const tags =
-    pinned === null
-      ? null
-      : [
-          ...new Set(
-            pinned
-              .split(',')
-              .map((tag) => tag.trim())
-              .filter(Boolean),
-          ),
-        ].slice(0, MAX_PINNED_TAGS);
+  const tags = pinned === null ? null : [...new Set(splitQueryTerms(pinned))].slice(0, MAX_PINNED_TAGS);
   return {
     query: (params.get('q') ?? '').trim(),
     sort: params.get('sort') ?? '',

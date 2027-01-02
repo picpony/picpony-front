@@ -534,9 +534,21 @@ export function countSearchFilters(filters: SearchFilters): number {
   return searchFilterTerms(filters).length;
 }
 
-/** The user's terms followed by the panel's conditions — the one way a query is rebuilt. */
+/** Philomena treats uppercase OR and || as alternatives, not a lowercase `or` in a tag. */
+export function queryHasAlternatives(query: string): boolean {
+  return /(?:^|[\s(,])(?:OR|\|\|)(?=[\s(]|$)/.test(query);
+}
+
+/** The user's terms followed by the panel's conditions, in panel order. */
 export function composeQuery(terms: readonly string[], filters: SearchFilters): string {
   return [...terms, ...searchFilterTerms(filters)].join(', ');
+}
+
+/** A model's alternatives must all satisfy the extra filters chosen in the panel. */
+export function composeSemanticQuery(terms: readonly string[], filters: SearchFilters): string {
+  const query = terms.join(', ');
+  if (!countSearchFilters(filters)) return query;
+  return composeQuery(queryHasAlternatives(query) ? [`(${balanceUserQuery(query)})`] : terms, filters);
 }
 
 /* ----- single tags and excluded terms ----- */
@@ -559,6 +571,7 @@ const IMAGE_FIELDS = new Set([
   'duration',
   'animated',
   'mime_type',
+  'file_name',
   'original_format',
   'created_at',
   'updated_at',
@@ -594,7 +607,7 @@ export function isSingleTagQuery(query: string): boolean {
   if (terms.length !== 1) return false;
   const term = terms[0];
   if (/^[-!]/.test(term) || /^not\s/i.test(term) || hasCjk(term)) return false;
-  if (/[*?"()^~]|\|\||&&|\s(?:AND|OR)\s/.test(term)) return false;
+  if (/[*?"()^~\\]|\|\||&&|\s(?:AND|OR)\s/.test(term)) return false;
   const colon = term.indexOf(':');
   if (colon !== -1) {
     const field = term
@@ -602,7 +615,7 @@ export function isSingleTagQuery(query: string): boolean {
       .trim()
       .toLowerCase()
       .replace(/\.(?:gte|gt|lte|lt)$/, '');
-    if (IMAGE_FIELDS.has(field)) return false;
+    if (IMAGE_FIELDS.has(field) || field.endsWith('_tag_count')) return false;
   }
   return true;
 }
@@ -613,7 +626,7 @@ export function isSingleTagQuery(query: string): boolean {
  * alternative in it: one branch may still be satisfiable.
  */
 export function excludedTermsIn(query: string, excluded: ReadonlySet<string>): string[] {
-  if (/(?:^|[\s(,])(?:OR|\|\|)(?=[\s(]|$)/.test(query)) return [];
+  if (queryHasAlternatives(query)) return [];
   return splitQueryTerms(query).filter(
     (term) => !/^[-!(]/.test(term) && !/^not\s/i.test(term) && excluded.has(term.trim().toLowerCase()),
   );

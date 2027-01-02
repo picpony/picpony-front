@@ -4,11 +4,13 @@ import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import { useConfirm } from '@/components/ConfirmDialog';
 import IconButton from '@/components/IconButton';
+import { Textarea } from '@/components/Input';
 import PresenceList from '@/components/PresenceList';
 import SectionHeading from '@/components/SectionHeading';
 import Select, { type SelectOption } from '@/components/Select';
 import { showToast } from '@/components/Toast';
 import {
+  bindingPrompt,
   modelBindingProblem,
   chatRoutingFor,
   chatRoutingProblem,
@@ -278,6 +280,7 @@ const FEATURE_BINDINGS = {
     label: '自动打标模型',
     description: '用户在发布页请求自动打标时，图片会发送给所选供应商。请选择支持图片输入的视觉模型，无需加入对话路由。',
     helper: '仅列出已就绪的模型，请确认模型支持图片输入。',
+    promptHint: '图片和首帧要求由系统另附。输出格式固定为 JSON，tags 数组每项包含 name 和 confidence。',
     empty: '暂无就绪模型，请先启用支持图片输入的模型。',
     inactive: '已关闭',
     clear: '关闭自动打标',
@@ -288,15 +291,16 @@ const FEATURE_BINDINGS = {
   },
   semanticSearch: {
     title: '智能搜索',
-    label: '智能搜索云端模型',
-    description: '启用智能解析后，搜索词可能会发送给所选供应商。未绑定或云端不可用时，仍由本机解析。',
+    label: '智能搜索模型',
+    description: '启用智能解析后，搜索词可能会发送给所选供应商。未绑定模型或所选模型不可用时，仍可使用本机解析。',
     helper: '仅列出已就绪的模型，无需加入对话路由。可在「供应商与模型」中测速。',
+    promptHint: '仅用于智能解析。请保留一个 {query} 代表搜索描述，让模型只返回图库查询表达式。',
     empty: '暂无就绪模型，请先在「供应商与模型」中启用供应商和模型，并配置可用密钥。',
     inactive: '未绑定',
-    clear: '解绑云端模型',
+    clear: '解绑模型',
     save: '保存智能搜索模型',
-    confirm: (name: string) => `确定要使用${name}作为智能搜索的云端模型吗？搜索解析方式不变。`,
-    confirmClear: '确定要解绑智能搜索的云端模型吗？搜索解析方式不变，启用智能解析时仍可使用本机模型。',
+    confirm: (name: string) => `确定要将${name}设为智能搜索模型吗？搜索解析方式不变。`,
+    confirmClear: '确定要解绑智能搜索模型吗？搜索解析方式不变，仍可使用本机解析。',
     write: api.saveAssistantSemanticSearchConfig,
   },
 };
@@ -306,30 +310,45 @@ export function FeatureBindingSection({ token, config, feature }: Props & { feat
   const { harness, models } = config;
   const binding = FEATURE_BINDINGS[feature];
   const savedId = harness[`${feature}ModelId`];
-  const editor = useBindingDraft(token, config.revision, savedId);
-  const id = editor.value;
+  const savedPrompt = harness[`${feature}Prompt`] ?? '';
+  const defaultPrompt = harness[`${feature}DefaultPrompt`] ?? '';
+  const hasPrompt = !!savedPrompt && !!defaultPrompt;
+  const editor = useBindingDraft(token, config.revision, { id: savedId, prompt: savedPrompt });
+  const { id, prompt } = editor.value;
+  const { value, count, error } = bindingPrompt(prompt, feature === 'semanticSearch');
+  const nextPrompt = value === defaultPrompt.trim() ? '' : value;
+  const promptChanged = hasPrompt && (nextPrompt || defaultPrompt) !== savedPrompt;
+  const modelChanged = id !== savedId;
   const selected = models.find((m) => m.id === id);
   const names = duplicateModelNames(models);
   const savedName = names.get(savedId ?? '') ?? harness[`${feature}ModelName`];
-  const problem = modelBindingProblem(id, models);
+  const problem = modelBindingProblem(id, models, savedId);
+  const canSave = (modelChanged || promptChanged) && !problem && !error && !editor.disabled;
   const status = harness[`${feature}Status`];
   const inactive = status === 'not_configured';
   const ready = harness[`${feature}Ready`] && status === 'ready';
   const hasChoices = models.some(readyModel);
   const save = () => {
-    if (!editor.dirty || problem) return;
-    editor.submit(
-      id ? binding.save : binding.clear,
-      selected
+    if (!canSave) return;
+    const promptAction = nextPrompt ? `保存${binding.title}提示词` : `恢复${binding.title}默认提示词`;
+    let message = `确定要${promptAction}吗？`;
+    if (modelChanged) {
+      message = selected
         ? binding.confirm(`${names.get(selected.id) ?? selected.name}（${selected.provider_name}）`)
-        : binding.confirmClear,
-      () => binding.write(token, config.revision, id, models),
+        : binding.confirmClear;
+      if (promptChanged) message += `同时${promptAction}。`;
+    }
+    editor.submit(
+      modelChanged ? (id ? binding.save : binding.clear) : promptAction,
+      message,
+      () => binding.write(token, config.revision, id, models, promptChanged ? nextPrompt : undefined, savedId),
       (saved) => {
         assistantQuery.write(token, (current) => ({
           ...(current ?? config),
           revision: saved.revision,
           harness: saved,
         }));
+        if (!modelChanged) return;
         if (feature === 'autoTag') autoTagStatus.invalidate({ token });
         else publishSemanticBinding(saved, models);
       },
@@ -364,12 +383,36 @@ export function FeatureBindingSection({ token, config, feature }: Props & { feat
         value={id ?? ''}
         disabled={editor.disabled || (!id && !hasChoices)}
         options={[{ value: '', label: binding.clear }, ...modelOptions(models, id, names)]}
-        onChange={(value) => editor.change(value || null)}
+        onChange={(value) => editor.change({ id: value || null, prompt })}
       />
+      {hasPrompt && (
+        <Textarea
+          label={`${binding.title}提示词`}
+          className="font-mono"
+          rows={9}
+          value={prompt}
+          readOnly={editor.disabled}
+          spellCheck={false}
+          helper={value ? binding.promptHint : '留空并保存后恢复默认提示词。'}
+          count={count}
+          error={error}
+          onChange={(e) => editor.change({ id, prompt: e.target.value })}
+        />
+      )}
       {editor.feedback}
       <FormActions>
+        {hasPrompt && (
+          <Button
+            variant="text"
+            className="mr-auto"
+            disabled={editor.disabled || prompt === defaultPrompt}
+            onClick={() => editor.change({ id, prompt: defaultPrompt })}
+          >
+            恢复默认
+          </Button>
+        )}
         {editor.resetButton}
-        <Button type="submit" loading={editor.busy} disabled={editor.disabled || !editor.dirty || !!problem}>
+        <Button type="submit" loading={editor.busy} disabled={!canSave}>
           {binding.save}
         </Button>
       </FormActions>

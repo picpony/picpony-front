@@ -628,6 +628,7 @@ for (const [feature, wire, method, endpoint] of [
     });
     const config = await f.api.readAssistantConfig('fixture-token');
     assert.equal(config.harness[`${feature}ModelId`], null);
+    assert.equal(config.harness[`${feature}Prompt`], '', 'legacy snapshots still support model-only writes');
     assert.equal(config.models.find((m) => m.id === 'vision').chat_enabled, false);
     const saved = await f.api[method]('fixture-token', 5, 'vision', config.models);
     assert.equal(saved.revision, 6);
@@ -663,7 +664,95 @@ for (const [feature, wire, method, endpoint] of [
       await assert.rejects(f.api[method]('fixture-token', 7, invalidId, config.models), /已就绪/);
     assert.equal(f.calls.length, 3);
   });
+
+  test(`${feature} edits and resets its own prompt without selecting or replacing a model`, async () => {
+    const search = feature === 'semanticSearch';
+    const modelId = search ? null : 'offline';
+    const original = search ? '提取标签：\n{query}' : '识别图片\n只列出可见内容';
+    const custom = search ? '搜索词：{query}\n输出标签' : '逐项检查\n\t名称与置信度';
+    const key = `${wire}_prompt`;
+    const harness = {
+      ...emptyHarness,
+      [`${wire}_model_id`]: modelId,
+      [`${wire}_status`]: modelId ? 'model_disabled' : 'not_configured',
+      [`${wire}_default_prompt`]: original,
+      [key]: original,
+    };
+    const f = fixture(({ method, options }) =>
+      method === 'GET'
+        ? { revision: 5, providers: [], models: [], harness }
+        : { ...harness, revision: options.json.revision + 1, [key]: options.json[key] || original },
+    );
+    let config = await f.api.readAssistantConfig('fixture-token');
+    assert.equal(config.harness[`${feature}DefaultPrompt`], original);
+    assert.equal(key in config.harness.values, false);
+    const panel = assistantView('FeatureBindingSection', f.api, {
+      './queries': {
+        assistantQuery: {
+          write: (_token, update) => {
+            config = update(config);
+          },
+        },
+      },
+      '@/lib/adminSiteTools/propagation': { publishSemanticBinding: () => assert.fail('unchanged search binding') },
+      '@/lib/upload/queries': { autoTagStatus: { invalidate: () => assert.fail('unchanged tagging binding') } },
+    });
+    const render = () => panel.render({ config, feature });
+    const input = () => findElement(render(), (node) => node.props?.label?.endsWith('提示词')).props;
+    const change = (value) => input().onChange({ target: { value } });
+    const button = (label) => findElement(render(), (node) => node.props?.children === label).props;
+    const submit = () => findElement(render(), (node) => node.props?.type === 'submit').props;
+    assert.equal(input().value, original);
+    assert.match(input().helper, search ? /\{query\}/ : /JSON.*name.*confidence/);
+    assert.equal(button('恢复默认').disabled, true);
+    change(`  ${original}  `);
+    assert.equal(submit().disabled, true);
+    change(search ? '{query}{query}' : '禁止\u0001');
+    assert.ok(input().error);
+    render().props.onSubmit();
+    assert.equal(panel.questions.length, 0);
+    change(`  ${custom}  `);
+    assert.equal(submit().disabled, false);
+    render().props.onSubmit();
+    assert.equal(f.calls.length, 1, 'only the initial read before confirmation');
+    assert.match(panel.questions[0].title, /保存.*提示词/);
+    assert.doesNotMatch(panel.questions[0].message, /解绑|关闭/);
+    await panel.questions[0].commit();
+    assert.deepEqual(plain(f.calls[1].options.json), { revision: 5, [`${wire}_model_id`]: modelId, [key]: custom });
+    assert.equal(input().value, custom);
+    button('恢复默认').onClick();
+    assert.equal(input().value, original);
+    button('放弃修改').onClick();
+    assert.equal(input().value, custom);
+    change(' \n\t');
+    render().props.onSubmit();
+    assert.equal(f.calls.length, 2);
+    assert.match(panel.questions[1].title, /恢复.*默认提示词/);
+    await panel.questions[1].commit();
+    assert.deepEqual(plain(f.calls[2].options.json), { revision: 6, [`${wire}_model_id`]: modelId, [key]: '' });
+    assert.equal(input().value, original);
+    change(custom);
+    config = { ...config, revision: 8 };
+    assert.equal(input().readOnly, true);
+    render().props.onSubmit();
+    assert.equal(panel.questions.length, 2);
+    button('载入最新配置').onClick();
+    assert.equal(input().value, original);
+  });
 }
+
+test('prompt limits count Unicode code points and invalid changes never reach the server', async () => {
+  const value = '🐴'.repeat(12_000);
+  const f = fixture(() => ({ ...emptyHarness, revision: 6, auto_tag_prompt: value, auto_tag_default_prompt: '图片' }));
+  const save = (prompt) => f.api.saveAssistantAutoTagConfig('fixture-token', 5, null, [], prompt);
+  for (const bad of [null, '\u000b图片', '标签\u0080', `${value}x`]) await assert.rejects(save(bad), /提示词/);
+  for (const bad of ['缺少占位符', '{query} {query}'])
+    await assert.rejects(f.api.saveAssistantSemanticSearchConfig('fixture-token', 5, null, [], bad), /\{query\}/);
+  assert.equal(f.calls.length, 0);
+  await save(` ${value} `);
+  assert.equal(f.calls[0].options.json.auto_tag_prompt, value);
+  await assert.rejects(save('另一份提示词'), /未能确认操作结果/);
+});
 
 test('malformed successful binding writes hold the outcome instead of inviting an automatic retry', async () => {
   const f = fixture(() => ({}));
@@ -786,7 +875,7 @@ test('model rows, routing and independent feature bindings identify the same dup
 
   for (const [feature, label] of [
     ['autoTag', '自动打标模型'],
-    ['semanticSearch', '智能搜索云端模型'],
+    ['semanticSearch', '智能搜索模型'],
   ]) {
     const binding = assistantView('FeatureBindingSection', {});
     const filtered = { ...config, models: [{ ...a, ready: false, status: 'model_disabled' }, b] };
@@ -903,8 +992,9 @@ test('search shares the feature picker, leaves a removed binding visible, and up
     },
   });
   const render = (snapshot = config) => panel.render({ config: snapshot, feature: 'semanticSearch' });
-  const select = findElement(render(), (node) => node.props?.label === '智能搜索云端模型');
+  const select = findElement(render(), (node) => node.props?.label === '智能搜索模型');
   const save = () => findElement(render(), (node) => node.props?.children === '保存智能搜索模型');
+  assert.equal(select.props.options.find((o) => o.value === '').label, '解绑模型');
   assert.equal(select.props.options.find((o) => o.value === 'gone').disabled, true);
   assert.equal(select.props.disabled, false, 'a stale model can be unbound even with no ready choices');
   assert.equal(save().props.disabled, true);
@@ -915,7 +1005,8 @@ test('search shares the feature picker, leaves a removed binding visible, and up
   render().props.onSubmit();
   assert.equal(f.calls.length, 0);
   assert.equal(published.length, 0);
-  assert.match(panel.questions[0].message, /搜索解析方式不变.*本机/);
+  assert.equal(panel.questions[0].title, '确认解绑模型');
+  assert.match(panel.questions[0].message, /解绑智能搜索模型.*搜索解析方式不变.*本机解析/);
   await panel.questions[0].commit();
   assert.deepEqual(plain(f.calls[0].options.json), { revision: 5, semantic_search_model_id: null });
   assert.equal(saved.revision, 6);

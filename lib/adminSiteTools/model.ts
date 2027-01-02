@@ -738,10 +738,21 @@ export function chatRoutingProblem(route: ChatRouting, models: readonly ModelCho
   return fallbacks.some((id) => !available.has(id)) ? '请移除未就绪的备选模型，或先在供应商与模型中恢复其配置' : null;
 }
 
-export function modelBindingProblem(id: string | null, models: readonly ModelChoice[]): string | null {
-  return id === null || models.some((model) => model.id === id && readyModel(model))
+/** Editing a prompt must not force replacement of a previously bound, now unavailable model. */
+export function modelBindingProblem(id: string | null, models: readonly ModelChoice[], savedId: string | null = null) {
+  return id === null || (id && id === savedId) || models.some((model) => model.id === id && readyModel(model))
     ? null
     : '请选择已就绪的模型或解除绑定';
+}
+
+export function bindingPrompt(input: string, needsQuery: boolean) {
+  const value = text(input).trim();
+  const count = { value: Array.from(value).length, max: SYSTEM_PROMPT_MAX_CHARS };
+  let error: string | null = null;
+  if (typeof input !== 'string' || DISALLOWED_PROMPT_CONTROL_RE.test(input)) error = '提示词包含无效字符';
+  else if (count.value > count.max) error = `提示词最多 ${count.max} 个字符`;
+  else if (needsQuery && value && value.split('{query}').length !== 2) error = '{query} 必须且只能出现一次';
+  return { value, count, error };
 }
 
 export interface HarnessConfigDraft {

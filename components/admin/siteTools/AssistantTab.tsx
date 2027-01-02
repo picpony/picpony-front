@@ -198,11 +198,7 @@ function ProviderEditor({
     const affectsCompaction = boundModels.some((m) => m.id === config.harness.compactionModelId);
     const affectsAutoTag = boundModels.some((m) => m.id === config.harness.autoTagModelId);
     const affectsSearch = boundModels.some((m) => m.id === config.harness.semanticSearchModelId);
-    const affected = [
-      affectsCompaction && '上下文压缩',
-      affectsAutoTag && '自动打标',
-      affectsSearch && '智能搜索云端解析',
-    ]
+    const affected = [affectsCompaction && '上下文压缩', affectsAutoTag && '自动打标', affectsSearch && '智能搜索']
       .filter(Boolean)
       .join('、');
     const extraWarning = draft.clear_key
@@ -516,8 +512,7 @@ function ModelEditor({
       if (model.chat_enabled) notes.push('该模型将无法处理对话。');
       if (config.harness.compactionModelId === model.id) notes.push('该模型当前用于上下文压缩，修改后将无法压缩。');
       if (config.harness.autoTagModelId === model.id) notes.push('该模型当前用于自动打标，修改后将无法自动打标。');
-      if (config.harness.semanticSearchModelId === model.id)
-        notes.push('智能搜索将无法使用该云端模型，仍可使用本机解析。');
+      if (config.harness.semanticSearchModelId === model.id) notes.push('智能搜索将无法使用该模型，仍可使用本机解析。');
     }
     const name = duplicateName && model?.name === draft.name ? duplicateName : draft.name;
     confirmThen(
@@ -867,7 +862,7 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
       warnings.push('删除后将关闭自动打标，需重新指定其他模型。');
     }
     if (config.harness.semanticSearchModelId === m.id) {
-      warnings.push('删除后将解绑智能搜索的云端模型。搜索解析方式不变，仍可使用本机解析。');
+      warnings.push('删除后将解绑智能搜索模型。搜索解析方式不变，仍可使用本机解析。');
     }
     if (m.is_primary) {
       const hasReplacement = config.models.some((other) => other.id !== m.id && other.chat_enabled && other.ready);

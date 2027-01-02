@@ -135,8 +135,11 @@ test('selection and cart bars isolate their motion and reserve a 48px touch pitc
   ui.dispose();
 });
 
+const blockFilters = load('lib/blockFilters.ts');
+const searchQuery = load('lib/searchQuery.ts', { '@/lib/blockFilters': blockFilters });
+const searchState = load('lib/searchState.ts', { './searchQuery': searchQuery });
+
 test('searchState validates page numbers, sort fields, ranking queries, and search URLs', () => {
-  const searchState = load('lib/searchState.ts');
   for (const value of [null, '', '0', '-1', '3tail', '2.5', 'Infinity', '9007199254740992']) {
     assert.equal(searchState.searchPage(value), 1);
   }
@@ -246,9 +249,6 @@ test('queueSettingsUpdate serializes writes per account and recovers after failu
   assert.equal(order.at(-1), 'A:recovered', 'one failed save cannot poison later saves');
 });
 
-const searchState = load('lib/searchState.ts');
-const blockFilters = load('lib/blockFilters.ts');
-const searchQuery = load('lib/searchQuery.ts', { '@/lib/blockFilters': blockFilters });
 const apiErrors = load('lib/api/errors.ts');
 
 function createWindowFixture(initialUrl = 'https://example.test/search?q=pony&sort=random&dir=asc&page=2') {
@@ -509,6 +509,25 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   renderSearch();
   assert.equal(reads.semantic, 'SKIP', 'searching the words as typed asks no model');
   assert.equal(reads.feed.query, '在下雨天撑伞的小蝶');
+
+  // The URL limit counts expressions, not commas inside one expression.
+  const group = Array.from({ length: 25 }, (_, i) => `tag ${i}`).join(', ');
+  const expression = `(${group}) || (night, rain)`;
+  url = new URL('https://example.test/search?q=天气,score.gte:100&sort=_score');
+  semanticAnswer = { data: { enabled: true, tags: [expression], modelUsed: true, engines: ['cloud'] } };
+  tree = renderSearch();
+  assert.equal(reads.semantic.text, '天气');
+  assert.equal(reads.feed.query, `(${expression}), score.gte:100`);
+  assert.equal(reads.feed.sortField, '_score');
+  const shareHref = byType(tree, './SearchResults:default').props.captionAction.props.href;
+  assert.equal(new URL(shareHref, url).searchParams.get('tags'), expression);
+  await searchHooks.effects();
+  await later(10);
+  assert.equal(lastWrite().params.get('tags'), expression);
+  tree = renderSearch();
+  assert.deepEqual([...byType(tree, './SemanticLine:default').props.state.included], [expression]);
+  assert.equal(reads.feed.query, `(${expression}), score.gte:100`);
+
   url = new URL(`https://example.test/search?q=${encodeURIComponent('雨天')}&sort=created_at&dir=desc`);
   semanticAnswer = { data: undefined, error: new apiErrors.ApiError('timeout') };
   tree = renderSearch();
@@ -645,13 +664,19 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
 
   /* SemanticLine: `unchanged` keeps the single-row note without showing 已转换为 or an action button. */
   const lineHooks = harness();
+  let requestedLabels;
   const { default: SemanticLine } = load('app/search/SemanticLine.tsx', {
     ...lineHooks.dependencies,
+    '@/lib/searchQuery': searchQuery,
+    '@/lib/tagCategories': load('lib/tagCategories.ts'),
     '@/lib/icons': { ICON: { control: 18 } },
     '@/lib/overlay': { useMounted: () => true },
     '@/lib/useScrollFade': { useScrollFade: () => {} },
     '@/components/subscriptions/useTagNames': {
-      useTagLabels: () => ({ nameOf: () => '', categoryOf: () => undefined }),
+      useTagLabels: (tags) => {
+        requestedLabels = [...tags];
+        return { nameOf: () => '小马', categoryOf: () => 'species' };
+      },
     },
   });
   const unchangedTree = lineHooks.render(() =>
@@ -672,6 +697,16 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   assert.equal(
     find(unchangedTree, (node) => node.type === 'span' && node.props.role === 'status').props.children,
     '无需转换，已按原文搜索',
+  );
+  const terms = ['pony', 'rain OR sun', 'score.gte:100', 'file_name:rain.png', 'oc_tag_count:1'];
+  const line = SemanticLine({ state: { kind: 'converted', text: '小马', tags: terms, included: terms } });
+  const row = find(line, (node) => typeof node.type === 'function');
+  const chips = lineHooks.render(() => row.type(row.props));
+  assert.deepEqual(requestedLabels, ['pony']);
+  const labels = findAllElements(chips, (node) => node.type === '@/components/subscriptions/NameFade:default');
+  assert.deepEqual(
+    labels.map((node) => node.props.children),
+    ['小马', ...terms.slice(1)],
   );
   lineHooks.dispose();
 
