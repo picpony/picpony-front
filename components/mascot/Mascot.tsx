@@ -344,14 +344,10 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     const sync = (tracking: boolean) => {
       const scrollerRect = scroller.getBoundingClientRect();
       const top = plane.getBoundingClientRect().bottom;
-      // The pill stays mounted across routes. Measure its real width (including unread badges)
-      // only on layout changes, and use its untransformed centre during the page handoff.
+      // The pill stays mounted across routes. Only its width (including unread badges) matters.
       if (!tracking && tabs) {
         const room = lift.getBoundingClientRect().right - tabs.getBoundingClientRect().right;
-        if (room >= PEEK_TARGET_PX + CONTROL_GAP_PX) {
-          const offset = tabs.offsetTop + (tabs.offsetHeight + PEEK_TARGET_PX) / 2;
-          lift.style.setProperty('--mascot-tab-offset', `${offset}px`);
-        } else lift.style.removeProperty('--mascot-tab-offset');
+        lift.toggleAttribute('data-tabs-fit', room >= PEEK_TARGET_PX + CONTROL_GAP_PX);
       }
       write(computeFooterOverlap(scrollerRect.bottom, scrollerRect.height, top), tracking);
     };
@@ -485,7 +481,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     // Only a user expansion beside the pill needs to lift before growing. Keep route arrivals
     // on the page clock, and read the cached geometry rather than laying out on the click.
     const lift = liftNode.current;
-    if (lift?.style.getPropertyValue('--mascot-tab-offset')) lift.setAttribute('data-expanding', '');
+    if (lift?.hasAttribute('data-tabs-fit')) lift.setAttribute('data-expanding', '');
     setCollapsed(false);
     lastTip.current = { at: Date.now(), text: '' };
     // Wait for the actual transform. The watchdog also covers motion off (no transition event).

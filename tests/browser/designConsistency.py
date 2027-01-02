@@ -913,9 +913,10 @@ def verify_mascot_dock(browser, base, upstream):
         page.set_default_timeout(10000)
         mascot = dict(id=1, name="fixture", image_url="/api/v1/mascots/images/test.png", tips="")
         page.route("**/api/v1/mascots", lambda route: route.fulfill(json=dict(enabled=True, mascots=[mascot])))
-        page.goto(base, wait_until="networkidle")
+        page.goto(base + "/search?q=pony", wait_until="networkidle")
         peek = page.get_by_role("button", name="展开吉祥物")
         tabs = page.get_by_role("tablist", name="首页分区")
+        expect(tabs).to_have_count(0)
         expect(peek).to_be_visible()
         assert peek.evaluate("""el => {
             const box = el.getBoundingClientRect();
@@ -925,14 +926,23 @@ def verify_mascot_dock(browser, base, upstream):
             });
         }""")
 
+        # Both routes have long grids: no visible footer should affect the dock.
+        rest = peek.bounding_box()["y"]
+        page.get_by_role("link", name="PicPony 首页", exact=True).tap()
+        expect(tabs).to_be_visible()
+        page.wait_for_function("""() => !document.querySelector('[data-route-transit]') &&
+            document.querySelector('main [data-tab-pane=gallery] [data-masonry-id]')""")
+        assert abs(peek.bounding_box()["y"] - rest) < 1, "showing the home tabs moved the mascot"
+
         def placement(beside):
-            page.wait_for_function("""beside => {
+            page.wait_for_function("""([beside, rest]) => {
                 const tab = document.querySelector("[data-home-tabs] [role=tablist]").getBoundingClientRect();
                 const art = document.querySelector("[data-mascot] img");
                 const hit = art.closest("button").getBoundingClientRect(), rect = art.getBoundingClientRect();
                 if (!beside) return hit.bottom < tab.top && rect.bottom < tab.top;
-                return hit.left >= tab.right + 4 && Math.abs(rect.y + rect.height / 2 - tab.y - tab.height / 2) < 1;
-            }""", arg=beside)
+                return hit.left >= tab.right + 4 && Math.abs(hit.y - rest) < 1 &&
+                    Math.abs(rect.y + rect.height / 2 - hit.y - hit.height / 2) < 1;
+            }""", arg=[beside, rest])
 
         placement(True)
         # Simulate a wider unread badge without changing the screen width.
@@ -958,9 +968,16 @@ def verify_mascot_dock(browser, base, upstream):
         collapse.press("Enter")
         expect(peek).to_be_focused()
         placement(True)
+        page.go_back(wait_until="commit")
+        expect(tabs).to_have_count(0)
+        page.wait_for_function("""() => !document.querySelector('[data-route-transit]') &&
+            document.querySelector('main [data-search-field]')""")
+        assert abs(peek.bounding_box()["y"] - rest) < 1, "hiding the home tabs moved the mascot"
         page.set_viewport_size({"width": 320, "height": 844})
+        page.go_forward(wait_until="commit")
+        expect(tabs).to_be_visible()
         placement(False)
-        print("PASS: collapsed mascot, live home tab clearance and focus restoration", flush=True)
+        print("PASS: stable mascot across routes, live home tab clearance and focus restoration", flush=True)
     finally:
         context.close()
 

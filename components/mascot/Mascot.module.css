@@ -32,24 +32,15 @@
   right: max(16px, env(safe-area-inset-right));
   bottom: 0;
   transform: translateY(
-    calc(
-      var(--mascot-bottom-inset) -
-        max(var(--mascot-tab-floor, var(--mascot-clearance)), var(--mascot-footer-floor, 0px))
-    )
+    calc(var(--mascot-bottom-inset) - max(var(--mascot-clearance), var(--mascot-footer-floor, 0px)))
   );
   transition: transform calc(var(--motion-base-spring-fast-effects) * var(--motion-pill-scale))
     var(--ease-spring-effects);
 }
 
-/* The band height is absent without the home pill, the offset absent without room. In either
-   case the lift falls back to ordinary clearance. Other bars always reserve their full height. */
-:global([data-home-bar]) .collapsed {
-  --mascot-tab-floor: max(var(--mascot-tab-min, 0px), var(--app-bottom-chrome) - var(--mascot-tab-offset));
-
-  /* Hiding the docked sidebar reveals the pill, but must not lower the mascot. */
-  @media (width >= 48rem) {
-    --mascot-tab-min: var(--mascot-bottom-inset);
-  }
+/* Beside the home tabs, use the same safe inset as on routes without a bottom bar. */
+:global([data-home-bar]) .collapsed[data-tabs-fit] {
+  --mascot-clearance: var(--mascot-bottom-inset);
 }
 
 :global(html[data-bottom-chrome]) .lift {
