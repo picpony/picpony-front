@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import LoadingIndicator from '@/components/LoadingIndicator';
 import type { ParallelOriginal } from '@/lib/download';
-import { originalImageType } from '@/lib/mediaParts';
+import { originalMediaType } from '@/lib/mediaParts';
 
 // Coalesce incoming bytes. Repeatedly decoding the same prefix can stall a partial frame.
 const SCAN_INTERVAL_MS = 80;
@@ -51,7 +51,7 @@ function drawScan(canvas: HTMLCanvasElement, image: VideoFrame) {
 
 /** Recover a stalled decoder in memory. Only a new assembly clears the canvas. */
 function watchScans(transfer: ParallelOriginal, canvas: HTMLCanvasElement) {
-  const type = originalImageType(transfer.raw);
+  const type = originalMediaType(transfer.raw);
   let latest: Uint8Array | undefined;
   let decoder: ReturnType<typeof openDecoder> | undefined;
   let scanTimer: number | undefined;
@@ -127,21 +127,23 @@ function watchScans(transfer: ParallelOriginal, canvas: HTMLCanvasElement) {
   };
 }
 
-export default function OriginalPreview({ transfer }: { transfer: ParallelOriginal }) {
+export default function OriginalPreview({ transfer }: { transfer: ParallelOriginal | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
-    if (canvas && typeof ImageDecoder !== 'undefined') return watchScans(transfer, canvas);
+    if (transfer && canvas && typeof ImageDecoder === 'function') return watchScans(transfer, canvas);
   }, [transfer]);
   return (
     <>
       <LoadingIndicator variant="contained" size="md" tone="on-media" label="正在加载原图" />
-      <canvas
-        ref={ref}
-        aria-hidden="true"
-        width={0}
-        className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain"
-      />
+      {transfer && (
+        <canvas
+          ref={ref}
+          aria-hidden="true"
+          width={0}
+          className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain"
+        />
+      )}
     </>
   );
 }

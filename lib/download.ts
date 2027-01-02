@@ -20,7 +20,7 @@ import {
   hasOriginalProof,
   matchesOriginal,
   MEDIA_STALL_MS,
-  originalImageType,
+  originalMediaType,
   readImageParts,
   type OriginalProof,
 } from '@/lib/mediaParts';
@@ -32,8 +32,6 @@ export interface DownloadSource extends OriginalProof {
   id: number;
   /** The original's URL — the record's `full` or `view_url`. */
   url: string;
-  /** The record's `format`; otherwise read from the URL. */
-  format?: string | null;
 }
 
 const KNOWN_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'avif', 'webm', 'mp4', 'apng']);
@@ -103,10 +101,39 @@ export function fileBytes({ chunks, length }: Awaited<ReturnType<typeof readMedi
   return bytes;
 }
 
-async function readSelected(raw: string, proof?: OriginalProof, signal?: AbortSignal, onBytes?: Progress) {
+/** Freeze the route before the optional cache read. A verified hit is useful even
+ * when the current device would no longer start a parallel transfer. */
+function originalPlan(raw: string, proof?: OriginalProof, signal?: AbortSignal, allowSplit = true) {
   const url = currentMediaUrl(raw);
-  if (readParallelMedia() && canSplitOriginal(url, proof)) return readImageParts(url, proof, signal, onBytes);
-  return readSingle(url, signal, onBytes);
+  const parallel = allowSplit && readParallelMedia() && canSplitOriginal(raw, proof);
+  if (!parallel && !hasOriginalProof(raw, proof)) return { url };
+  const cache = originalCache(raw, proof);
+  const lookup = cache.read(
+    signal,
+    (bytes, type) => type === originalMediaType(raw) && matchesOriginal(bytes, proof, type),
+  );
+  return { url, lookup, split: parallel ? { proof, cache } : undefined };
+}
+
+async function readSelected(raw: string, proof?: OriginalProof, signal?: AbortSignal, onBytes?: Progress) {
+  const { url, lookup, split } = originalPlan(raw, proof, signal);
+  if (lookup) {
+    const cached = await lookup;
+    signal?.throwIfAborted();
+    if (cached) {
+      // The browser can revoke the backing store even for an in-memory Blob.
+      const bytes =
+        cached.bytes ??
+        (await cached.blob.arrayBuffer().then(
+          (buffer) => new Uint8Array(buffer),
+          () => undefined,
+        ));
+      signal?.throwIfAborted();
+      if (bytes) return { chunks: [bytes], length: bytes.length, type: cached.blob.type };
+    }
+  }
+  // Feed the ZIP writer directly. Do not create a second file-sized Blob for every entry.
+  return split ? readImageParts(url, split.proof, signal, onBytes) : readSingle(url, signal, onBytes);
 }
 
 /** A resolved native image keeps its original route and browser cache eligibility. */
@@ -160,26 +187,19 @@ function resolveOriginal(
   allowSplit: boolean,
   onPrefix?: (bytes: Uint8Array<ArrayBuffer>, total: number) => void,
 ) {
-  if (!hasOriginalProof(raw, proof)) return null;
-  const url = currentMediaUrl(raw);
-  const parallel = allowSplit && readParallelMedia() && canSplitOriginal(raw, proof);
-  const cache = originalCache(raw, proof);
-  const lookup = cache.read(
-    signal,
-    (bytes, type) => type === originalImageType(raw) && matchesOriginal(bytes, proof, type),
-  );
-  if (!parallel && !lookup) return null;
+  const { url, lookup, split } = originalPlan(raw, proof, signal, allowSplit);
+  if (!split && !lookup) return url;
 
   const load = async () => {
     if (lookup) {
       const cached = await lookup;
       signal?.throwIfAborted();
-      if (cached) return cached;
+      if (cached) return cached.blob;
     }
-    if (!parallel) return url;
-    const file = await readImageParts(url, proof, signal, undefined, onPrefix, cache.observe);
+    if (!split) return url;
+    const file = await readImageParts(url, split.proof, signal, undefined, onPrefix, split.cache.observe);
     const blob = new Blob(file.chunks, { type: file.type });
-    if (!signal?.aborted) cache.write(blob);
+    if (!signal?.aborted) split.cache.write(blob);
     return blob;
   };
   return load();
@@ -194,7 +214,7 @@ export function startParallelOriginal(raw: string, proof: OriginalProof, allowSp
     prefix = bytes.length < total ? bytes : undefined;
     if (prefix) preview?.(prefix);
   });
-  if (!pending) return null;
+  if (typeof pending === 'string') return null;
   const result = pending
     .catch(() => null)
     .finally(() => {
@@ -255,21 +275,17 @@ export async function downloadOriginal(
   signal?.throwIfAborted();
   try {
     const request = viewer?.raw === source.url ? viewer : null;
-    let result: Blob | string | null;
-    if (request && 'forSave' in request) {
-      result = await request.forSave();
-      if (!result) throw new ApiError('invalid');
-    } else {
-      result = request?.nativeUrl ?? (await resolveOriginal(source.url, source, signal, true));
-    }
+    let result =
+      request && 'forSave' in request
+        ? await request.forSave()
+        : (request?.nativeUrl ?? (await resolveOriginal(source.url, source, signal, true)));
     signal?.throwIfAborted();
-    if (typeof result === 'string' || !result) {
-      const file = result
-        ? await readSingle(result, signal)
-        : await readDownload(source.url, signal, undefined, source);
+    if (!result) throw new ApiError('invalid');
+    if (typeof result === 'string') {
+      const file = await readSingle(result, signal);
+      signal?.throwIfAborted();
       result = new Blob(file.chunks, { type: file.type });
     }
-    signal?.throwIfAborted();
     saveBlob(result, downloadName(source));
   } catch (error) {
     throw toApiError(error);

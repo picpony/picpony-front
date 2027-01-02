@@ -39,8 +39,8 @@ def stream_image(image, *, jpeg):
 
 
 def gate_range_reads(page):
-    # Playwright fulfills a response all at once. Release both bodies in each wave
-    # together so sending a large fixture to the browser cannot stall one lane.
+    # Playwright fulfills a response all at once. Release each wave together
+    # so sending a large fixture to the browser cannot stall one lane.
     page.add_init_script("""{
         const fetch = window.fetch;
         window.rangeReads = [];
@@ -61,15 +61,16 @@ def gate_range_reads(page):
     }""")
 
 
-def check_scans(page, viewer):
-    def advance(fraction):
-        page.wait_for_function("window.rangeReads.length === 2", timeout=6000)
-        page.evaluate("""fraction => {
-            const reads = window.rangeReads;
-            if (fraction === 1) window.rangeReads = [];
-            reads.forEach(push => push(fraction));
-        }""", fraction)
+def advance_ranges(page, fraction, count=2):
+    page.wait_for_function("n => window.rangeReads.length === n", arg=count, timeout=6000)
+    page.evaluate("""fraction => {
+        const reads = window.rangeReads;
+        if (fraction === 1) window.rangeReads = [];
+        reads.forEach(push => push(fraction));
+    }""", fraction)
 
+
+def check_scans(page, viewer):
     painted = """row => {
         const canvas = document.querySelector(".yarl__slide_current canvas");
         if (!canvas?.width || !canvas.height) return false;
@@ -80,11 +81,11 @@ def check_scans(page, viewer):
     # Two partial openings, the joined prefix, then halfway through both tails.
     for fraction, row in [(0.25, 1 / 80), (0.75, 1 / 16), (1, 1 / 8), (0.5, 1 / 3)]:
         assert not page.evaluate(painted, row), f"row {row} painted across a gap"
-        advance(fraction)
+        advance_ranges(page, fraction)
         page.wait_for_function(painted, arg=row, polling="raf", timeout=4000)
         assert not viewer.count(), "the verified image must not replace a partial scan"
     expect(page.locator(".yarl__slide_current canvas")).to_be_visible()
-    advance(1)
+    advance_ranges(page, 1)
 
 
 def check_cached_open(context, base, transfers, data, *, parallel, page=None):
@@ -141,12 +142,24 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
     fixtures = GalleryFixtures(base, fixtures_url)
     image = image_record(3000)
     stream = scenario in ("stream", "stream-jpeg")
-    if stream:
+    animated = scenario in ("animated", "animated-no-decoder")
+    if animated:
+        # Seeded noise keeps the animation above the three-lane threshold after compression.
+        noise = Random(42)
+        w, h = image["width"], image["height"]
+        frames = [Image.frombytes("L", (w, h), noise.randbytes(w * h)) for _ in range(4)]
+        encoded = BytesIO()
+        frames[0].save(encoded, "GIF", save_all=True, append_images=frames[1:], duration=160, loop=0)
+        data = encoded.getvalue()
+        assert len(data) >= 8 * 1024 * 1024
+        image.update(format="gif", animated=True)
+        image["representations"]["full"] = image["representations"]["full"].replace(".png", ".gif")
+    elif stream:
         data = stream_image(image, jpeg=scenario == "stream-jpeg")
     else:
         data = fixtures.png(3000).ljust(2_233_183, bytes([79]))
     full = urlsplit(image["representations"]["full"]).path
-    mime = "image/jpeg" if image["format"] == "jpg" else "image/png"
+    mime = "image/jpeg" if image["format"] == "jpg" else "image/" + image["format"]
     image.update(size=len(data), sha512_hash=sha512(data).hexdigest())
     if scenario == "short-png":
         # Like #3268565, the direct PNG has been repacked without updating the API proof.
@@ -222,15 +235,17 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
                              device_scale_factor=2 if stream else None)
     try:
         page = context.new_page()
-        if stream:
+        if stream or animated:
             gate_range_reads(page)
-        if scenario == "no-decoder":
+        if scenario in ("no-decoder", "animated-no-decoder"):
             page.add_init_script("Object.defineProperty(window, 'ImageDecoder', {value: undefined})")
+        if scenario == "animated":
+            page.add_init_script("Object.defineProperty(navigator, 'connection', {value: {effectiveType: 'slow-2g'}})")
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.goto(base + "/user/1", wait_until="networkidle")
         can_decode = page.evaluate("typeof ImageDecoder === 'function'")
-        # A Save already in flight is shared, even without streaming decode support.
-        split = parallel and scenario != 'alias' and (can_decode or scenario == 'save-first')
+        # Animated originals and a Save already in flight do not need streaming decode.
+        split = parallel and scenario != 'alias' and (can_decode or animated or scenario == 'save-first')
         page.locator('[data-tab-pane-active] a[href="/pic/3000"]').click()
         expect(page.locator("html")).to_have_attribute("data-image-hero-state", "detail-idle")
         if selected in (RELAY, REMOTE_RELAY) and scenario != "alias":
@@ -251,6 +266,11 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
             assert initial.value.path().read_bytes() == data
         else:
             zoom.click()
+        if animated:
+            expect(page.locator(".yarl__container")).to_be_visible()
+            expect(page.locator(".yarl__slide_current canvas")).to_have_count(0)
+            advance_ranges(page, 1)
+            advance_ranges(page, 1, count=3)
         if stream and split:
             check_scans(page, viewer)
         expect(viewer).to_be_visible(timeout=10000)
@@ -280,7 +300,10 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
             assert viewer.get_attribute("src").startswith("blob:"), transfers
             assert all(value and kind == "fetch" for _, value, kind in transfers), transfers
             assert set(t[0] for t in transfers) == {DIRECT, selected}, transfers
-            if stream:
+            if animated:
+                assert len(transfers) == 5, transfers
+                assert sorted(t[0] for t in transfers[2:]) == sorted([DIRECT, DIRECT, selected]), transfers
+            elif stream:
                 assert len(transfers) == 4, transfers
                 assert (DIRECT, "bytes=0-524287", "fetch") in transfers, transfers
                 assert (selected, "bytes=524288-1048575", "fetch") in transfers, transfers
@@ -348,5 +371,6 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     check(browser, base, fixtures_url, DIRECT, True, scenario="short-png")
     for line in LINES:
         check(browser, base, fixtures_url, line, True, scenario="persistent")
-    for scenario in ("stream", "stream-jpeg", "no-decoder", "quota", "ignore-range", "save-first", "alias"):
+    for scenario in ("stream", "stream-jpeg", "no-decoder", "animated", "animated-no-decoder",
+                     "quota", "ignore-range", "save-first", "alias"):
         check(browser, base, fixtures_url, RELAY, True, scenario=scenario)

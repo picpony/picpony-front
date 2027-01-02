@@ -1,17 +1,24 @@
 import { ApiError } from '@/lib/api/errors';
 import { saveDataRequested } from '@/lib/imageLoader';
 import { completePng } from '@/lib/mediaPng';
-import { directMediaUrl, isPublicOriginalImage } from '@/lib/mediaRoute';
-import { speculationAllowed } from '@/lib/resource';
+import { directMediaUrl, isPublicOriginalMedia } from '@/lib/mediaRoute';
 
-/** The published size and digest describe only the full image. */
-export type SplitProof = { size: number; sha512_hash: string; width?: number; height?: number };
+/** The published size and digest describe the original file, never a codec twin. */
+export type SplitProof = {
+  size: number;
+  sha512_hash: string;
+  width?: number;
+  height?: number;
+  format?: string | null;
+  animated?: boolean;
+};
 export type OriginalProof = Partial<SplitProof>;
 
 const MiB = 1024 * 1024;
 export const MEDIA_STALL_MS = 20_000;
 const FIRST_BLOCK = MiB / 2;
 const TWO_RANGE_LIMIT = 4 * MiB;
+const THREE_LANE_MIN = 8 * MiB;
 const MIN_PEER_PROGRESS = FIRST_BLOCK / 4;
 const MIN_FINISH_MS = 100;
 const MAX_IDLE_TAIL_MS = 1000;
@@ -22,12 +29,15 @@ type ReadResult = 'complete' | 'unsupported' | 'failed';
 type SpanResult = ReadResult | FileLength; // A length alone requires a clean read.
 type ReadMode =
   { acceptWhole: (length: FileLength) => boolean; acceptEnd: (end: FileLength) => boolean } | { retry: FileLength };
-type Lane = { url: string; retired: boolean; firstByte?: number };
+type Lane = { url: string; retired: boolean; last?: Active };
 type Active = {
   lane: Lane;
   span: Span;
   from: number;
   started: number;
+  firstByte?: number;
+  finished: number;
+  timer?: ReturnType<typeof setTimeout>;
   request: AbortController;
   done: Promise<SpanResult>;
 };
@@ -38,17 +48,33 @@ export function hasOriginalProof(src: string, proof?: OriginalProof): proof is S
   if (!proof || !Number.isSafeInteger(proof.size) || !proof.size || proof.size < MiB || proof.size > 64 * MiB)
     return false;
   if (typeof proof.sha512_hash !== 'string' || !/^[a-f0-9]{128}$/i.test(proof.sha512_hash)) return false;
-  return !!globalThis.crypto?.subtle && isPublicOriginalImage(src);
+  if (!globalThis.crypto?.subtle || !isPublicOriginalMedia(src)) return false;
+  return (
+    !proof.format || (typeof proof.format === 'string' && matchingType(src, mediaType(proof.format.toLowerCase())))
+  );
 }
 
 export function canSplitOriginal(src: string, proof?: OriginalProof): proof is SplitProof {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
-  return hasOriginalProof(src, proof) && speculationAllowed() && !saveDataRequested();
+  if (typeof navigator === 'undefined' || navigator.onLine === false || saveDataRequested()) return false;
+  return hasOriginalProof(src, proof);
 }
 
-export function originalImageType(src: string) {
-  const ext = src.slice(src.lastIndexOf('.') + 1);
+function mediaType(ext: string) {
+  if (ext === 'webm' || ext === 'mp4') return 'video/' + ext;
   return 'image/' + (ext === 'jpg' ? 'jpeg' : ext);
+}
+
+export function originalMediaType(src: string) {
+  return mediaType(src.slice(src.lastIndexOf('.') + 1));
+}
+
+function matchingType(url: string, type?: string) {
+  const expected = originalMediaType(url);
+  return (
+    type === expected ||
+    (type === 'image/apng' && expected === 'image/png') ||
+    (type === 'image/png' && expected === 'image/apng')
+  );
 }
 
 export async function matchesOriginal(bytes: Uint8Array<ArrayBuffer>, proof: SplitProof, type: string) {
@@ -57,6 +83,7 @@ export async function matchesOriginal(bytes: Uint8Array<ArrayBuffer>, proof: Spl
     return true;
   // Only direct responses can shorten the file. A repacked PNG can have a stale digest too.
   if (bytes.length >= proof.size || type !== 'image/png' || !proof.width || !proof.height) return false;
+  if (proof.animated || proof.format?.toLowerCase() === 'apng') return false;
   return completePng(bytes, proof.width, proof.height);
 }
 
@@ -78,7 +105,7 @@ function responseLength(
   }
   if (status !== 200 && status !== 206) return;
   const type = headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-  if (!type || !/^image[/](?:png|jpeg|gif|webp|avif|apng)$/.test(type)) return;
+  if (!matchingType(url, type)) return;
   if ((headers.get('content-encoding') ?? 'identity').toLowerCase() !== 'identity') return;
   const raw = headers.get('content-length');
   if (raw !== null && !/^\d+$/.test(raw)) return;
@@ -86,7 +113,7 @@ function responseLength(
   if (status === 200) {
     if (range !== null) return;
     if (length === null || length === size) return { size, exact: true };
-    if (length <= 0 || length > size || type !== originalImageType(url)) return;
+    if (length <= 0 || length > size || type !== originalMediaType(url)) return;
     if ('retry' in mode) {
       const expected = mode.retry;
       if (expected.exact ? length !== expected.size : length > expected.size) return;
@@ -104,6 +131,15 @@ function responseLength(
   return { size: total, exact: true };
 }
 
+// A late fetch cannot keep a revoked range or a cancelled recovery alive.
+function waitForRead(request: AbortController, read: Promise<SpanResult>) {
+  return new Promise<SpanResult>((resolve) => {
+    if (request.signal.aborted) return resolve('failed');
+    request.signal.addEventListener('abort', () => resolve('failed'), { once: true });
+    void read.then(resolve);
+  });
+}
+
 /** Only write validated, in-bounds bytes. A failed read leaves start at the first missing byte.
  * A range request may adopt an ignored Range on its first byte. A clean retry only accepts a 200. */
 async function readSpan(
@@ -117,7 +153,7 @@ async function readSpan(
 ): Promise<SpanResult> {
   const range = 'acceptWhole' in mode;
   const { signal } = request;
-  const stalled = () => request.abort(new DOMException('No image bytes', 'TimeoutError'));
+  const stalled = () => request.abort(new DOMException('No media bytes', 'TimeoutError'));
   let timer = setTimeout(stalled, MEDIA_STALL_MS);
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
   try {
@@ -125,7 +161,7 @@ async function readSpan(
       credentials: 'omit',
       redirect: 'error',
       // A native <img> may already have the whole file. A clean retry must bypass it.
-      cache: range && observe ? 'default' : 'no-store',
+      cache: range ? 'default' : 'no-store',
       signal,
       headers: range ? { Range: `bytes=${span.start}-${span.end - 1}` } : undefined,
     });
@@ -137,7 +173,7 @@ async function readSpan(
     if (signal.aborted) return discard('failed');
     let length = responseLength(response, span, out.length, url, mode);
     if (range && length && length.size < out.length) {
-      if (url !== directMediaUrl(url) || !isPublicOriginalImage(url)) length = undefined;
+      if (url !== directMediaUrl(url) || !isPublicOriginalMedia(url)) length = undefined;
       else if (response.status !== 200 && !mode.acceptEnd(length)) return discard(length);
     }
     if (response.status === 416) return discard('unsupported');
@@ -184,50 +220,71 @@ async function readSpan(
   }
 }
 
-// A shared connection can overlap the next request’s setup with the longer second
-// read. At equal rates the four spans are 1:2:2:1, so only a sixth waits at EOF.
-function openingRanges(size: number, stagger: boolean) {
-  if (size <= TWO_RANGE_LIMIT) return { first: Math.ceil(size / 2), end: size };
-  if (stagger && size >= 8 * MiB) return { first: Math.ceil(size / 6), end: Math.ceil(size / 2) };
-  return { first: FIRST_BLOCK, end: 2 * FIRST_BLOCK };
+// Keep two adjacent openings on the critical path. The third direct slot only
+// joins after a useful sample; starting it earlier competes with the prefix.
+function openingRanges(size: number, shared: boolean) {
+  if (size <= TWO_RANGE_LIMIT) return [Math.ceil(size / 2), size];
+  if (shared) return [Math.ceil(size / 6), Math.ceil(size / 2)];
+  return [FIRST_BLOCK, 2 * FIRST_BLOCK];
 }
 
-function nextBoundary(cursor: number, size: number, opening: ReturnType<typeof openingRanges>, peer?: Active) {
-  if (!cursor) return opening.first;
-  if (cursor === opening.first) return Math.min(opening.end, size);
-  if (cursor !== opening.end || !peer) return size;
-
-  // Split by bytes delivered over the same interval, excluding both opening ranges.
-  const peerSize = peer.span.end - peer.from;
-  const finished = opening.end - peerSize;
-  const received = peer.span.start - peer.from;
-  const share = Math.ceil((size * finished) / (finished + received));
-  const end = peerSize + share;
-  return size - end < FIRST_BLOCK ? size : end;
+// Deduct both opening ranges from the shares measured over the same interval.
+// An extra reader draws from the direct budget, not a second vote for that route.
+function divideTail(tail: Span, fast: Active, peer: Active, direct: string) {
+  const done = fast.span.end - fast.from;
+  const other = peer.span.start - peer.from;
+  // A cold connection has no throughput sample yet. Leave work it can claim
+  // after startup without stopping the reader that is already delivering data.
+  const split =
+    !other && tail.end >= 16 * MiB
+      ? tail.start + Math.ceil(((tail.end - tail.start) * 2) / 3)
+      : tail.start + Math.ceil((tail.end * done) / (done + other)) - done;
+  if (Math.min(split - tail.start, tail.end - split) < FIRST_BLOCK) return { spans: [tail] };
+  const first = { start: tail.start, end: split };
+  const last = { start: split, end: tail.end };
+  const spans = [first, last];
+  // Avoid competing with a fast prefix or spinning up another slow direct read.
+  if (tail.end < THREE_LANE_MIN || other < done * 0.8) return { spans };
+  if (fast.lane.url === peer.lane.url) {
+    // Stagger both tail setups under the longer opening without an extra GET.
+    const mid = first.start + Math.ceil((tail.end - tail.start) * 0.4);
+    return { spans: [{ start: tail.start, end: mid }], extra: { start: mid, end: tail.end } };
+  }
+  const lead = fast.lane.url === direct;
+  const part = lead ? first : last;
+  const directBytes = part.end - part.start;
+  const front = Math.ceil(directBytes / 4);
+  if (front < FIRST_BLOCK) return { spans };
+  // Keep the leading range short so the relay can contribute to a contiguous preview.
+  const extra = { start: tail.end - directBytes + front, end: tail.end };
+  const head = { start: part.start, end: part.start + front };
+  return { spans: lead ? [head, { start: head.end, end: extra.start }] : [first, head], extra };
 }
 
-/** Include a setup allowance, not the full time to transfer the previous block. */
-function handoffDelay(finished: Active, other: Active, last: boolean) {
-  const now = Date.now();
-  const duration = Math.max(1, now - finished.started);
-  const age = Math.max(1, now - other.started);
-  const rate = (finished.span.end - finished.from) / duration;
-  const remaining = other.span.end - other.span.start;
-  const received = other.span.start - other.from;
-  // The winner may have been buffered and arrived only a task ahead of its peer.
-  // Allow a short grace period only when setup dominated the entire final read.
-  const streaming = now - (finished.lane.firstByte ?? now);
-  if (last && !received && age < MAX_IDLE_TAIL_MS && streaming < duration / 4) return MIN_FINISH_MS;
-  const cost = Math.max(MIN_FINISH_MS, duration / 4 + remaining / rate);
-  const eta = received ? (remaining * age) / received : Infinity;
-  // An earlier interval has been overtaken. A later one may have started in this same turn.
-  const behind = other.from < finished.from || age >= Math.max(MIN_FINISH_MS, duration / 2);
-  if (behind && eta > 1.5 * cost) return 0;
-  return Math.min(MEDIA_STALL_MS, cost);
+// Give a buffered peer one turn to start. A productive transfer keeps its bytes
+// until the free reader can beat its estimated finish including request setup.
+function handoffDelay(fast: Active, peer: Active, received: number, elapsed: number) {
+  const duration = Math.max(1, fast.finished - fast.started);
+  const setup = (fast.firstByte ?? fast.finished) - fast.started;
+  const left = peer.span.end - peer.span.start;
+  const rate = (fast.span.end - fast.from) / duration;
+  const cost = Math.max(MIN_FINISH_MS, Math.min(setup, duration / 4) + left / rate);
+  const buffered = setup >= duration * 0.75 || duration < 25;
+  if (!received && elapsed < MAX_IDLE_TAIL_MS && buffered) {
+    return Math.min(MAX_IDLE_TAIL_MS, Math.max(MIN_FINISH_MS, setup));
+  }
+  const eta = received ? (left * Math.max(1, elapsed)) / received : Infinity;
+  const behind = peer.from < fast.from || Date.now() - peer.started >= Math.max(MIN_FINISH_MS, duration / 2);
+  return behind && eta > 1.5 * cost ? 0 : Math.min(MAX_IDLE_TAIL_MS, cost);
 }
 
-/** Monotonic allocation: at most two owners and one hole left by a retired lane.
- * The surviving lane fills that hole, then takes the rest in one request. */
+function ensureOnline(signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('network');
+}
+
+/** Every missing byte is either in the ordered queue or owned by exactly one request.
+ * Revoking a request puts only its unread suffix back, even with multiple holes. */
 async function assemble(
   selected: string,
   out: Uint8Array<ArrayBuffer>,
@@ -237,36 +294,27 @@ async function assemble(
   observe?: ObserveResponse,
 ): Promise<{ status: ReadResult; limit: FileLength }> {
   const direct = directMediaUrl(selected);
-  const lanes = [direct, selected].map((url) => ({ url, retired: false }));
-  const opening = openingRanges(out.length, selected === direct && !!onPrefix);
-  let limit = { size: out.length, exact: true };
+  const lanes: Lane[] = [direct, selected].map((url) => ({ url, retired: false }));
   const active = new Map<Lane, Active>();
-  let cursor = 0;
-  let gap: Span | undefined;
+  const [first, openingEnd] = openingRanges(out.length, selected === direct);
+  const pending: Span[] = [
+    { start: 0, end: first },
+    { start: first, end: openingEnd },
+  ];
+  if (openingEnd < out.length) pending.push({ start: openingEnd, end: out.length });
+  let limit = { size: out.length, exact: true };
   let unsupported = 0;
   let received = 0;
   let prefix = 0;
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  const stop = () => {
-    for (const job of active.values()) job.request.abort();
-  };
-  // Only a measured handoff has a finish budget. A grace period waits for the
-  // first byte, not the entire file; ordinary progress renews the idle check.
-  const guardTail = (job: Active, budget = Infinity) => {
-    const { start } = job.span;
-    const wait = Math.min(MAX_IDLE_TAIL_MS, budget);
-    deadline = setTimeout(() => {
-      if (job.span.start === start) job.request.abort();
-      else if (start === job.from) guardTail(job);
-      else if (wait === budget) job.request.abort();
-      else guardTail(job, budget - wait);
-    }, wait);
-  };
-  const progress = (n: number) => {
+  let highWater = 0;
+
+  function progress(job: Active, n: number) {
+    job.firstByte ??= Date.now();
+    highWater = Math.max(highWater, job.span.start);
     received += n;
     onBytes?.(received);
     if (!onPrefix) return;
-    let ready = gap?.start ?? cursor;
+    let ready = pending[0]?.start ?? limit.size;
     for (const { span } of active.values()) {
       if (span.start < span.end) ready = Math.min(ready, span.start);
     }
@@ -274,81 +322,120 @@ async function assemble(
       prefix = ready;
       onPrefix(out.subarray(0, ready), limit.size);
     }
-  };
-  const release = (job: Active) => {
-    active.delete(job.lane);
-    job.request.abort();
-    // A hole contiguous with unassigned bytes can be filled by the same request.
-    if (job.span.end === cursor) cursor = job.span.start;
-    else gap = job.span;
-  };
-  const retire = (job: Active) => {
-    job.lane.retired = true;
-    release(job);
-  };
-  const claim = (lane: Lane) => {
-    if (lane.retired || active.has(lane)) return;
-    let span = gap;
-    gap = undefined;
-    if (!span) {
-      const { size } = limit;
-      if (cursor === size) return;
-      const [peer] = active.values();
-      const end = lanes.some((l) => l.retired) ? size : nextBoundary(cursor, size, opening, peer);
-      span = { start: cursor, end };
-      cursor = end;
+  }
+
+  function release(job: Active, retire = true) {
+    const { lane, request, span } = job;
+    active.delete(lane);
+    clearTimeout(job.timer);
+    lane.retired = retire;
+    request.abort();
+    if (span.start >= span.end) return;
+    pending.push(span);
+    pending.sort((a, b) => a.start - b.start);
+    for (let i = pending.length - 1; i > 0; i--) {
+      if (pending[i - 1].end !== pending[i].start) continue;
+      pending[i - 1].end = pending[i].end;
+      pending.splice(i, 1);
     }
-    const request = new AbortController();
-    const acceptEnd = (next: FileLength) => {
-      // Never mix two origins under a changed length or discard already accepted bytes.
-      const end = next.size;
-      if (selected !== direct || end > limit.size || received > end) return false;
-      if (end < cursor) {
-        const peer = [...active.values()].find((job) => job.lane !== lane);
-        if (span.end !== cursor && (peer?.from !== span.end || peer.span.end !== cursor)) return false;
-        if (peer && peer.span.end > end) {
-          if (peer.span.start !== peer.from) return false;
-          if (peer.from >= end) retire(peer);
-          else peer.span.end = end;
-        }
-        // A 416 can arrive before the earlier range that contains EOF. Its own
-        // interval is empty; retiring it must not move the cursor past EOF.
-        span.start = Math.min(span.start, end);
-        span.end = Math.min(span.end, end);
-        cursor = end;
-      }
-      limit = next;
-      return true;
-    };
-    // If Range is ignored, only the selected line may become a whole-file read,
-    // and only before any other bytes arrived. Don't issue another identical GET.
+  }
+
+  function acceptEnd(next: FileLength) {
+    // A direct-only length correction must not invalidate a single accepted byte.
+    const end = next.size;
+    if (selected !== direct || end > limit.size || end < highWater) return false;
+    limit = next;
+    for (const span of pending) span.end = Math.min(span.end, end);
+    while (pending.length && pending[pending.length - 1].start >= end) pending.pop();
+    for (const job of active.values()) {
+      job.span.end = Math.min(job.span.end, end);
+      if (job.span.start >= end) release(job);
+    }
+    return true;
+  }
+
+  function claim(lane: Lane, extra?: Span) {
+    if (lane.retired || active.has(lane)) return;
+    const span = extra ?? pending.shift();
+    if (!span) return;
+    ensureOnline(signal);
     const acceptWhole = (length: FileLength) => {
       if (lane.url !== selected || received) return false;
-      for (const peer of active.values()) if (peer.lane !== lane) retire(peer);
+      for (const peer of active.values()) if (peer.lane !== lane) release(peer);
       limit = length;
       span.start = 0;
-      span.end = cursor = length.size;
-      gap = undefined;
+      span.end = length.size;
+      pending.length = 0;
       return true;
     };
+    const request = new AbortController();
     const started = Date.now();
-    lane.firstByte = undefined;
-    const report = (n: number) => {
-      lane.firstByte ??= Date.now();
-      progress(n);
+    const job: Active = {
+      lane,
+      span,
+      from: span.start,
+      started,
+      finished: 0,
+      request,
+      done: waitForRead(
+        request,
+        readSpan(lane.url, span, out, request, (n) => progress(job, n), { acceptWhole, acceptEnd }, observe),
+      ),
     };
-    const done = new Promise<SpanResult>((resolve) => {
-      // Even a fetch which settles late after abort cannot keep the lane occupied.
-      request.signal.addEventListener('abort', () => resolve('failed'), { once: true });
-      void readSpan(lane.url, span, out, request, report, { acceptWhole, acceptEnd }, observe).then(resolve);
-    });
-    active.set(lane, { lane, span, from: span.start, started, request, done });
+    active.set(lane, job);
+    // A repair can itself stall while another successful reader is already idle.
+    if (!pending.length) {
+      const idle = lanes.find((slot) => !slot.retired && !active.has(slot))?.last;
+      if (idle) guard(idle, job);
+    }
+  }
+
+  // Only a peer that has finished useful work can force a handoff. Look at
+  // recent progress too, so a fast opening cannot mask a trickling tail.
+  function guard(fast: Active, peer: Active, from = peer.from, since = peer.started) {
+    clearTimeout(peer.timer);
+    const { start, end } = peer.span;
+    if (start >= end || fast.lane.retired) return;
+    const now = Date.now();
+    const busy = pending.length > 0 || active.has(fast.lane);
+    // Opening samples cannot set a start deadline for the next wave when no reader is free.
+    const newTail = fast.from < openingEnd && peer.from >= openingEnd;
+    if (newTail && busy) return;
+    const fresh = start === peer.from && (newTail || peer.started >= fast.finished);
+    const blocked = start === 0 && busy && fast.from > 0;
+    const opening = busy && start - from >= MIN_PEER_PROGRESS;
+    const delay = fresh || opening ? MAX_IDLE_TAIL_MS : handoffDelay(fast, peer, start - from, now - since);
+    if (!delay || blocked) {
+      release(peer);
+      return;
+    }
+    peer.timer = setTimeout(
+      () => {
+        if (fast.lane.retired) return;
+        if (peer.span.start === start) peer.request.abort();
+        else guard(fast, peer, start, now);
+      },
+      busy ? MAX_IDLE_TAIL_MS : delay,
+    );
+  }
+
+  const stop = () => {
+    for (const job of active.values()) {
+      clearTimeout(job.timer);
+      job.request.abort();
+    }
   };
   signal?.addEventListener('abort', stop, { once: true });
   try {
     for (;;) {
-      signal?.throwIfAborted();
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('network');
+      ensureOnline(signal);
+      // Repair the prefix first, whether a read broke, went silent or kept trickling.
+      if (received && pending.length && lanes.every((lane) => lane.retired || active.has(lane))) {
+        const tail = [...active.values()].find(
+          ({ from, span }) => from > pending[0].start && span.end - span.start > FIRST_BLOCK,
+        );
+        if (tail) release(tail, false);
+      }
       for (const lane of lanes) claim(lane);
       if (!active.size) {
         if (!received && unsupported === lanes.length) return { status: 'unsupported', limit };
@@ -357,41 +444,31 @@ async function assemble(
       const { job, result } = await Promise.race(
         [...active.values()].map((job) => job.done.then((result) => ({ job, result }))),
       );
-      clearTimeout(deadline);
-      if (job.lane.retired) continue;
+      if (active.get(job.lane) !== job) continue;
+      clearTimeout(job.timer);
       if (typeof result === 'object') return { status: 'failed', limit: result };
       if (result !== 'complete') {
-        // A whole response can fail at EOF after filling its span. There is no suffix to repair.
         if (result === 'failed' && job.span.start === job.span.end) return { status: 'failed', limit };
         if (result === 'unsupported') unsupported++;
-        retire(job);
-        // Repair a broken prefix before waiting on a potentially file-sized tail.
-        // Before the first byte the selected request can still adopt a whole 200.
-        const [tail] = active.values();
-        if (gap && received && tail && tail.span.end === cursor && tail.span.end - tail.span.start > FIRST_BLOCK) {
-          release(tail);
-        }
+        release(job);
         continue;
       }
       active.delete(job.lane);
+      job.finished = Date.now();
+      job.lane.last = job;
       const [other] = active.values();
-      if (!other || other.span.start === other.span.end) continue;
-      const last = cursor === limit.size;
-      // Give a productive opening lane its weighted share. Compare finish times
-      // only within a wave, never against a fresh tail or the same final URL.
-      const newTail = job.from < opening.end && other.from >= opening.end;
-      if (newTail && !last) continue;
-      const productive = !last && other.span.start - other.from >= MIN_PEER_PROGRESS;
-      if (productive || newTail || (last && selected === direct)) {
-        guardTail(other);
-        continue;
+      if (other && lanes.length === 2 && pending[0]?.start === openingEnd && job.from < openingEnd) {
+        const { spans, extra } = divideTail(pending[0], job, other, direct);
+        pending.splice(0, 1, ...spans);
+        if (extra) {
+          const spare = { url: direct, retired: false };
+          lanes.push(spare);
+          claim(spare, extra);
+        }
       }
-      const delay = handoffDelay(job, other, last);
-      if (!delay) retire(other);
-      else guardTail(other, last ? delay : undefined);
+      for (const peer of active.values()) guard(job, peer);
     }
   } finally {
-    clearTimeout(deadline);
     stop();
     signal?.removeEventListener('abort', stop);
   }
@@ -409,13 +486,12 @@ export async function readImageParts(
 ) {
   signal?.throwIfAborted();
   const out = new Uint8Array(proof.size);
-  const type = originalImageType(selected);
+  const type = originalMediaType(selected);
   const { status, limit } = await assemble(selected, out, signal, onBytes, onPrefix, observe);
   signal?.throwIfAborted();
   let file = out.subarray(0, limit.size);
   if (status !== 'complete' || !(await matchesOriginal(file, proof, type))) {
-    signal?.throwIfAborted();
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('network');
+    ensureOnline(signal);
     const request = new AbortController();
     const stop = () => request.abort();
     const span = { start: 0, end: out.length };
@@ -428,7 +504,8 @@ export async function readImageParts(
       onPrefix?.(out.subarray(0, 0), out.length);
       // Explicit lack of Range support is not a failure of the selected line.
       const url = status === 'unsupported' ? selected : directMediaUrl(selected);
-      const retry = await readSpan(url, span, out, request, progress, { retry: limit }, observe);
+      ensureOnline(signal);
+      const retry = await waitForRead(request, readSpan(url, span, out, request, progress, { retry: limit }, observe));
       signal?.throwIfAborted();
       if (retry !== 'complete') throw new ApiError('invalid');
       file = out.subarray(0, span.end);

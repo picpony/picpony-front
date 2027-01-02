@@ -16,6 +16,7 @@ const { mediaUrlFor } = await import('@/lib/mediaRoute');
 const direct = 'https://derpicdn.net/img/view/2024/1/1/3000.png';
 const MiB = 1024 ** 2;
 const holdout = args.includes('--holdout');
+const independent = args.includes('--per-request');
 const packet = (holdout ? 17 : 32) * 1024;
 
 // MiB/s per route, setup ms per request. Reads on the same origin share its capacity.
@@ -30,6 +31,7 @@ const networks = args.includes('--stress')
       ['post-sample-drop', 'worker', 4, 4, 90, 70, 'after'],
       ['late-second', 'relay', 5, 6, 55, 65, 'overrun'],
       ['slow-wifi', 'direct', 1, 1, 60, 60],
+      ['slow-direct-stream', 'direct', 6, 6, 80, 80, 'sibling'],
     ]
   : [
       ['shared', 'direct', 4, 4, 65, 65],
@@ -96,12 +98,24 @@ async function replay(read, bytes, proof, [name, method, a, b, lagA, lagB, fault
       return new Response(null, { status: 416 });
     }
     peak = Math.max(peak, active.size + 1);
+    if (selected !== direct && [...active].filter((job) => job.lane === lane).length >= (lane ? 1 : 2)) {
+      invalid.push({ url, range, reason: 'route concurrency exceeded' });
+    }
     if (fault === 'quota' && lane) {
       return new Promise((resolve) => setTimeout(() => resolve(new Response(null, { status: 429 })), setup[lane]));
     }
     const stream = new ReadableStream({
       start(controller) {
-        const job = { lane, start, cursor: start, end: end + 1, at: time + setup[lane], controller, pending: 0 };
+        const job = {
+          id: requests,
+          lane,
+          start,
+          cursor: start,
+          end: end + 1,
+          at: time + setup[lane],
+          controller,
+          pending: 0,
+        };
         active.add(job);
         signal.addEventListener(
           'abort',
@@ -143,9 +157,11 @@ async function replay(read, bytes, proof, [name, method, a, b, lagA, lagB, fault
         else ready.push(job);
       }
       for (const job of ready) {
-        const peers = ready.filter((other) => job.lane === other.lane).length;
+        const peers = independent ? 1 : ready.filter((other) => job.lane === other.lane).length;
         const slow =
-          !job.lane && ((fault === 'slowdown' && job.cursor >= 384 * 1024) || (fault === 'after' && job.cursor >= MiB));
+          (fault === 'sibling' && job.id === 2 && job.cursor - job.start >= 128 * 1024) ||
+          (!job.lane &&
+            ((fault === 'slowdown' && job.cursor >= 384 * 1024) || (fault === 'after' && job.cursor >= MiB)));
         job.rate = speed[job.lane] / peers / (slow ? 12 : 1);
         job.step = Math.min(packet, job.end - job.cursor);
         next = Math.min(next, time + (job.step - job.pending) / job.rate);
@@ -177,9 +193,10 @@ async function replay(read, bytes, proof, [name, method, a, b, lagA, lagB, fault
     assert.deepEqual(invalid, []);
     assert.equal(file.length, size);
     assert.equal(prefix, size);
-    assert.ok(peak <= 2 && sent === size, JSON.stringify({ name, size, peak, sent, requests }));
+    assert.ok(peak <= 3 && sent === size, JSON.stringify({ name, size, peak, sent, requests }));
     return {
       name,
+      peak,
       size,
       first,
       block,

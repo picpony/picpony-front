@@ -88,16 +88,17 @@ export function isRelayMediaUrl(src: string) {
   );
 }
 
-/** Only the named original has a published file digest. A resized image cannot use it. */
-export function isPublicOriginalImage(src: string): boolean {
+/** Only the named original has a published file digest. Never use it for a rendition. */
+export function isPublicOriginalMedia(src: string): boolean {
   const prefix = sourcePrefix(src);
   if (!prefix) return false;
   const path = src.slice(prefix.length);
-  return (
-    mediaDelivery(path) === 'accelerated' &&
-    (path.startsWith('/img/view/') || path.includes('/full.')) &&
-    !/\.(?:webm|mp4)$/.test(path)
-  );
+  return mediaDelivery(path) === 'accelerated' && (path.startsWith('/img/view/') || path.includes('/full.'));
+}
+
+/** Native video seeks stay outside the relay’s image cache policy. */
+export function isPublicOriginalImage(src: string): boolean {
+  return isPublicOriginalMedia(src) && !/\.(?:webm|mp4)$/.test(src);
 }
 
 function routedMediaUrl(src: string, target: string): string {

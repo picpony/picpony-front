@@ -114,7 +114,7 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 
 Let the browser paint incoming image data on gallery cards, in detail and in the lightbox. Do not start a second image fetch. Keep the preview underneath the detail image after the opening handoff.
 
-For a [parallel original](request-lines.md#original-image-connection), `OriginalPreview` draws partial frames on a temporary canvas. Append only new contiguous bytes and keep at most one decode pending. If the prefix grows but the decoder stops returning frames, keep the last pixels and replay the prefix locally without another request. When the range reader resets the assembly, clear the canvas and discard the decoder. Only the verified result replaces the preview. Partial painting depends on the format, decoder and buffering along the route. A partial frame is never a decoded cache hit or a signal to advance a slideshow.
+For a [parallel still image](request-lines.md#original-image-connection), `OriginalPreview` draws partial frames on a temporary canvas. Append only new contiguous bytes and keep at most one decode pending. If the prefix grows but the decoder stops returning frames, keep the last pixels and replay the prefix locally without another request. When the range reader resets the assembly, clear the canvas and discard the decoder. Only the verified result replaces the preview. Partial painting depends on the format, decoder and buffering along the route. A partial frame is never a decoded cache hit or a signal to advance a slideshow. Animated images wait for the verified file without a canvas decode.
 
 `lib/imageLoader.ts` allows one optional optimizer or accelerator request and at most two direct CDN requests per load. A reused URL counts toward its route’s limit. `FadeInImage` checks for missed errors at hydration without reissuing the request. A failed proxy switches to the CDN immediately. A repeat of the same direct request uses `?retry=` after 500 ms (±25% jitter). Offline failures pause the current attempt. After all attempts fail, manual retry or reconnect starts a new load.
 
@@ -157,7 +157,7 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 | `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline, Save-Data, detail first frames, blocked autoplay, retry and rendition switches |
 | `node tests/browser/run.mjs --script=tests/browser/galleryThumbnails.py` | Home thumbnail request limits, 404 fallback, manual retry and reconnect |
 | `node tests/browser/run.mjs --script=tests/browser/partialImage.py` | A split JPEG visibly paints before the second half arrives, once per rendition |
-| `node tests/browser/run.mjs --script=tests/browser/mediaParts.py` | Parallel PNG and sequential JPEG previews, [verified original reuse](request-lines.md#original-reuse) across tabs and modes, and session cleanup on a cold settings page. |
+| `node tests/browser/run.mjs --script=tests/browser/mediaParts.py` | Parallel PNG and sequential JPEG previews, animated GIF without `ImageDecoder`, [verified original reuse](request-lines.md#original-reuse) across tabs and modes, and session cleanup on a cold settings page. |
 
 Measure image work at DPR 2. The sharpness probe must sample `.image-hero-flyer-image`, not the underlying detail layer.
 

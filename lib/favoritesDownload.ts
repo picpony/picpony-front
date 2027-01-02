@@ -5,7 +5,7 @@
  * so the store-only writer (`lib/zip.ts`) can archive them without JSZip.
  *
  * - Route each transfer like the viewer; keep canonical URLs for archive names.
- * - **One picture at a time**, at most two active ranges, and the caller can stop between
+ * - **One picture at a time**, at most three active ranges, and the caller can stop between
  *   any two. A transfer that stalls fails (no bytes for 20 s), and so does one that crawls: past
  *   45 s, one averaging under 128 KiB/s (review P4-F6 — a flat 45 s failed every original over
  *   ~30MB on a 5 Mbit/s line however steadily it arrived).
@@ -107,7 +107,7 @@ export const ARCHIVE_LIMIT = FAVE_PAGE_SIZE;
 export const ARCHIVE_BYTES = 300 * 1024 * 1024;
 const UNKNOWN_SIZE = 5 * 1024 * 1024;
 
-type Packable = Pick<PonyImage, 'id' | 'view_url' | 'representations'> & OriginalProof;
+type Packable = Pick<PonyImage, 'id' | 'view_url' | 'representations' | 'format'> & OriginalProof;
 
 /** `images` cut into archives: at most `ARCHIVE_LIMIT` pictures and `ARCHIVE_BYTES` each. */
 export function planArchives<T extends Packable>(images: readonly T[]): T[][] {

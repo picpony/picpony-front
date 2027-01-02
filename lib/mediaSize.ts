@@ -308,5 +308,5 @@ export function isVideoImage(image: MediaImageCandidate | null | undefined, form
  */
 export function isAnimatedImage(image: MediaImageCandidate | null | undefined, format = imageFormatOf(image)): boolean {
   if (!image || isVideoImage(image, format)) return false;
-  return image.animated === true || format === 'GIF';
+  return image.animated === true || format === 'GIF' || format === 'APNG';
 }

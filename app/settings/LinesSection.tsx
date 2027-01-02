@@ -250,7 +250,7 @@ export default function LinesSection() {
         </div>
         <SwitchRow
           label="并行加载"
-          description="分两路加载大原图，开启媒体加速后第二路使用所选线路"
+          description="查看大图、动图或下载原文件时最多用三路，开启媒体加速后其中一路使用所选线路"
           checked={parallel}
           onChange={changeParallelMedia}
         />

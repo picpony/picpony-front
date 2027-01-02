@@ -452,7 +452,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
-  const [downloads, setDownloads] = useState<{ id: number; request: OriginalRequest | null }[]>([]);
+  const [downloads, setDownloads] = useState<{ id: number; request: OriginalRequest }[]>([]);
   const downloading = downloads.find((item) => item.id === imageId);
   const [lightbox, setLightbox] = useState<'single' | 'slideshow' | OriginalRequest | null>(null);
   if (!image && lightbox !== null) setLightbox(null);
@@ -1047,26 +1047,24 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   };
 
   // ---- Download (shared by DetailActionsBar and PicLightbox) ----
+  // Save and zoom share the first decision, even if preferences change between them.
+  const originalRequest = (raw: string, existing?: OriginalRequest | null, allowSplit = true): OriginalRequest => {
+    if (existing?.raw === raw) return existing;
+    if (image && !sameFile) {
+      const transfer = startParallelOriginal(raw, image, allowSplit);
+      if (transfer) return transfer;
+    }
+    return { raw, nativeUrl: sameFile ? routeFinal(raw) : mediaUrl(raw) };
+  };
+
   const handleDownload = (onSaved?: () => void) => {
     if (!image || downloading) return;
-    const source = {
-      id: image.id,
-      url: facts?.fullSrc ?? '',
-      format: image.format,
-      width: image.width,
-      height: image.height,
-      size: image.size,
-      sha512_hash: image.sha512_hash,
-    };
-    if (!source.url) {
+    if (!facts?.fullSrc) {
       showToast('原图地址缺失，无法下载', 'error');
       return;
     }
-    // Save can precede zoom, or vice versa. Keep only the in-flight jobs for this detail.
-    const current = opened?.raw === source.url ? opened : null;
-    const request =
-      current ??
-      (sameFile ? { raw: source.url, nativeUrl: routeFinal(source.url) } : startParallelOriginal(source.url, source));
+    const source = { ...image, url: facts.fullSrc };
+    const request = originalRequest(source.url, opened);
     const job = { id: image.id, request };
     const done = () => setDownloads((current) => current.filter((item) => item !== job));
     setDownloads((current) => [...current, job]);
@@ -1312,13 +1310,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       setLightbox('single');
       return;
     }
-    // Decide once per open. A preference change in another tab must not restart a live image.
-    const raw = facts.fullSrc;
-    const canShare = !sameFile && !isAnimatedImage(image);
-    const existing = downloading?.request;
-    const shared = canShare && existing?.raw === raw ? existing : null;
-    const request = shared ?? (canShare ? startParallelOriginal(raw, image, typeof ImageDecoder === 'function') : null);
-    setLightbox(request ?? { raw, nativeUrl: sameFile ? routeFinal(raw) : mediaUrl(raw) });
+    const canSplit = isAnimatedImage(image) || typeof ImageDecoder === 'function';
+    setLightbox(originalRequest(facts.fullSrc, downloading?.request, canSplit));
   };
   const canTranslate = Boolean(translationSource) && !translateOff;
   const activeTargetCommentId = imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null;

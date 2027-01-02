@@ -64,6 +64,14 @@ test('single downloads fall back once for Worker network, HTTP, invalid and empt
   }
 });
 
+test('an ordinary Save pins its route before the first await', async () => {
+  respond(() => png());
+  const saving = downloadOriginal(source);
+  env.values.delete(LS_KEYS.mediaAcceleration);
+  await saving;
+  assert.deepEqual(urls, [edge]);
+});
+
 test('a standalone save reuses the verified original even after disabling parallel loading', async () => {
   const data = new Uint8Array(1024 * 1024);
   const file = { ...source, size: data.length, sha512_hash: createHash('sha512').update(data).digest('hex') };

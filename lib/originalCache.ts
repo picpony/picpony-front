@@ -103,7 +103,8 @@ async function restore(store: CacheStorage, key: string, size: number, verify: V
       if (!active()) return;
       if (valid && expires > Date.now()) {
         remember(key, blob, expires);
-        return blob;
+        // ZIP needs these exact bytes. Do not unpack the same Blob twice or memoize both.
+        return { blob, bytes };
       }
     }
     if (!active()) return;
@@ -123,7 +124,7 @@ async function restore(store: CacheStorage, key: string, size: number, verify: V
   }
 }
 
-/** One confirmed open or Save. Cache identity follows the public file, not its route. */
+/** One confirmed open, Save or ZIP entry. Identity follows the public file, not its route. */
 export function originalCache(raw: string, proof: SplitProof) {
   const key = `${directMediaUrl(raw)}?size=${proof.size}&sha512=${proof.sha512_hash.toLowerCase()}`;
   const generation = epoch;
@@ -136,7 +137,7 @@ export function originalCache(raw: string, proof: SplitProof) {
       if (hit && hit.expires > Date.now()) {
         memory.delete(key);
         memory.set(key, hit);
-        return hit.blob;
+        return { blob: hit.blob, bytes: undefined };
       }
       if (!store) return;
       return restore(store, key, proof.size, verify, () => generation === epoch && !signal?.aborted);

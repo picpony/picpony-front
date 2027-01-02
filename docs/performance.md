@@ -73,7 +73,8 @@ Run [the probe](../scripts/probes/probeMediaParts.mjs) from the repository root 
 
 - `bun run perf:media`: 16 profiles × 5 sizes from 1 to 64 MiB, including shared direct capacity, independent routes, high setup delay, rate imbalance, stalls, resets and quota refusal.
 - `bun run perf:media --holdout --seed=71893`: four different sizes, 17 KiB instead of 32 KiB delivery chunks, and seeded ±30% changes to each configured rate and setup delay. Use a fresh seed for new validation.
-- `bun run perf:media --stress`: eight additional profiles including 4:1 rates, lost prefixes and changes after the first sample.
+- `bun run perf:media --stress`: nine additional profiles including 4:1 rates, lost prefixes, changes after the first sample and a single slow stream on a shared origin.
+- Add `--per-request` to model a speed cap on each request instead of shared origin bandwidth. Compare both models: a third direct read can help a capped connection but compete for the first visible bytes on a shared link. Every run checks the global and per-route concurrency limits for each transfer and rejects duplicate stream bytes.
 
 Each case has one deterministic observation per implementation. Lower paired time ratios are better. `first`, `block` and `half` time the continuous prefix reaching 128 KiB, 512 KiB and half the file. `area` averages the time each byte joined that prefix. `finish` measures virtual transfer time in milliseconds, excluding CPU, hashing and rendering. Report the geometric mean, p95 and worst paired ratio alongside request and abort counts. `delivered` counts JavaScript stream bytes; `partialPackets` estimates bytes in incomplete simulated chunks at cancellation, not actual wire traffic. The replay does not model browser prioritization, transport congestion control or decoding. After `bun run build`, verify actual pixels, decode, Save reuse and request coverage with `node tests/browser/run.mjs --script=tests/browser/mediaParts.py`.
 

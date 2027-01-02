@@ -693,6 +693,7 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
   assert.equal(mediaSize.isVideoImage(webmPic), true);
   assert.equal(mediaSize.isVideoImage(pic), false);
   assert.equal(mediaSize.isAnimatedImage(gif), true);
+  assert.equal(mediaSize.isAnimatedImage({ format: 'apng' }), true);
   assert.equal(mediaSize.isAnimatedImage(webmPic), false);
   assert.equal(mediaSize.isAnimatedImage(pic), false);
 

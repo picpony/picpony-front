@@ -17,6 +17,7 @@ import {
   useImageNeighbours,
   type ImageSequenceSource,
 } from '@/lib/imageSequence';
+import { isAnimatedImage } from '@/lib/mediaSize';
 import { useSlideshowImageSize } from '@/lib/mediaSizeStore';
 import { speculationAllowed } from '@/lib/resource';
 import { useSpoilerMatch } from '@/lib/spoilers';
@@ -191,7 +192,7 @@ function SingleImage(props: DetailLightboxProps) {
   const pending = transfer && loaded?.transfer !== transfer;
   const resolved = transfer && loaded?.transfer === transfer ? loaded.src : props.originalSrc;
   const placeholder = pending ? (
-    <OriginalPreview transfer={transfer} />
+    <OriginalPreview transfer={isAnimatedImage(props.image) ? null : transfer} />
   ) : transfer && !resolved ? (
     <span className="text-body-m text-on-media" role="status">
       原图加载失败，请关闭后重试

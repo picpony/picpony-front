@@ -278,20 +278,7 @@ export function usePictureBatch({
       const image = images[0];
       const controller = begin('正在下载', '正在下载', 1, false);
       if (!controller) return;
-      const outcome = await settled(
-        downloadOriginal(
-          {
-            id: image.id,
-            url: originalMediaSource(image),
-            format: image.format,
-            width: image.width,
-            height: image.height,
-            size: image.size,
-            sha512_hash: image.sha512_hash,
-          },
-          controller.signal,
-        ),
-      );
+      const outcome = await settled(downloadOriginal({ ...image, url: originalMediaSource(image) }, controller.signal));
       await end(controller, null);
       if (readToken() !== token || controller.signal.aborted) return;
       if (outcome.ok) showToast('已开始下载');
