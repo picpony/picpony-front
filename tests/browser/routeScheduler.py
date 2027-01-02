@@ -165,6 +165,16 @@ def exercise(browser, base, fixtures, width):
         expect(button('信任此地址')).to_be_disabled()
         url.fill('')
         url.press_sequentially('https://test.example.org')
+        def probe(route):
+            assert route.request.url == 'https://test.example.org/api/v1/json/search/images?q=pony&per_page=1'
+            return route.fulfill(status=200, headers={'access-control-allow-origin': '*'}, json={'images': [], 'total': 0})
+
+        page.route('https://test.example.org/**', probe)
+        button('测试链接').click()
+        expect(page.get_by_role('list', name='线路测试结果')).to_contain_text('健康 · HTTP 200')
+        assert not writes
+        page.unroute('https://test.example.org/**', probe)
+        print('PASS custom draft probe', width, flush=True)
         expect(button('保存调度策略')).to_be_disabled()
         expect(key_toggle).to_be_disabled()
         button('信任此地址').click()

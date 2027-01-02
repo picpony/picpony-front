@@ -1,6 +1,7 @@
 'use client';
 
 import { type ReactNode, useEffect, useId, useState } from 'react';
+import LinkCheck from './LinkCheck';
 import Collapse from '@/components/Collapse';
 import { MdExpandMore } from '@/components/icons/common';
 import { Input } from '@/components/Input';
@@ -570,17 +571,20 @@ function Editor({
                           onChange={(v) => patch({ group: Number(v) })}
                         />
                         {n.kind === 'custom' && (
-                          <Input
-                            type="url"
-                            label="HTTPS 站点根地址"
-                            value={n.url}
-                            placeholder="https://gallery.example.org"
-                            onChange={(e) => patch({ url: e.target.value.trim() })}
-                            onBlur={(e) => {
-                              const url = e.target.value.replace(/\/$/, '');
-                              if (url !== n.url) patch({ url });
-                            }}
-                          />
+                          <div className="min-w-0 space-y-2">
+                            <Input
+                              type="url"
+                              label="HTTPS 站点根地址"
+                              value={n.url}
+                              placeholder="https://gallery.example.org"
+                              onChange={(e) => patch({ url: e.target.value.trim() })}
+                              onBlur={(e) => {
+                                const url = e.target.value.replace(/\/$/, '');
+                                if (url !== n.url) patch({ url });
+                              }}
+                            />
+                            <LinkCheck input={n.url.replace(/\/$/, '')} busy={locked} />
+                          </div>
                         )}
                         <NumberField
                           title="权重（1–100）"
