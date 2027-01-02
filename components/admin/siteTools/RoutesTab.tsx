@@ -16,6 +16,7 @@ import SectionHeader from '../SectionHeader';
 import { useAdminQuery } from '../queries';
 import type { AdminPanelProps } from '../registry';
 import { ConfigEditor, ReadState, protectedPanel, SettingsFields, type EditorFields } from './common';
+import LinkCheck from './LinkCheck';
 import SchedulerPanel from './SchedulerPanel';
 import MediaFields, { describeMedia } from './MediaControl';
 import { routesQuery } from './queries';
@@ -51,7 +52,15 @@ function BackupFields(editor: EditorFields) {
       )}
       <Collapse id={panel} open={open}>
         <div className={required ? undefined : 'pt-3'}>
-          <SettingsFields fields={BACKUP_FIELDS} {...editor} />
+          <SettingsFields
+            fields={BACKUP_FIELDS}
+            {...editor}
+            fieldActions={{
+              third_party_urls: (
+                <LinkCheck input={String(editor.values.third_party_urls ?? '')} busy={editor.busy} multiple />
+              ),
+            }}
+          />
         </div>
       </Collapse>
     </div>

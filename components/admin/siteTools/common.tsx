@@ -86,12 +86,14 @@ export function SettingsFields({
   onChange,
   errors = {},
   busy = false,
+  fieldActions = {},
 }: {
   fields: FieldSpec[];
   values: Values;
   onChange: (next: Values) => void;
   errors?: Record<string, string>;
   busy?: boolean;
+  fieldActions?: Record<string, ReactNode>;
 }) {
   /* Full-width for multiline/toggle fields and for any trailing odd half-width field in a run so
      no single field sits alone in a 50% orphan column. */
@@ -168,6 +170,7 @@ export function SettingsFields({
                 maxLength={f.kind === 'number' ? undefined : f.max}
               />
             )}
+            {fieldActions[f.key] && <div className="mt-3 flex flex-wrap items-center gap-2">{fieldActions[f.key]}</div>}
           </div>
         );
       })}

@@ -44,6 +44,10 @@ A forced base policy overrides the local switch. Settings show the named API lin
 
 `lib/bootstrap.server.ts` consolidates cold SSR reads for routing policy, maintenance, system block tags and the public image blocklist into one `GET /api/v1/bootstrap` request tagged with all three invalidation tags, failing open with safe defaults when the backend is unreachable (omitting `blockFilters` and `blacklist` on the inlined fallback so the browser fetches live policy, filters and blocklist through `ensureRoutePolicy()`). The development-only `devMaintenancePreview` cookie previews the screen without changing the backend switch.
 
+### Testing draft API origins
+
+Use 测试链接 beside a custom scheduler origin or the base fallback list. The current browser checks each distinct HTTPS origin with one anonymous image search, without following redirects, sending credentials, saving the draft, changing trust or reporting scheduler samples. A successful result requires readable JSON matching the search contract. Results reflect this browser’s network and CORS access, not server reachability or authenticated routing. Probes respect gallery holds; a new restriction pauses further probes in the current page.
+
 ## Line mapping
 
 | API line | Destination |

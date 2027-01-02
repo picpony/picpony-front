@@ -1071,6 +1071,10 @@ test('the API route editor offers auto, and candidates are deduplicated in order
   );
 });
 test('the base route accepts only canonical origins and public route settings', () => {
+  assert.equal(
+    model.routePayload({ policy: 'third_party', third_party_urls: 'https://gallery.example:40443' }).third_party_urls,
+    'https://gallery.example:40443',
+  );
   const values = {
     policy: 'third_party',
     third_party_urls: 'https://EXAMPLE.test:443/ https://example.test',

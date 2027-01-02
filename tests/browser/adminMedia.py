@@ -107,6 +107,53 @@ def exercise(browser, base, upstream, width, scheme, motion):
         expect(candidates).to_have_count(0)
         button("第三方备用线路").click()
         expect(candidates).to_be_visible()
+        previous = candidates.input_value()
+        health_calls = []
+
+        def health_route(route):
+            req = route.request
+            health_calls.append(req.url)
+            assert req.method == "GET" and req.url.endswith("/api/v1/json/search/images?q=pony&per_page=1")
+            assert not {"authorization", "cookie", "x-csrf-token", "referer"}.intersection(req.all_headers())
+            headers = {"access-control-allow-origin": "*"}
+            host = urlparse(req.url).hostname
+            if host == "healthy.example":
+                return route.fulfill(status=200, headers=headers, json={"images": [{"id": 7}], "total": 1})
+            if host == "html.example":
+                return route.fulfill(status=200, headers=headers, content_type="text/html", body="Not an API")
+            if host == "broken.example":
+                return route.fulfill(status=200, headers=headers, json={"images": [False], "total": 1})
+            if host == "pause.example":
+                return route.fulfill(status=501, headers=headers, json={})
+            return route.fulfill(status=503, headers=headers, json={})
+
+        hosts = ["healthy.example:40443", "unhealthy.example:9443", "html.example", "broken.example", "pause.example"]
+        for host in hosts:
+            page.route(f"https://{host}/**", health_route)
+        results = page.get_by_role("list", name="线路测试结果")
+        candidates.fill("http://healthy.example")
+        button("测试链接").click()
+        expect(results).to_contain_text("请填写有效的 HTTPS")
+        assert not health_calls
+        candidates.fill("\n".join(f"https://{h}" for h in hosts) + "\nhttps://healthy.example:40443/")
+        expect(results).to_have_count(0)
+        button("测试链接").click()
+        expect(results).to_contain_text("https://healthy.example:40443：健康 · HTTP 200")
+        expect(results).to_contain_text("https://unhealthy.example:9443：HTTP 503")
+        expect(results).to_contain_text("响应不是 JSON")
+        expect(results).to_contain_text("JSON 格式不符合图片搜索接口")
+        expect(results).to_contain_text("已暂停测试")
+        expect(results.get_by_role("listitem")).to_have_count(len(hosts))
+        page.screenshot(path=out / f"links-{width}.png")
+        candidates.fill("https://healthy.example:40443")
+        button("测试链接").click()
+        expect(results).to_contain_text("测试冷却中")
+        assert len(health_calls) == len(hosts) and not writes
+        candidates.fill(previous)
+        expect(results).to_have_count(0)
+        for host in hosts:
+            page.unroute(f"https://{host}/**", health_route)
+        print("PASS draft links", width, flush=True)
         button("第三方备用线路").click()
         expect(candidates).to_have_count(0)
         force.click()
