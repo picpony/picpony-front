@@ -222,6 +222,7 @@ function RelayInfo({ health }: { health: Dashboard['relay_health'] }) {
       <p className="text-body-s text-on-surface-variant">
         公开图库调度不携带 API Key。个人收藏、上传记录和过滤器由本站后端读取。点击「刷新统计」更新快照。
       </p>
+      <LinkCheck relay busy={!!health?.blocked_for} />
       <div className="flex flex-wrap gap-4 text-label-l">
         <a
           target="_blank"

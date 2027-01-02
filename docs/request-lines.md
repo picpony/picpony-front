@@ -46,7 +46,9 @@ A forced base policy overrides the local switch. Settings show the named API lin
 
 ### Testing draft API origins
 
-Use 测试链接 beside a custom scheduler origin or the base fallback list. The current browser checks each distinct HTTPS origin with one anonymous image search, without following redirects, sending credentials, saving the draft, changing trust or reporting scheduler samples. A successful result requires readable JSON matching the search contract. Results reflect this browser’s network and CORS access, not server reachability or authenticated routing. Probes respect gallery holds; a new restriction pauses further probes in the current page.
+Use 测试链接 in the PicPony API details or with the corresponding base policy selected. This sends one anonymous search through the same guarded relay URL as the scheduler, without an account label, API key, fallback or scheduler report. The relay snapshot is separate from this live check. A busy relay pauses relay probes only.
+
+For third-party checks, use 测试链接 beside a custom scheduler origin or the base fallback list. The current browser checks each distinct HTTPS origin with one anonymous image search, without following redirects, sending credentials, saving the draft, changing trust or reporting scheduler samples. A successful result requires readable JSON matching the search contract. Results reflect this browser’s network and CORS access, not server reachability or authenticated routing. Probes respect gallery holds; a new restriction pauses further probes in the current page.
 
 ## Line mapping
 

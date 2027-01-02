@@ -108,6 +108,7 @@ function RoutesTab({ token }: AdminPanelProps) {
                 fields={PRIMARY_FIELDS}
                 extraFields={(editor) => (
                   <>
+                    {editor.values.policy === 'picpony_api' && <LinkCheck relay busy={editor.busy} />}
                     <BackupFields {...editor} />
                     <MediaFields {...editor} media={data.media} />
                   </>

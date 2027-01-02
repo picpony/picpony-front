@@ -1,4 +1,4 @@
-import { LS_KEYS } from '@/lib/constants';
+import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
 import { schedule, scheduleReceivedAt, acceptSchedule, subscribeGallery, notify } from '@/lib/scheduleState';
 import { ApiError, toApiError } from './errors';
 import { deadlineSignal, waitForShared } from './http';
@@ -173,7 +173,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   });
 }
 // Only our same-origin route sets these normalized signals. Never infer trust from a label or URL.
-function relayOutcome(res: Response) {
+export function relayOutcome(res: Response) {
   const tag = res.headers.get('x-picpony-relay');
   switch (res.status) {
     case 500:
@@ -311,13 +311,15 @@ async function change<T>(rev: number, fn: (s: Pool) => T, signal?: AbortSignal) 
   }
   return run();
 }
+export function anonymousRelayUrl(url: string) {
+  const source = new URL(url);
+  source.hostname = 'derpibooru.org';
+  return PICPONY_RELAY_PATH + '?url=' + encodeURIComponent(source.toString());
+}
 function destination(url: string, n: RouteNode) {
   if (n.kind === 'direct') return url;
+  if (n.kind === 'relay') return anonymousRelayUrl(url);
   const source = new URL(url);
-  if (n.kind === 'relay') {
-    source.hostname = 'derpibooru.org';
-    return '/api/relay?url=' + encodeURIComponent(source.toString());
-  }
   const origin = new URL(n.url);
   if (origin.protocol !== 'https:' || origin.origin !== n.url) throw new ApiError('invalid');
   return origin.origin + source.pathname + source.search;

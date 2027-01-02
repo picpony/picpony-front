@@ -86,6 +86,30 @@ def exercise(browser, base, fixtures, width):
         expect(names).to_have_count(0)
         relay.click()
         expect(names).to_have_value('PicPony API')
+        probes = []
+
+        def check_relay(route):
+            req = route.request
+            probes.append(req.url)
+            assert req.method == 'GET' and urlparse(req.url).netloc == urlparse(base).netloc
+            assert parse_qs(urlparse(req.url).query, keep_blank_values=True) == {
+                'url': ['https://derpibooru.org/api/v1/json/search/images?q=pony&per_page=1']}
+            assert not {'authorization', 'cookie', 'x-csrf-token', 'referer'}.intersection(req.all_headers())
+            if len(probes) == 1:
+                return route.fulfill(status=200, json={'images': [{'id': 8}], 'total': 1})
+            return route.fulfill(status=503, headers={'X-PicPony-Relay': 'RELAY_BUSY', 'Retry-After': '30'}, json={})
+
+        page.route('**/api/relay?*', check_relay)
+        probe_results = page.get_by_role('list', name='线路测试结果')
+        button('测试链接').click()
+        expect(probe_results).to_contain_text('PicPony API：健康 · HTTP 200')
+        button('测试链接').click()
+        expect(probe_results).to_contain_text('中转繁忙 · 已暂停测试')
+        button('测试链接').click()
+        expect(probe_results).to_contain_text('测试冷却中')
+        assert len(probes) == 2 and not writes and not calls
+        page.unroute('**/api/relay?*', check_relay)
+        print('PASS PicPony relay: anonymous search, busy, no fallback or replay', width, flush=True)
         expect(page.get_by_text('中转快照 · 可用', exact=True)).to_be_visible()
         expect(page.get_by_text('并发 7/30 · 排队 0', exact=True)).to_be_visible()
         expect(page.get_by_text('中转繁忙 × 2',exact=False)).to_be_visible()
@@ -118,6 +142,7 @@ def exercise(browser, base, fixtures, width):
         state['relay_health']['blocked_for'] = 460
         button('刷新统计').click()
         expect(page.get_by_text('中转快照 · 原站冷却 460 秒', exact=True)).to_be_visible()
+        expect(button('测试链接')).to_be_disabled()
         state['relay_health'] = None
         button('刷新统计').click()
         expect(page.get_by_text('中转快照 · 状态暂不可用', exact=True)).to_be_visible()
@@ -287,6 +312,9 @@ def exercise(browser, base, fixtures, width):
         heading.scroll_into_view_if_needed()
         expect(heading).to_be_in_viewport()
         policy = page.get_by_role('combobox', name='API 线路规则')
+        policy.click()
+        page.get_by_role('option', name='PicPony API', exact=True).click()
+        expect(button('测试链接')).to_be_visible()
         policy.click()
         page.get_by_role('option',name='第三方线路',exact=True).click()
         page.get_by_role('textbox',name='第三方候选地址').fill('https://gallery.example.org\nhttps://backup.example.org')
